@@ -41,6 +41,9 @@
 		B1B2C3D4E5F6000000000226 /* PersonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */; };
 		B1B2C3D4E5F6000000000227 /* SettlementSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */; };
 		B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */; };
+		B1B2C3D4E5F6000000000229 /* RecordViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */; };
+		B1B2C3D4E5F600000000022A /* RecordViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012A /* RecordViewModel.swift */; };
+		B1B2C3D4E5F600000000022B /* PhotoImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012B /* PhotoImportService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -88,6 +91,9 @@
 		A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetailView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementSheet.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000012A /* RecordViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000012B /* PhotoImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -198,6 +204,7 @@
 				A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */,
 				A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */,
 				A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */,
+				A1B2C3D4E5F600000000012A /* RecordViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -225,6 +232,7 @@
 				A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */,
+				A1B2C3D4E5F600000000012B /* PhotoImportService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -266,6 +274,7 @@
 				A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */,
 				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
 				A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */,
+				A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -393,6 +402,8 @@
 				B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021F /* DeepSeekReceiptParser.swift in Sources */,
+				B1B2C3D4E5F600000000022A /* RecordViewModel.swift in Sources */,
+				B1B2C3D4E5F600000000022B /* PhotoImportService.swift in Sources */,
 				B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 				B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */,
@@ -417,6 +428,7 @@
 				B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */,
+				B1B2C3D4E5F6000000000229 /* RecordViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
