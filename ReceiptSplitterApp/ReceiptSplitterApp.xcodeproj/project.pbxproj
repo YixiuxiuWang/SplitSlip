@@ -24,6 +24,9 @@
 		B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */; };
 		B1B2C3D4E5F6000000000216 /* SplitMatrixViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */; };
 		B1B2C3D4E5F6000000000217 /* SplitMatrixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000117 /* SplitMatrixView.swift */; };
+		B1B2C3D4E5F6000000000218 /* SettingsViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000118 /* SettingsViewModelTests.swift */; };
+		B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */; };
+		B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +57,9 @@
 		A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixViewModelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000117 /* SplitMatrixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000118 /* SettingsViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainAPIKeyStore.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -98,6 +104,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000005 /* App */,
+				A1B2C3D4E5F600000000000F /* Services */,
 				A1B2C3D4E5F600000000000D /* ViewModels */,
 				A1B2C3D4E5F600000000000B /* Persistence */,
 				A1B2C3D4E5F6000000000006 /* Views */,
@@ -156,8 +163,17 @@
 			children = (
 				A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */,
 				A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */,
+				A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */,
 			);
 			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F600000000000F /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */,
+			);
+			path = Services;
 			sourceTree = "<group>";
 		};
 		A1B2C3D4E5F600000000000E /* Split */ = {
@@ -191,6 +207,7 @@
 				A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */,
 				A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */,
 				A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */,
+				A1B2C3D4E5F6000000000118 /* SettingsViewModelTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -314,6 +331,8 @@
 				B1B2C3D4E5F6000000000214 /* LedgerViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000216 /* SplitMatrixViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000217 /* SplitMatrixView.swift in Sources */,
+				B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */,
+				B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -325,6 +344,7 @@
 				B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */,
 				B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */,
 				B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */,
+				B1B2C3D4E5F6000000000218 /* SettingsViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
