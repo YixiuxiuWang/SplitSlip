@@ -12,9 +12,11 @@ final class ReceiptReviewViewModel {
 
     var validationMessage: String? {
         let issues = ParsedReceiptValidator.validate(parsedReceipt)
-        if case let .totalMismatch(expectedMinor, actualMinor) = issues.first {
-            let diff = abs(actualMinor - expectedMinor)
-            return "总额差 \(Money(minorUnits: diff, currency: parsedReceipt.currency).displayString)"
+        for issue in issues {
+            if case let .totalMismatch(expectedMinor, actualMinor) = issue {
+                let diff = abs(actualMinor - expectedMinor)
+                return "总额差 \(Money(minorUnits: diff, currency: parsedReceipt.currency).displayString)"
+            }
         }
         return nil
     }
