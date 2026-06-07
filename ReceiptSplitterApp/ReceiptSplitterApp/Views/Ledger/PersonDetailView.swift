@@ -57,7 +57,7 @@ struct PersonDetailView: View {
     }
 
     private func startSettlement() {
-        switch (usdMinor != 0, rmbMinor != 0) {
+        switch (hasUSDBalance, hasRMBBalance) {
         case (true, true):
             showCurrencySelection = true
         case (true, false):
@@ -75,6 +75,14 @@ struct PersonDetailView: View {
     }
 
     private func settlementMaxAmountMinor(for currency: Currency) -> Int {
-        currency == .usd ? usdMinor : rmbMinor
+        SettlementViewModel.absoluteMinorUnits(currency == .usd ? usdMinor : rmbMinor)
+    }
+
+    private var hasUSDBalance: Bool {
+        usdMinor != 0
+    }
+
+    private var hasRMBBalance: Bool {
+        rmbMinor != 0
     }
 }

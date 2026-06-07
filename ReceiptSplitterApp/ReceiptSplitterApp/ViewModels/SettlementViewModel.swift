@@ -10,8 +10,9 @@ final class SettlementViewModel {
 
     init(currency: Currency, maxAmountMinor: Int) {
         self.currency = currency
-        self.maxAmountMinor = maxAmountMinor
-        self.amountText = Money(minorUnits: maxAmountMinor, currency: currency)
+        let normalizedMaxAmountMinor = Self.absoluteMinorUnits(maxAmountMinor)
+        self.maxAmountMinor = normalizedMaxAmountMinor
+        self.amountText = Money(minorUnits: normalizedMaxAmountMinor, currency: currency)
             .displayString
             .replacingOccurrences(of: currency.symbol, with: "")
     }
@@ -42,5 +43,9 @@ final class SettlementViewModel {
         let total = majorMinorUnits.partialValue.addingReportingOverflow(minor)
         guard !total.overflow else { return nil }
         return total.partialValue
+    }
+
+    static func absoluteMinorUnits(_ amountMinor: Int) -> Int {
+        amountMinor == Int.min ? Int.max : abs(amountMinor)
     }
 }

@@ -40,4 +40,15 @@ final class SettlementViewModelTests: XCTestCase {
         XCTAssertEqual(vm.amountMinor, 0)
         XCTAssertFalse(vm.canSave)
     }
+
+    func testNegativeBalanceUsesAbsoluteSettlementLimit() {
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: -1200)
+
+        XCTAssertEqual(vm.amountText, "12.00")
+        XCTAssertEqual(vm.maxAmountMinor, 1200)
+        XCTAssertTrue(vm.canSave)
+
+        vm.amountText = "12.01"
+        XCTAssertFalse(vm.canSave)
+    }
 }
