@@ -13,6 +13,9 @@
 		B1B2C3D4E5F6000000000204 /* LedgerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000104 /* LedgerView.swift */; };
 		B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000105 /* SettingsView.swift */; };
 		B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */; };
+		B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */; };
+		B1B2C3D4E5F6000000000208 /* PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000108 /* PersistentModels.swift */; };
+		B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */; };
 		B1B2C3D4E5F6000000000210 /* ReceiptSplitterCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1B2C3D4E5F6000000000602 /* ReceiptSplitterCore */; };
 		B1B2C3D4E5F6000000000211 /* ReceiptSplitterCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1B2C3D4E5F6000000000603 /* ReceiptSplitterCore */; };
 /* End PBXBuildFile section */
@@ -34,6 +37,9 @@
 		A1B2C3D4E5F6000000000104 /* LedgerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000105 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptSplitterAppTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModelMapperTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000108 /* PersistentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentModels.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModelMapper.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000110 /* ReceiptSplitterApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReceiptSplitterApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000111 /* ReceiptSplitterAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReceiptSplitterAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -80,6 +86,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000005 /* App */,
+				A1B2C3D4E5F600000000000B /* Persistence */,
 				A1B2C3D4E5F6000000000006 /* Views */,
 			);
 			path = ReceiptSplitterApp;
@@ -128,10 +135,20 @@
 			path = Settings;
 			sourceTree = "<group>";
 		};
+		A1B2C3D4E5F600000000000B /* Persistence */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000108 /* PersistentModels.swift */,
+				A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */,
+			);
+			path = Persistence;
+			sourceTree = "<group>";
+		};
 		A1B2C3D4E5F600000000000A /* ReceiptSplitterAppTests */ = {
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */,
+				A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -245,6 +262,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1B2C3D4E5F6000000000201 /* ReceiptSplitterApp.swift in Sources */,
+				B1B2C3D4E5F6000000000208 /* PersistentModels.swift in Sources */,
+				B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */,
 				B1B2C3D4E5F6000000000202 /* RootTabView.swift in Sources */,
 				B1B2C3D4E5F6000000000203 /* RecordView.swift in Sources */,
 				B1B2C3D4E5F6000000000204 /* LedgerView.swift in Sources */,
@@ -257,6 +276,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */,
+				B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

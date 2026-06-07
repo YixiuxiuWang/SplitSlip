@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main
@@ -6,5 +7,8 @@ struct ReceiptSplitterApp: App {
         WindowGroup {
             RootTabView()
         }
+        .modelContainer(for: [
+            PersonRecord.self
+        ])
     }
 }
