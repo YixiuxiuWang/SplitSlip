@@ -31,4 +31,13 @@ final class SettlementViewModelTests: XCTestCase {
 
         XCTAssertEqual(vm.amountMinor, 1025)
     }
+
+    func testOverflowingAmountCannotSave() {
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: 1200)
+
+        vm.amountText = "\(Int.max).00"
+
+        XCTAssertEqual(vm.amountMinor, 0)
+        XCTAssertFalse(vm.canSave)
+    }
 }

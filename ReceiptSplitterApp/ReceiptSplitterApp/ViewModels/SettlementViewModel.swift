@@ -37,6 +37,10 @@ final class SettlementViewModel {
 
         let paddedFraction = fractionPart.padding(toLength: 2, withPad: "0", startingAt: 0)
         guard let major = Int(majorPart), let minor = Int(paddedFraction) else { return nil }
-        return major * 100 + minor
+        let majorMinorUnits = major.multipliedReportingOverflow(by: 100)
+        guard !majorMinorUnits.overflow else { return nil }
+        let total = majorMinorUnits.partialValue.addingReportingOverflow(minor)
+        guard !total.overflow else { return nil }
+        return total.partialValue
     }
 }

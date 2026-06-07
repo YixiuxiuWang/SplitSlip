@@ -6,6 +6,8 @@ struct PersonDetailView: View {
     let usdMinor: Int
     let rmbMinor: Int
     @State private var showSettlement = false
+    @State private var showCurrencySelection = false
+    @State private var selectedSettlementCurrency: Currency = .usd
 
     var body: some View {
         List {
@@ -28,24 +30,51 @@ struct PersonDetailView: View {
         .navigationTitle(person.name)
         .toolbar {
             Button("结清") {
-                showSettlement = true
+                startSettlement()
+            }
+            .disabled(usdMinor == 0 && rmbMinor == 0)
+        }
+        .confirmationDialog("选择结清币种", isPresented: $showCurrencySelection, titleVisibility: .visible) {
+            if usdMinor != 0 {
+                Button("USD") {
+                    presentSettlement(currency: .usd)
+                }
+            }
+            if rmbMinor != 0 {
+                Button("RMB") {
+                    presentSettlement(currency: .rmb)
+                }
             }
         }
         .sheet(isPresented: $showSettlement) {
             SettlementSheet(
                 viewModel: SettlementViewModel(
-                    currency: settlementCurrency,
-                    maxAmountMinor: settlementMaxAmountMinor
+                    currency: selectedSettlementCurrency,
+                    maxAmountMinor: settlementMaxAmountMinor(for: selectedSettlementCurrency)
                 )
             )
         }
     }
 
-    private var settlementCurrency: Currency {
-        usdMinor != 0 ? .usd : .rmb
+    private func startSettlement() {
+        switch (usdMinor != 0, rmbMinor != 0) {
+        case (true, true):
+            showCurrencySelection = true
+        case (true, false):
+            presentSettlement(currency: .usd)
+        case (false, true):
+            presentSettlement(currency: .rmb)
+        case (false, false):
+            break
+        }
     }
 
-    private var settlementMaxAmountMinor: Int {
-        settlementCurrency == .usd ? usdMinor : rmbMinor
+    private func presentSettlement(currency: Currency) {
+        selectedSettlementCurrency = currency
+        showSettlement = true
+    }
+
+    private func settlementMaxAmountMinor(for currency: Currency) -> Int {
+        currency == .usd ? usdMinor : rmbMinor
     }
 }
