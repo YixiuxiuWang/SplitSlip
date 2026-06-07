@@ -41,6 +41,30 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.isProcessing)
     }
 
+    func testAPIKeyStoreFailureShowsSettingsFailureMessage() async {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test", loadError: TestError.expected)
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore)
+
+        await viewModel.process(image: makeTestImage())
+
+        XCTAssertEqual(viewModel.errorMessage, "读取 API Key 失败，请到设置中重新保存")
+        XCTAssertFalse(viewModel.isProcessing)
+    }
+
+    func testRequestPreparationFailureShowsParsePreparationMessage() async {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _, _ in
+            throw TestError.expected
+        }
+
+        await viewModel.process(image: makeTestImage())
+
+        XCTAssertEqual(viewModel.errorMessage, "准备 DeepSeek 解析请求失败，请重试")
+        XCTAssertFalse(viewModel.isProcessing)
+    }
+
     private var sampleLayout: OCRLayout {
         OCRLayout(lines: [
             OCRLine(text: "MILK 5.00", x: 0.1, y: 0.8, width: 0.4, height: 0.04)
@@ -59,7 +83,7 @@ private enum TestError: Error {
     case expected
 }
 
-private final class StubReceiptOCRService: ReceiptOCRServicing {
+private final class StubReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {
     private let result: Result<OCRLayout, Error>
     private(set) var recognizeCallCount = 0
 
@@ -75,13 +99,18 @@ private final class StubReceiptOCRService: ReceiptOCRServicing {
 
 private final class StubAPIKeyStore: APIKeyStoring {
     private let apiKey: String?
+    private let loadError: Error?
 
-    init(apiKey: String?) {
+    init(apiKey: String?, loadError: Error? = nil) {
         self.apiKey = apiKey
+        self.loadError = loadError
     }
 
     func loadAPIKey() throws -> String? {
-        apiKey
+        if let loadError {
+            throw loadError
+        }
+        return apiKey
     }
 
     func saveAPIKey(_ value: String) throws {}

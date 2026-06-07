@@ -1,7 +1,7 @@
 import UIKit
 import ReceiptSplitterCore
 
-protocol ReceiptOCRServicing {
+protocol ReceiptOCRServicing: Sendable {
     func recognizeReceipt(in image: UIImage) async throws -> OCRLayout
 }
 
