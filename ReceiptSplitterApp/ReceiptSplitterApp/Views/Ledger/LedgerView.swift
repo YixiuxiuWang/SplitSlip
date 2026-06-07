@@ -7,11 +7,15 @@ struct LedgerView: View {
         NavigationStack {
             List {
                 ForEach(viewModel.people) { person in
-                    PersonBalanceCard(
-                        person: person,
-                        usdMinor: viewModel.balances[person.id]?.usd ?? 0,
-                        rmbMinor: viewModel.balances[person.id]?.rmb ?? 0
-                    )
+                    NavigationLink {
+                        PersonDetailView(person: person, viewModel: viewModel)
+                    } label: {
+                        PersonBalanceCard(
+                            person: person,
+                            usdMinor: viewModel.balances[person.id]?.usd ?? 0,
+                            rmbMinor: viewModel.balances[person.id]?.rmb ?? 0
+                        )
+                    }
                 }
             }
             .navigationTitle("账本")

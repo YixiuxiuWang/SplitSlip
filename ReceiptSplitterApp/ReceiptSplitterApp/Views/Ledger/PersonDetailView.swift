@@ -3,8 +3,7 @@ import ReceiptSplitterCore
 
 struct PersonDetailView: View {
     let person: Person
-    let usdMinor: Int
-    let rmbMinor: Int
+    let viewModel: LedgerViewModel
     @State private var showSettlement = false
     @State private var showCurrencySelection = false
     @State private var selectedSettlementCurrency: Currency = .usd
@@ -51,7 +50,9 @@ struct PersonDetailView: View {
                 viewModel: SettlementViewModel(
                     currency: selectedSettlementCurrency,
                     maxAmountMinor: settlementMaxAmountMinor(for: selectedSettlementCurrency)
-                )
+                ) { amountMinor in
+                    viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
+                }
             )
         }
     }
@@ -76,6 +77,14 @@ struct PersonDetailView: View {
 
     private func settlementMaxAmountMinor(for currency: Currency) -> Int {
         SettlementViewModel.absoluteMinorUnits(currency == .usd ? usdMinor : rmbMinor)
+    }
+
+    private var usdMinor: Int {
+        viewModel.balances[person.id]?.usd ?? 0
+    }
+
+    private var rmbMinor: Int {
+        viewModel.balances[person.id]?.rmb ?? 0
     }
 
     private var hasUSDBalance: Bool {

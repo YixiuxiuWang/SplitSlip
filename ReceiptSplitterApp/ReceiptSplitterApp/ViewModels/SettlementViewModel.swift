@@ -7,14 +7,16 @@ final class SettlementViewModel {
     let currency: Currency
     let maxAmountMinor: Int
     var amountText: String
+    @ObservationIgnored private let onSave: (Int) -> Void
 
-    init(currency: Currency, maxAmountMinor: Int) {
+    init(currency: Currency, maxAmountMinor: Int, onSave: @escaping (Int) -> Void = { _ in }) {
         self.currency = currency
         let normalizedMaxAmountMinor = Self.absoluteMinorUnits(maxAmountMinor)
         self.maxAmountMinor = normalizedMaxAmountMinor
         self.amountText = Money(minorUnits: normalizedMaxAmountMinor, currency: currency)
             .displayString
             .replacingOccurrences(of: currency.symbol, with: "")
+        self.onSave = onSave
     }
 
     var amountMinor: Int {
@@ -23,6 +25,12 @@ final class SettlementViewModel {
 
     var canSave: Bool {
         amountMinor > 0 && amountMinor <= maxAmountMinor
+    }
+
+    func save() -> Bool {
+        guard canSave else { return false }
+        onSave(amountMinor)
+        return true
     }
 
     private static func parseMinorUnits(from text: String) -> Int? {

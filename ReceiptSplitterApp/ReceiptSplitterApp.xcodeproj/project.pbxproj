@@ -40,6 +40,7 @@
 		B1B2C3D4E5F6000000000225 /* SettlementViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */; };
 		B1B2C3D4E5F6000000000226 /* PersonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */; };
 		B1B2C3D4E5F6000000000227 /* SettlementSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */; };
+		B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,6 +87,7 @@
 		A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetailView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementSheet.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -263,6 +265,7 @@
 				A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */,
 				A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */,
 				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
+				A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -413,6 +416,7 @@
 				B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */,
 				B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,
+				B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

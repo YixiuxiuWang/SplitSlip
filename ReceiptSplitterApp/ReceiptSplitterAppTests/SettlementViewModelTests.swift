@@ -51,4 +51,28 @@ final class SettlementViewModelTests: XCTestCase {
         vm.amountText = "12.01"
         XCTAssertFalse(vm.canSave)
     }
+
+    func testSaveCallsHandlerWithParsedAmountWhenValid() {
+        var savedAmountMinor: Int?
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: 1200) { amountMinor in
+            savedAmountMinor = amountMinor
+        }
+
+        vm.amountText = "7.50"
+
+        XCTAssertTrue(vm.save())
+        XCTAssertEqual(savedAmountMinor, 750)
+    }
+
+    func testSaveDoesNotCallHandlerWhenInvalid() {
+        var didSave = false
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: 1200) { _ in
+            didSave = true
+        }
+
+        vm.amountText = "12.01"
+
+        XCTAssertFalse(vm.save())
+        XCTAssertFalse(didSave)
+    }
 }

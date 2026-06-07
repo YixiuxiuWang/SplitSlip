@@ -20,7 +20,11 @@ struct SettlementSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { dismiss() }
+                    Button("保存") {
+                        if viewModel.save() {
+                            dismiss()
+                        }
+                    }
                         .disabled(!viewModel.canSave)
                 }
             }
