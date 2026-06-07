@@ -1,0 +1,37 @@
+import XCTest
+@testable import ReceiptSplitterApp
+import ReceiptSplitterCore
+
+final class ReceiptReviewViewModelTests: XCTestCase {
+    func testShowsMismatchDifference() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 500, sourceLine: "Milk 5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 600,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
+    }
+
+    func testValidReceiptHasNoValidationMessage() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 500, sourceLine: "Milk 5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 500,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertNil(vm.validationMessage)
+    }
+}
