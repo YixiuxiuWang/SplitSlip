@@ -1,0 +1,42 @@
+import Foundation
+import Observation
+import ReceiptSplitterCore
+
+@Observable
+final class SettlementViewModel {
+    let currency: Currency
+    let maxAmountMinor: Int
+    var amountText: String
+
+    init(currency: Currency, maxAmountMinor: Int) {
+        self.currency = currency
+        self.maxAmountMinor = maxAmountMinor
+        self.amountText = Money(minorUnits: maxAmountMinor, currency: currency)
+            .displayString
+            .replacingOccurrences(of: currency.symbol, with: "")
+    }
+
+    var amountMinor: Int {
+        Self.parseMinorUnits(from: amountText) ?? 0
+    }
+
+    var canSave: Bool {
+        amountMinor > 0 && amountMinor <= maxAmountMinor
+    }
+
+    private static func parseMinorUnits(from text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        guard let majorPart = parts.first, !majorPart.isEmpty, majorPart.allSatisfy(\.isNumber) else { return nil }
+
+        let fractionPart = parts.count == 2 ? parts[1] : ""
+        guard fractionPart.count <= 2, fractionPart.allSatisfy(\.isNumber) else { return nil }
+
+        let paddedFraction = fractionPart.padding(toLength: 2, withPad: "0", startingAt: 0)
+        guard let major = Int(majorPart), let minor = Int(paddedFraction) else { return nil }
+        return major * 100 + minor
+    }
+}

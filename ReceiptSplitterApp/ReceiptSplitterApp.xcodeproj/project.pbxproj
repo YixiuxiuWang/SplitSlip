@@ -36,6 +36,10 @@
 		B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */; };
 		B1B2C3D4E5F6000000000222 /* ReceiptReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000122 /* ReceiptReviewView.swift */; };
 		B1B2C3D4E5F6000000000223 /* ManualReceiptEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000123 /* ManualReceiptEntryView.swift */; };
+		B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */; };
+		B1B2C3D4E5F6000000000225 /* SettlementViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */; };
+		B1B2C3D4E5F6000000000226 /* PersonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */; };
+		B1B2C3D4E5F6000000000227 /* SettlementSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -78,6 +82,10 @@
 		A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptReviewViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000122 /* ReceiptReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptReviewView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000123 /* ManualReceiptEntryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualReceiptEntryView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementViewModel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetailView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -166,6 +174,8 @@
 			children = (
 				A1B2C3D4E5F6000000000104 /* LedgerView.swift */,
 				A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */,
+				A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */,
+				A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */,
 			);
 			path = Ledger;
 			sourceTree = "<group>";
@@ -185,6 +195,7 @@
 				A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */,
 				A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */,
 				A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */,
+				A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -251,6 +262,7 @@
 				A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */,
 				A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */,
 				A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */,
+				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -383,6 +395,9 @@
 				B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000222 /* ReceiptReviewView.swift in Sources */,
 				B1B2C3D4E5F6000000000223 /* ManualReceiptEntryView.swift in Sources */,
+				B1B2C3D4E5F6000000000225 /* SettlementViewModel.swift in Sources */,
+				B1B2C3D4E5F6000000000226 /* PersonDetailView.swift in Sources */,
+				B1B2C3D4E5F6000000000227 /* SettlementSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -397,6 +412,7 @@
 				B1B2C3D4E5F600000000021B /* OCRLayoutSortingTests.swift in Sources */,
 				B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */,
 				B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */,
+				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
