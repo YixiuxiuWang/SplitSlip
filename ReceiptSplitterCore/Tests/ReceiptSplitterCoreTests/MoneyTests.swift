@@ -12,4 +12,8 @@ final class MoneyTests: XCTestCase {
         XCTAssertEqual(Money(minorUnits: 12345, currency: .usd).displayString, "$123.45")
         XCTAssertEqual(Money(minorUnits: 12345, currency: .rmb).displayString, "¥123.45")
     }
+
+    func testMoneyFormatsLargeAmountsExactly() {
+        XCTAssertEqual(Money(minorUnits: 9_007_199_254_740_993, currency: .usd).displayString, "$90071992547409.93")
+    }
 }

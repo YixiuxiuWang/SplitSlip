@@ -10,8 +10,12 @@ public struct Money: Codable, Hashable, Sendable {
     }
 
     public var displayString: String {
-        let majorUnits = Double(minorUnits) / 100
-        return "\(currency.symbol)\(String(format: "%.2f", majorUnits))"
+        let sign = minorUnits < 0 ? "-" : ""
+        let absoluteMinorUnits = minorUnits.magnitude
+        let majorUnits = absoluteMinorUnits / 100
+        let minorRemainder = absoluteMinorUnits % 100
+        let minorString = minorRemainder < 10 ? "0\(minorRemainder)" : "\(minorRemainder)"
+        return "\(sign)\(currency.symbol)\(majorUnits).\(minorString)"
     }
 
     public func adding(_ other: Money) throws -> Money {
