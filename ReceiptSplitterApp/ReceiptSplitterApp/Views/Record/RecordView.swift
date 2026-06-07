@@ -3,21 +3,15 @@ import SwiftUI
 struct RecordView: View {
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Button(action: {}) {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 36, weight: .semibold))
-                        .frame(width: 96, height: 96)
-                        .background(.tint)
-                        .foregroundStyle(.white)
-                        .clipShape(Circle())
+            VStack(spacing: 28) {
+                CircularIconButton(systemName: "camera.fill", title: "拍照识别小票", action: {})
+                HStack(spacing: 24) {
+                    CircularIconButton(systemName: "photo.on.rectangle", title: "相册上传", action: {})
+                    CircularIconButton(systemName: "square.and.pencil", title: "手动录入", action: {})
                 }
-                Button("从相册上传", action: {})
-                    .buttonStyle(.bordered)
-                Button("手动录入账单", action: {})
-                    .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding()
             .navigationTitle("记一笔")
         }
     }

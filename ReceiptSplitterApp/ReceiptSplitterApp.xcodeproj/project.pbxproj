@@ -18,6 +18,9 @@
 		B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */; };
 		B1B2C3D4E5F6000000000210 /* ReceiptSplitterCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1B2C3D4E5F6000000000602 /* ReceiptSplitterCore */; };
 		B1B2C3D4E5F6000000000211 /* ReceiptSplitterCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1B2C3D4E5F6000000000603 /* ReceiptSplitterCore */; };
+		B1B2C3D4E5F6000000000212 /* CircularIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000112 /* CircularIconButton.swift */; };
+		B1B2C3D4E5F6000000000213 /* PersonBalanceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */; };
+		B1B2C3D4E5F6000000000214 /* LedgerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,6 +45,9 @@
 		A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModelMapper.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000110 /* ReceiptSplitterApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReceiptSplitterApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000111 /* ReceiptSplitterAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReceiptSplitterAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F6000000000112 /* CircularIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircularIconButton.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonBalanceCard.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -86,6 +92,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000005 /* App */,
+				A1B2C3D4E5F600000000000D /* ViewModels */,
 				A1B2C3D4E5F600000000000B /* Persistence */,
 				A1B2C3D4E5F6000000000006 /* Views */,
 			);
@@ -104,6 +111,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000102 /* RootTabView.swift */,
+				A1B2C3D4E5F600000000000C /* Shared */,
 				A1B2C3D4E5F6000000000007 /* Record */,
 				A1B2C3D4E5F6000000000008 /* Ledger */,
 				A1B2C3D4E5F6000000000009 /* Settings */,
@@ -123,8 +131,25 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000104 /* LedgerView.swift */,
+				A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */,
 			);
 			path = Ledger;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F600000000000C /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000112 /* CircularIconButton.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F600000000000D /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */,
+			);
+			path = ViewModels;
 			sourceTree = "<group>";
 		};
 		A1B2C3D4E5F6000000000009 /* Settings */ = {
@@ -265,8 +290,11 @@
 				B1B2C3D4E5F6000000000208 /* PersistentModels.swift in Sources */,
 				B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */,
 				B1B2C3D4E5F6000000000202 /* RootTabView.swift in Sources */,
+				B1B2C3D4E5F6000000000212 /* CircularIconButton.swift in Sources */,
 				B1B2C3D4E5F6000000000203 /* RecordView.swift in Sources */,
 				B1B2C3D4E5F6000000000204 /* LedgerView.swift in Sources */,
+				B1B2C3D4E5F6000000000213 /* PersonBalanceCard.swift in Sources */,
+				B1B2C3D4E5F6000000000214 /* LedgerViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
