@@ -17,6 +17,7 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
+        XCTAssertFalse(vm.isValid)
     }
 
     func testValidReceiptHasNoValidationMessage() {
@@ -33,6 +34,7 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertNil(vm.validationMessage)
+        XCTAssertTrue(vm.isValid)
     }
 
     func testShowsMismatchEvenWhenAnotherIssueComesFirst() {
@@ -49,5 +51,23 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
+        XCTAssertFalse(vm.isValid)
+    }
+
+    func testInvalidReceiptWithoutMismatchIsNotValid() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertNil(vm.validationMessage)
+        XCTAssertFalse(vm.isValid)
     }
 }

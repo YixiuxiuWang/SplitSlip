@@ -27,7 +27,7 @@ struct ReceiptReviewView: View {
         .navigationTitle("校对小票")
         .toolbar {
             Button("下一步") {}
-                .disabled(viewModel.validationMessage != nil)
+                .disabled(!viewModel.isValid)
         }
     }
 }
