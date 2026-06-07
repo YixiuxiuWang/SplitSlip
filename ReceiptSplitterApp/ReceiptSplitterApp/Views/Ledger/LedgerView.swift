@@ -20,7 +20,16 @@ struct LedgerView: View {
             }
             .navigationTitle("账本")
             .toolbar {
-                Button(action: {}) { Image(systemName: "plus.circle.fill") }
+                Button(action: {}) {
+                    Image(systemName: "plus")
+                        .font(.headline)
+                        .frame(width: 32, height: 32)
+                        .background(.tint)
+                        .foregroundStyle(.white)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加成员")
             }
         }
     }
