@@ -36,6 +36,26 @@ The app is local-first. It has no user accounts, no collaboration, no iCloud syn
   - USD: cents.
   - RMB: fen.
 
+## Visual Design Direction
+
+The visual direction should feel native to iOS and close to Apple's system design language: clean hierarchy, restrained color, native motion, native controls where appropriate, SF Symbols, Dynamic Type support, and system colors/materials that work in light and dark mode.
+
+The main visual motif is circular geometry:
+
+- Primary record action uses a camera/shutter-like circular control.
+- Add actions use circular icon buttons with SF Symbols, especially the plus entry for new people.
+- People use circular avatars based on initials and theme colors.
+- Person theme colors appear as circular avatars, small status dots, and light selected states, not as large decorative backgrounds.
+- Settlement and action affordances should prefer icon-led circular controls when the action is familiar.
+- The split matrix remains grid-based for readability, but selected cells can use circular/pill-like amount badges and the person's theme tint.
+
+The app should stay simple and utility-focused:
+
+- Prefer native `NavigationStack`, `TabView`, `List`, sheets, segmented controls, and toolbars.
+- Avoid heavy decorative cards, large gradients, ornamental backgrounds, and marketing-style hero layouts.
+- Keep spacing generous enough for touch, with 44 pt minimum tap targets.
+- Keep text compact and readable; do not let rounded shapes force labels to truncate.
+
 ## Information Architecture
 
 The app has three main areas:
@@ -285,3 +305,4 @@ The MVP is successful when the user can:
 8. See each person's unsettled USD and RMB balances in the Ledger.
 9. Open a person's detail page and inspect bill/settlement history.
 10. Fully or partially settle a person's balance by currency.
+11. Use a clean, Apple-like interface where circular controls, circular avatars, and restrained person theme colors form the main visual language.
