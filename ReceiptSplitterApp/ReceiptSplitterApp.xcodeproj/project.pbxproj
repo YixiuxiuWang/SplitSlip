@@ -21,6 +21,9 @@
 		B1B2C3D4E5F6000000000212 /* CircularIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000112 /* CircularIconButton.swift */; };
 		B1B2C3D4E5F6000000000213 /* PersonBalanceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */; };
 		B1B2C3D4E5F6000000000214 /* LedgerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */; };
+		B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */; };
+		B1B2C3D4E5F6000000000216 /* SplitMatrixViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */; };
+		B1B2C3D4E5F6000000000217 /* SplitMatrixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000117 /* SplitMatrixView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -48,6 +51,9 @@
 		A1B2C3D4E5F6000000000112 /* CircularIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircularIconButton.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonBalanceCard.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixViewModel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000117 /* SplitMatrixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -114,6 +120,7 @@
 				A1B2C3D4E5F600000000000C /* Shared */,
 				A1B2C3D4E5F6000000000007 /* Record */,
 				A1B2C3D4E5F6000000000008 /* Ledger */,
+				A1B2C3D4E5F600000000000E /* Split */,
 				A1B2C3D4E5F6000000000009 /* Settings */,
 			);
 			path = Views;
@@ -148,8 +155,17 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000114 /* LedgerViewModel.swift */,
+				A1B2C3D4E5F6000000000116 /* SplitMatrixViewModel.swift */,
 			);
 			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F600000000000E /* Split */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000117 /* SplitMatrixView.swift */,
+			);
+			path = Split;
 			sourceTree = "<group>";
 		};
 		A1B2C3D4E5F6000000000009 /* Settings */ = {
@@ -174,6 +190,7 @@
 			children = (
 				A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */,
 				A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */,
+				A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -295,6 +312,8 @@
 				B1B2C3D4E5F6000000000204 /* LedgerView.swift in Sources */,
 				B1B2C3D4E5F6000000000213 /* PersonBalanceCard.swift in Sources */,
 				B1B2C3D4E5F6000000000214 /* LedgerViewModel.swift in Sources */,
+				B1B2C3D4E5F6000000000216 /* SplitMatrixViewModel.swift in Sources */,
+				B1B2C3D4E5F6000000000217 /* SplitMatrixView.swift in Sources */,
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -305,6 +324,7 @@
 			files = (
 				B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */,
 				B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */,
+				B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
