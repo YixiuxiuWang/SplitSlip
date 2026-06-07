@@ -37,6 +37,28 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(vm.balances[bob.id]?.usd, -700)
     }
 
+    func testAddPersonTrimsNameAndStartsWithZeroBalances() throws {
+        let vm = LedgerViewModel(people: [], initialBalances: [:])
+
+        let person = vm.addPerson(name: "  Carol  ", themeColorHex: "#AF52DE", createdAt: Date(timeIntervalSince1970: 10))
+        let addedPerson = try XCTUnwrap(person)
+
+        XCTAssertEqual(addedPerson.name, "Carol")
+        XCTAssertEqual(addedPerson.themeColorHex, "#AF52DE")
+        XCTAssertEqual(vm.people.map(\.name), ["Carol"])
+        XCTAssertEqual(vm.balances[addedPerson.id], .zero)
+    }
+
+    func testAddPersonRejectsBlankName() {
+        let vm = LedgerViewModel(people: [], initialBalances: [:])
+
+        let person = vm.addPerson(name: "   ")
+
+        XCTAssertNil(person)
+        XCTAssertTrue(vm.people.isEmpty)
+        XCTAssertTrue(vm.balances.isEmpty)
+    }
+
     private static func person(id: UUID, name: String, isSelf: Bool = false) -> Person {
         Person(id: id, name: name, themeColorHex: "#007AFF", isSelf: isSelf, createdAt: Date(timeIntervalSince1970: 1))
     }

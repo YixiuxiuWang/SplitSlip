@@ -20,6 +20,8 @@ struct CurrencyBalanceTotals: Equatable, Sendable {
 
 @Observable
 final class LedgerViewModel {
+    private static let themeColorPalette = ["#FF3B30", "#34C759", "#AF52DE", "#FF9500", "#5AC8FA", "#FF2D55"]
+
     let selfPerson: Person
     var people: [Person]
     private(set) var settlements: [Settlement]
@@ -54,6 +56,23 @@ final class LedgerViewModel {
     }
 
     @discardableResult
+    func addPerson(name: String, themeColorHex: String? = nil, createdAt: Date = .now) -> Person? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return nil }
+
+        let person = Person(
+            id: UUID(),
+            name: trimmedName,
+            themeColorHex: themeColorHex ?? nextThemeColorHex(),
+            isSelf: false,
+            createdAt: createdAt
+        )
+        people.append(person)
+        balances[person.id] = .zero
+        return person
+    }
+
+    @discardableResult
     func recordSettlement(person: Person, currency: Currency, amountMinor: Int, date: Date = .now) -> Settlement? {
         let currentBalanceMinor = balances[person.id]?.amount(for: currency) ?? 0
         guard currentBalanceMinor != 0, amountMinor > 0 else { return nil }
@@ -76,14 +95,16 @@ final class LedgerViewModel {
     }
 
     private func recalculateBalances() {
-        let initial = initialBalances.flatMap { personId, totals in
+        var nextBalances = Dictionary(uniqueKeysWithValues: people.map { person in
+            (person.id, initialBalances[person.id] ?? .zero)
+        })
+        let initial = nextBalances.flatMap { personId, totals in
             [
                 PersonCurrencyBalance(personId: personId, currency: .usd, netMinor: totals.usd),
                 PersonCurrencyBalance(personId: personId, currency: .rmb, netMinor: totals.rmb)
             ]
         }
         let appliedBalances = LedgerCalculator.applySettlements(initial: initial, settlements: settlements, selfPersonId: selfPerson.id)
-        var nextBalances = initialBalances
         for balance in appliedBalances {
             var totals = nextBalances[balance.personId] ?? .zero
             switch balance.currency {
@@ -95,5 +116,9 @@ final class LedgerViewModel {
             nextBalances[balance.personId] = totals
         }
         balances = nextBalances
+    }
+
+    private func nextThemeColorHex() -> String {
+        Self.themeColorPalette[people.count % Self.themeColorPalette.count]
     }
 }

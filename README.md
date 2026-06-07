@@ -5,7 +5,7 @@ Personal iPhone receipt splitting app.
 ## MVP
 
 - SwiftUI iPhone app.
-- Local SwiftData storage.
+- Local SwiftData storage foundation.
 - USD and RMB ledgers are separate.
 - Local Vision OCR.
 - DeepSeek API key stored in Keychain.
