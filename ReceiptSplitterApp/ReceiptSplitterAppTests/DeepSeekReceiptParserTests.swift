@@ -38,6 +38,9 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Currency: USD"))
         XCTAssertTrue(prompt.contains("Known people: Alice"))
         XCTAssertTrue(prompt.contains("x:0.1 y:0.8 w:0.4 h:0.04"))
+        XCTAssertTrue(prompt.contains("amountMinor"))
+        XCTAssertTrue(prompt.contains("sourceLine"))
+        XCTAssertTrue(prompt.contains("integer minor units"))
     }
 
     private func requestBodyJSON(from request: URLRequest) throws -> [String: Any] {

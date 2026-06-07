@@ -20,7 +20,19 @@ final class DeepSeekReceiptParser {
             .joined(separator: "\n")
         let prompt = """
         Parse this receipt OCR layout into strict JSON matching the ParsedReceipt contract. Currency: \(currency.rawValue). Known people: \(peopleNames.joined(separator: ", ")).
-        Return merchantName, dateISO8601, currency, items, taxMinor, tipMinor, discountMinor, totalMinor, unassignedAmountLines.
+        Return exactly one JSON object with this shape:
+        {
+          "merchantName": String,
+          "dateISO8601": String,
+          "currency": "USD" | "RMB",
+          "items": [{ "name": String, "quantity": Number, "amountMinor": Int, "sourceLine": String }],
+          "taxMinor": Int,
+          "tipMinor": Int,
+          "discountMinor": Int,
+          "totalMinor": Int,
+          "unassignedAmountLines": [String]
+        }
+        All *Minor fields are integer minor units, such as cents or fen, with no decimals. Do not calculate split balances.
         OCR layout:
         \(layoutText)
         """
