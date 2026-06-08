@@ -70,4 +70,38 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertNil(vm.validationMessage)
         XCTAssertFalse(vm.isValid)
     }
+
+    func testShowsNegativeAmountValidationMessage() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Refund", quantity: 1, amountMinor: -500, sourceLine: "Refund -5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: -500,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertEqual(vm.validationMessage, "金额不能为负数：totalMinor")
+        XCTAssertFalse(vm.isValid)
+    }
+
+    func testShowsNonPositiveQuantityValidationMessage() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Milk", quantity: 0, amountMinor: 500, sourceLine: "Milk 5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 500,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertEqual(vm.validationMessage, "项目数量需要大于 0：Milk")
+        XCTAssertFalse(vm.isValid)
+    }
 }
