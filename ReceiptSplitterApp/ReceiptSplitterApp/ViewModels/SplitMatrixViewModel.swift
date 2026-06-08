@@ -5,12 +5,14 @@ import ReceiptSplitterCore
 @Observable
 final class SplitMatrixViewModel {
     let items: [ReceiptItem]
+    let currency: Currency
     var people: [Person]
     private(set) var shares: [ItemShare] = []
 
-    init(items: [ReceiptItem], people: [Person]) {
+    init(items: [ReceiptItem], people: [Person], currency: Currency = .usd) {
         self.items = items
         self.people = people
+        self.currency = currency
     }
 
     func toggle(person: Person, for item: ReceiptItem) {
@@ -25,6 +27,15 @@ final class SplitMatrixViewModel {
 
     func shareAmount(itemId: UUID, personId: UUID) -> Int? {
         shares.first { $0.receiptItemId == itemId && $0.personId == personId }?.amountMinor
+    }
+
+    func itemAmountDisplayString(for item: ReceiptItem) -> String {
+        Money(minorUnits: item.amountMinor, currency: currency).displayString
+    }
+
+    func shareAmountDisplayString(itemId: UUID, personId: UUID) -> String? {
+        guard let amount = shareAmount(itemId: itemId, personId: personId) else { return nil }
+        return Money(minorUnits: amount, currency: currency).displayString
     }
 
     private func rebalance(item: ReceiptItem) {

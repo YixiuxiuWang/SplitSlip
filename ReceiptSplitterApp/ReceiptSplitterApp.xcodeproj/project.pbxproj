@@ -44,6 +44,7 @@
 		B1B2C3D4E5F6000000000229 /* RecordViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */; };
 		B1B2C3D4E5F600000000022A /* RecordViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012A /* RecordViewModel.swift */; };
 		B1B2C3D4E5F600000000022B /* PhotoImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012B /* PhotoImportService.swift */; };
+		B1B2C3D4E5F600000000022C /* ManualReceiptEntryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012C /* ManualReceiptEntryViewModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -94,6 +95,7 @@
 		A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000012A /* RecordViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000012B /* PhotoImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000012C /* ManualReceiptEntryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualReceiptEntryViewModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -205,6 +207,7 @@
 				A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */,
 				A1B2C3D4E5F6000000000125 /* SettlementViewModel.swift */,
 				A1B2C3D4E5F600000000012A /* RecordViewModel.swift */,
+				A1B2C3D4E5F600000000012C /* ManualReceiptEntryViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -408,6 +411,7 @@
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 				B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000222 /* ReceiptReviewView.swift in Sources */,
+				B1B2C3D4E5F600000000022C /* ManualReceiptEntryViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000223 /* ManualReceiptEntryView.swift in Sources */,
 				B1B2C3D4E5F6000000000225 /* SettlementViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000226 /* PersonDetailView.swift in Sources */,

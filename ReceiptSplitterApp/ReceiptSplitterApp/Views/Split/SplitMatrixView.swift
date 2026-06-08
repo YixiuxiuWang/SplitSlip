@@ -16,7 +16,7 @@ struct SplitMatrixView: View {
                         Text(item.name)
                             .font(.subheadline)
                             .fontWeight(.semibold)
-                        Text(Money(minorUnits: item.amountMinor, currency: .usd).displayString)
+                        Text(viewModel.itemAmountDisplayString(for: item))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -44,8 +44,8 @@ struct SplitMatrixView: View {
                                 Button {
                                     viewModel.toggle(person: person, for: item)
                                 } label: {
-                                    if let amount = viewModel.shareAmount(itemId: item.id, personId: person.id) {
-                                        Text(Money(minorUnits: amount, currency: .usd).displayString)
+                                    if let amount = viewModel.shareAmountDisplayString(itemId: item.id, personId: person.id) {
+                                        Text(amount)
                                             .font(.caption)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 5)

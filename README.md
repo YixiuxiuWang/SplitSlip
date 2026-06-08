@@ -12,6 +12,12 @@ Personal iPhone receipt splitting app.
 - Item-level split matrix.
 - Full and partial settlements.
 
+## MVP Notes
+
+- Camera and photo upload are UI entry points; the next step is wiring the real image picker and camera capture.
+- Vision OCR stays local. The DeepSeek request is prepared from OCR text and layout, but the live API execution and response decoding are not enabled yet.
+- SwiftData models are in place; several app screens still use in-memory sample data while the save/load flow is being connected.
+
 ## Build
 
 ```bash

@@ -45,6 +45,69 @@ final class ParsedReceiptValidatorTests: XCTestCase {
         )
     }
 
+    func testParserReportsNegativeTotalAmount() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Discounted Item", quantity: 1, amountMinor: 100, sourceLine: "Discounted Item 1.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 101,
+            totalMinor: -1,
+            unassignedAmountLines: []
+        )
+
+        XCTAssertEqual(ParsedReceiptValidator.validate(parsed), [.negativeAmount(field: "totalMinor")])
+    }
+
+    func testParserReportsNegativeItemAmounts() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Refund", quantity: 1, amountMinor: -500, sourceLine: "Refund -5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: -500,
+            unassignedAmountLines: []
+        )
+
+        XCTAssertEqual(
+            ParsedReceiptValidator.validate(parsed),
+            [
+                .negativeAmount(field: "totalMinor"),
+                .negativeAmount(field: "items[0].amountMinor")
+            ]
+        )
+    }
+
+    func testParserReportsNonPositiveItemQuantities() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Milk", quantity: 0, amountMinor: 500, sourceLine: "Milk 5.00"),
+                ParsedReceiptItem(name: "Bread", quantity: -1, amountMinor: 700, sourceLine: "Bread 7.00")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 1200,
+            unassignedAmountLines: []
+        )
+
+        XCTAssertEqual(
+            ParsedReceiptValidator.validate(parsed),
+            [
+                .nonPositiveQuantity(itemName: "Milk"),
+                .nonPositiveQuantity(itemName: "Bread")
+            ]
+        )
+    }
+
     func testParserAcceptsValidReceipt() {
         let parsed = ParsedReceipt(
             merchantName: "Store",
