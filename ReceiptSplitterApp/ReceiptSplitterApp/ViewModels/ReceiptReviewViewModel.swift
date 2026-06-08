@@ -35,9 +35,34 @@ final class ReceiptReviewViewModel {
         case .totalMismatch:
             return nil
         case let .negativeAmount(field):
-            return "金额不能为负数：\(field)"
+            return "金额不能为负数：\(displayLabel(forNegativeAmountField: field))"
         case let .nonPositiveQuantity(itemName):
             return "项目数量需要大于 0：\(itemName)"
         }
+    }
+
+    private func displayLabel(forNegativeAmountField field: String) -> String {
+        switch field {
+        case "totalMinor":
+            return "总额"
+        case "taxMinor":
+            return "税费"
+        case "tipMinor":
+            return "小费"
+        case "discountMinor":
+            return "折扣"
+        default:
+            return itemName(forNegativeAmountField: field) ?? field
+        }
+    }
+
+    private func itemName(forNegativeAmountField field: String) -> String? {
+        guard field.hasPrefix("items[") else { return nil }
+        guard let closingBracket = field.firstIndex(of: "]") else { return nil }
+
+        let indexStart = field.index(field.startIndex, offsetBy: "items[".count)
+        let indexText = field[indexStart..<closingBracket]
+        guard let index = Int(indexText), parsedReceipt.items.indices.contains(index) else { return nil }
+        return parsedReceipt.items[index].name
     }
 }
