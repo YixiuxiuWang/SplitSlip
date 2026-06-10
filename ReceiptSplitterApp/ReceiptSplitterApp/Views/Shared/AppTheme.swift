@@ -1,5 +1,6 @@
 import ReceiptSplitterCore
 import SwiftUI
+import UIKit
 
 enum AppTheme {
     static let inkHex = "#17221F"
@@ -29,17 +30,20 @@ enum AppTheme {
         negativeHex
     ]
 
-    static let ink = Color(hex: inkHex)
-    static let muted = Color(hex: mutedHex)
-    static let quiet = Color(hex: quietHex)
-    static let background = Color(hex: backgroundHex)
-    static let surface = Color(hex: surfaceHex)
-    static let surfaceTint = Color(hex: surfaceTintHex)
-    static let line = Color(hex: lineHex)
-    static let lineSoft = Color(hex: lineSoftHex)
-    static let chipTint = Color(hex: chipTintHex)
-    static let primary = Color(hex: primaryHex)
-    static let negative = Color(hex: negativeHex)
+    static let ink = Color(lightHex: inkHex, darkHex: "#E7F0EC")
+    static let muted = Color(lightHex: mutedHex, darkHex: "#9AAAA4")
+    static let quiet = Color(lightHex: quietHex, darkHex: "#69786F")
+    static let background = Color(lightHex: backgroundHex, darkHex: "#101614")
+    static let surface = Color(lightHex: surfaceHex, darkHex: "#1B2320")
+    static let surfaceTint = Color(lightHex: surfaceTintHex, darkHex: "#232D29")
+    static let line = Color(lightHex: lineHex, darkHex: "#33413B")
+    static let lineSoft = Color(lightHex: lineSoftHex, darkHex: "#2B3631")
+    static let chipTint = Color(lightHex: chipTintHex, darkHex: "#1F332E")
+    static let primary = Color(lightHex: primaryHex, darkHex: "#83AC9F")
+    static let negative = Color(lightHex: negativeHex, darkHex: "#E97089")
+
+    /// Card shadow fades out in dark mode where the stroke carries the depth cue.
+    static let cardShadow = Color(lightHex: inkHex, darkHex: "#000000", lightAlpha: 0.05, darkAlpha: 0.0)
 
     static func amountColor(minorUnits: Int) -> Color {
         minorUnits < 0 ? negative : primary
@@ -91,7 +95,7 @@ struct AppCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(AppTheme.line, lineWidth: 1)
             }
-            .shadow(color: AppTheme.ink.opacity(0.05), radius: 22, x: 0, y: 12)
+            .shadow(color: AppTheme.cardShadow, radius: 22, x: 0, y: 12)
     }
 }
 
@@ -115,10 +119,25 @@ extension View {
 
 extension Color {
     init(hex: String) {
+        let components = Self.rgbComponents(fromHex: hex)
+        self.init(red: components.red, green: components.green, blue: components.blue)
+    }
+
+    /// Resolves to a different color per interface style so the theme adapts to dark mode.
+    init(lightHex: String, darkHex: String, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) {
+        self.init(uiColor: UIColor { traitCollection in
+            let hex = traitCollection.userInterfaceStyle == .dark ? darkHex : lightHex
+            let alpha = traitCollection.userInterfaceStyle == .dark ? darkAlpha : lightAlpha
+            let components = Self.rgbComponents(fromHex: hex)
+            return UIColor(red: components.red, green: components.green, blue: components.blue, alpha: alpha)
+        })
+    }
+
+    private static func rgbComponents(fromHex hex: String) -> (red: Double, green: Double, blue: Double) {
         let value = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         var int: UInt64 = 0
         Scanner(string: value).scanHexInt64(&int)
-        self.init(
+        return (
             red: Double((int >> 16) & 0xff) / 255,
             green: Double((int >> 8) & 0xff) / 255,
             blue: Double(int & 0xff) / 255
