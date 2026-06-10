@@ -1,2 +1,7 @@
 .superpowers/
 .worktrees/
+.build/
+.swiftpm/
+.DS_Store
+xcuserdata/
+*.xcuserstate
