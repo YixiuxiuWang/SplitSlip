@@ -11,6 +11,11 @@ final class RecordViewModel {
     var isProcessing = false
     var parsedReceipt: ParsedReceipt?
     var errorMessage: String?
+    private(set) var pendingOCRLayout: OCRLayout?
+
+    var canRetryParse: Bool {
+        pendingOCRLayout != nil && parsedReceipt == nil && !isProcessing
+    }
 
     private let ocrService: ReceiptOCRServicing
     private let apiKeyStore: APIKeyStoring
@@ -34,6 +39,7 @@ final class RecordViewModel {
         isProcessing = true
         errorMessage = nil
         parsedReceipt = nil
+        pendingOCRLayout = nil
         defer { isProcessing = false }
 
         let layout: OCRLayout
@@ -44,23 +50,38 @@ final class RecordViewModel {
             return
         }
 
+        pendingOCRLayout = layout
+        await parse(layout: layout)
+    }
+
+    func retryParse() async {
+        guard let layout = pendingOCRLayout, !isProcessing else { return }
+        isProcessing = true
+        errorMessage = nil
+        defer { isProcessing = false }
+
+        await parse(layout: layout)
+    }
+
+    private func parse(layout: OCRLayout) async {
         let apiKey: String
         do {
             apiKey = try apiKeyStore.loadAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         } catch {
-            errorMessage = "读取 API Key 失败，请到设置中重新保存"
+            errorMessage = "读取 API Key 失败，请到设置中重新保存。OCR 结果已保留，可重试"
             return
         }
 
         guard !apiKey.isEmpty else {
-            errorMessage = "请先在设置中填写 DeepSeek API Key"
+            errorMessage = "请先在设置中填写 DeepSeek API Key。OCR 结果已保留，可重试"
             return
         }
 
         do {
             parsedReceipt = try await deepSeekReceiptParser(apiKey, layout, selectedCurrency, [])
+            pendingOCRLayout = nil
         } catch {
-            errorMessage = "DeepSeek 解析失败，请重试"
+            errorMessage = "DeepSeek 解析失败。OCR 结果已保留，可重试"
             return
         }
     }

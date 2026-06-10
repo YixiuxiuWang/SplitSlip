@@ -19,8 +19,9 @@ final class RecordViewModelTests: XCTestCase {
         await viewModel.process(image: makeTestImage())
 
         XCTAssertEqual(ocr.recognizeCallCount, 1)
-        XCTAssertEqual(viewModel.errorMessage, "请先在设置中填写 DeepSeek API Key")
+        XCTAssertEqual(viewModel.errorMessage, "请先在设置中填写 DeepSeek API Key。OCR 结果已保留，可重试")
         XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertTrue(viewModel.canRetryParse)
     }
 
     func testOCRFailureShowsRecognitionFailureAndStopsProcessing() async {
@@ -32,6 +33,7 @@ final class RecordViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.errorMessage, "识别失败，请重试或手动录入")
         XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertFalse(viewModel.canRetryParse)
     }
 
     func testSuccessfulOCRWithAPIKeyParsesReceiptAndKeepsSelectedCurrency() async throws {
@@ -52,6 +54,7 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(try XCTUnwrap(viewModel.parsedReceipt).merchantName, "早市")
         XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertFalse(viewModel.canRetryParse)
     }
 
     func testAPIKeyStoreFailureShowsSettingsFailureMessage() async {
@@ -61,11 +64,12 @@ final class RecordViewModelTests: XCTestCase {
 
         await viewModel.process(image: makeTestImage())
 
-        XCTAssertEqual(viewModel.errorMessage, "读取 API Key 失败，请到设置中重新保存")
+        XCTAssertEqual(viewModel.errorMessage, "读取 API Key 失败，请到设置中重新保存。OCR 结果已保留，可重试")
         XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertTrue(viewModel.canRetryParse)
     }
 
-    func testDeepSeekParseFailureShowsParseFailureMessage() async {
+    func testDeepSeekParseFailureShowsParseFailureMessageAndKeepsLayoutForRetry() async {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _, _ in
@@ -74,8 +78,50 @@ final class RecordViewModelTests: XCTestCase {
 
         await viewModel.process(image: makeTestImage())
 
-        XCTAssertEqual(viewModel.errorMessage, "DeepSeek 解析失败，请重试")
+        XCTAssertEqual(viewModel.errorMessage, "DeepSeek 解析失败。OCR 结果已保留，可重试")
         XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertTrue(viewModel.canRetryParse)
+        XCTAssertEqual(viewModel.pendingOCRLayout, sampleLayout)
+    }
+
+    func testRetryParseReusesPendingLayoutWithoutRerunningOCR() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        var shouldFail = true
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, layout, _, _ in
+            if shouldFail {
+                throw TestError.expected
+            }
+            XCTAssertEqual(layout, self.sampleLayout)
+            return self.sampleParsedReceipt
+        }
+
+        await viewModel.process(image: makeTestImage())
+        XCTAssertTrue(viewModel.canRetryParse)
+
+        shouldFail = false
+        await viewModel.retryParse()
+
+        XCTAssertEqual(ocr.recognizeCallCount, 1)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(try XCTUnwrap(viewModel.parsedReceipt).merchantName, "早市")
+        XCTAssertFalse(viewModel.canRetryParse)
+        XCTAssertNil(viewModel.pendingOCRLayout)
+    }
+
+    func testRetryParseWithoutPendingLayoutDoesNothing() async {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        var parserCallCount = 0
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _, _ in
+            parserCallCount += 1
+            return self.sampleParsedReceipt
+        }
+
+        await viewModel.retryParse()
+
+        XCTAssertEqual(parserCallCount, 0)
+        XCTAssertNil(viewModel.errorMessage)
     }
 
     func testInvalidImageDataShowsReadFailureAndDoesNotRunOCR() async {

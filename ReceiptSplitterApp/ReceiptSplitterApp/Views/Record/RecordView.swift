@@ -158,27 +158,71 @@ struct RecordView: View {
     }
 
     private var draftEntry: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(AppTheme.chipTint)
-                    .frame(width: 42, height: 42)
-                Image(systemName: "doc.text.magnifyingglass")
-                    .foregroundStyle(AppTheme.primary)
-            }
+        Button(action: handleDraftTap) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(AppTheme.chipTint)
+                        .frame(width: 42, height: 42)
+                    Image(systemName: draftIconName)
+                        .foregroundStyle(AppTheme.primary)
+                }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(viewModel.parsedReceipt == nil ? "待分账草稿" : "已识别小票")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.muted)
-                Text(viewModel.parsedReceipt?.merchantName ?? "暂无待处理小票")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(draftCaption)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.muted)
+                    Text(draftTitle)
+                        .font(.headline)
+                }
+                Spacer()
+                if isDraftActionable {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppTheme.quiet)
+                }
             }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppTheme.quiet)
+            .appCard(cornerRadius: 22, padding: 16)
         }
-        .appCard(cornerRadius: 22, padding: 16)
+        .buttonStyle(.plain)
+        .disabled(!isDraftActionable)
+    }
+
+    private var isDraftActionable: Bool {
+        viewModel.parsedReceipt != nil || viewModel.canRetryParse
+    }
+
+    private var draftIconName: String {
+        viewModel.canRetryParse ? "arrow.clockwise" : "doc.text.magnifyingglass"
+    }
+
+    private var draftCaption: String {
+        if viewModel.parsedReceipt != nil {
+            return "已识别小票"
+        }
+        if viewModel.canRetryParse {
+            return "解析失败，OCR 结果已保留"
+        }
+        return "待分账草稿"
+    }
+
+    private var draftTitle: String {
+        if let merchantName = viewModel.parsedReceipt?.merchantName {
+            return merchantName
+        }
+        if viewModel.canRetryParse {
+            return "点按重试 DeepSeek 解析"
+        }
+        return "暂无待处理小票"
+    }
+
+    private func handleDraftTap() {
+        if viewModel.parsedReceipt != nil {
+            showReview = true
+        } else if viewModel.canRetryParse {
+            Task {
+                await viewModel.retryParse()
+            }
+        }
     }
 }
