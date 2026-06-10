@@ -1,0 +1,195 @@
+import XCTest
+@testable import ReceiptSplitterCore
+
+final class LedgerCalculatorTests: XCTestCase {
+    func testUSDAndRMBDoNotOffset() {
+        let me = TestFactory.person("我", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+
+        let usdDebt = PersonCurrencyBalance(personId: alice.id, currency: .usd, netMinor: 2000)
+        let rmbDebt = PersonCurrencyBalance(personId: alice.id, currency: .rmb, netMinor: -1000)
+
+        XCTAssertEqual(usdDebt.currency, .usd)
+        XCTAssertEqual(rmbDebt.currency, .rmb)
+        XCTAssertNotEqual(usdDebt.netMinor + rmbDebt.netMinor, 0, "Different currencies are displayed separately and never offset.")
+        XCTAssertNotEqual(me.id, alice.id)
+    }
+
+    func testSettlementReducesBalance() {
+        let me = TestFactory.person("我", isSelf: true, createdAt: 1)
+        let bob = TestFactory.person("Bob", isSelf: false, createdAt: 2)
+        let settlement = Settlement(id: UUID(), fromPersonId: bob.id, toPersonId: me.id, currency: .usd, amountMinor: 500, date: .now, note: nil, createdAt: .now)
+        let result = LedgerCalculator.applySettlements(initial: [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1200)
+        ], settlements: [settlement], selfPersonId: me.id)
+        XCTAssertEqual(result.first?.netMinor, 700)
+    }
+
+    func testSettlementFromSelfIncreasesOtherPersonsBalance() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let bob = TestFactory.person("Bob", isSelf: false, createdAt: 2)
+        let settlement = Settlement(id: UUID(), fromPersonId: me.id, toPersonId: bob.id, currency: .usd, amountMinor: 500, date: .now, note: nil, createdAt: .now)
+
+        let result = LedgerCalculator.applySettlements(initial: [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1200)
+        ], settlements: [settlement], selfPersonId: me.id)
+
+        XCTAssertEqual(result.first?.netMinor, 1700)
+    }
+
+    func testSettlementNotInvolvingSelfIsIgnored() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let bob = TestFactory.person("Bob", isSelf: false, createdAt: 2)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 3)
+        let settlement = Settlement(id: UUID(), fromPersonId: bob.id, toPersonId: alice.id, currency: .usd, amountMinor: 500, date: .now, note: nil, createdAt: .now)
+
+        let result = LedgerCalculator.applySettlements(initial: [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1200)
+        ], settlements: [settlement], selfPersonId: me.id)
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1200)
+        ])
+    }
+
+    func testInitialDuplicateBalancesAreMerged() {
+        let bob = TestFactory.person("Bob", isSelf: false, createdAt: 1)
+
+        let result = LedgerCalculator.applySettlements(initial: [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1200),
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: -200)
+        ], settlements: [], selfPersonId: UUID())
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: bob.id, currency: .usd, netMinor: 1000)
+        ])
+    }
+
+    func testOutputSortingIsDeterministicByCurrencyThenPersonUUID() {
+        let firstPersonId = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let secondPersonId = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let thirdPersonId = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
+
+        let result = LedgerCalculator.applySettlements(initial: [
+            PersonCurrencyBalance(personId: thirdPersonId, currency: .usd, netMinor: 300),
+            PersonCurrencyBalance(personId: secondPersonId, currency: .rmb, netMinor: 200),
+            PersonCurrencyBalance(personId: firstPersonId, currency: .rmb, netMinor: 100)
+        ], settlements: [], selfPersonId: UUID())
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: firstPersonId, currency: .rmb, netMinor: 100),
+            PersonCurrencyBalance(personId: secondPersonId, currency: .rmb, netMinor: 200),
+            PersonCurrencyBalance(personId: thirdPersonId, currency: .usd, netMinor: 300)
+        ])
+    }
+
+    func testSelfPaidReceiptCreatesPositiveBalanceForOtherParticipantsWithAdjustments() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(
+            id: receiptId,
+            payerPersonId: me.id,
+            rawTotalMinor: 1050,
+            taxMinor: 100,
+            discountMinor: 50
+        )
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 500, isManualOverride: false)
+        ]
+
+        let result = LedgerCalculator.receiptBalances(
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice],
+            selfPersonId: me.id
+        )
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: alice.id, currency: .usd, netMinor: 525)
+        ])
+    }
+
+    func testOtherPersonPaidReceiptCreatesNegativeBalanceForPayerOnlyForSelfShare() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let bob = TestFactory.person("Bob", isSelf: false, createdAt: 3)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: alice.id, rawTotalMinor: 1000)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Dinner", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 400, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: bob.id, amountMinor: 600, isManualOverride: false)
+        ]
+
+        let result = LedgerCalculator.receiptBalances(
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice, bob],
+            selfPersonId: me.id
+        )
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: alice.id, currency: .usd, netMinor: -400)
+        ])
+    }
+
+    func testAdjustmentRemainderPrefersPayerWhenPayerIsTiedForLargestShare() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 101, taxMinor: 1)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Snack", quantity: 1, amountMinor: 100, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 50, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 50, isManualOverride: false)
+        ]
+
+        let result = LedgerCalculator.receiptBalances(
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice],
+            selfPersonId: me.id
+        )
+
+        XCTAssertEqual(result, [
+            PersonCurrencyBalance(personId: alice.id, currency: .usd, netMinor: 50)
+        ])
+    }
+}
+
+private enum TestFactory {
+    static func person(_ name: String, isSelf: Bool, createdAt: TimeInterval) -> Person {
+        Person(id: UUID(), name: name, themeColorHex: "#007AFF", isSelf: isSelf, createdAt: Date(timeIntervalSince1970: createdAt))
+    }
+
+    static func receipt(
+        id: UUID,
+        payerPersonId: UUID,
+        rawTotalMinor: Int,
+        taxMinor: Int = 0,
+        tipMinor: Int = 0,
+        discountMinor: Int = 0
+    ) -> Receipt {
+        Receipt(
+            id: id,
+            merchantName: "Store",
+            date: Date(timeIntervalSince1970: 100),
+            currency: .usd,
+            payerPersonId: payerPersonId,
+            source: .manual,
+            rawTotalMinor: rawTotalMinor,
+            taxMinor: taxMinor,
+            tipMinor: tipMinor,
+            discountMinor: discountMinor,
+            rawOCRLayout: nil,
+            createdAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+    }
+}

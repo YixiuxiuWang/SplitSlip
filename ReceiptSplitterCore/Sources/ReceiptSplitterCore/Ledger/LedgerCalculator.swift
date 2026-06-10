@@ -1,0 +1,189 @@
+import Foundation
+
+public struct PersonCurrencyBalance: Equatable, Sendable {
+    public let personId: UUID
+    public let currency: Currency
+    public let netMinor: Int
+
+    public init(personId: UUID, currency: Currency, netMinor: Int) {
+        self.personId = personId
+        self.currency = currency
+        self.netMinor = netMinor
+    }
+}
+
+public enum LedgerCalculator {
+    public static func responsibilities(
+        for receipt: Receipt,
+        receiptItems: [ReceiptItem],
+        itemShares: [ItemShare],
+        people: [Person]
+    ) -> [UUID: Int] {
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
+        let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+        let baseResponsibilities = itemResponsibilities(
+            receiptItems: receiptItems.filter { $0.receiptId == receipt.id },
+            sharesByItemId: sharesByItemId
+        )
+        return responsibilitiesByApplyingReceiptAdjustments(
+            to: baseResponsibilities,
+            receipt: receipt,
+            peopleById: peopleById
+        )
+    }
+
+    public static func receiptBalances(
+        receipts: [Receipt],
+        receiptItems: [ReceiptItem],
+        itemShares: [ItemShare],
+        people: [Person],
+        selfPersonId: UUID
+    ) -> [PersonCurrencyBalance] {
+        var balances: [BalanceKey: Int] = [:]
+        let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
+        let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+
+        for receipt in receipts {
+            let baseResponsibilities = itemResponsibilities(
+                receiptItems: itemsByReceiptId[receipt.id, default: []],
+                sharesByItemId: sharesByItemId
+            )
+            let responsibilities = responsibilitiesByApplyingReceiptAdjustments(
+                to: baseResponsibilities,
+                receipt: receipt,
+                peopleById: peopleById
+            )
+
+            if receipt.payerPersonId == selfPersonId {
+                for (personId, amountMinor) in responsibilities where personId != selfPersonId && amountMinor != 0 {
+                    balances[BalanceKey(personId: personId, currency: receipt.currency), default: 0] += amountMinor
+                }
+            } else {
+                let selfResponsibilityMinor = responsibilities[selfPersonId] ?? 0
+                if selfResponsibilityMinor != 0 {
+                    balances[BalanceKey(personId: receipt.payerPersonId, currency: receipt.currency), default: 0] -= selfResponsibilityMinor
+                }
+            }
+        }
+
+        return sortedBalances(from: balances)
+    }
+
+    public static func applySettlements(
+        initial: [PersonCurrencyBalance],
+        settlements: [Settlement],
+        selfPersonId: UUID
+    ) -> [PersonCurrencyBalance] {
+        var balances: [BalanceKey: Int] = [:]
+        for balance in initial {
+            let key = BalanceKey(personId: balance.personId, currency: balance.currency)
+            balances[key, default: 0] += balance.netMinor
+        }
+
+        for settlement in settlements {
+            if settlement.toPersonId == selfPersonId {
+                let key = BalanceKey(personId: settlement.fromPersonId, currency: settlement.currency)
+                balances[key, default: 0] -= settlement.amountMinor
+            } else if settlement.fromPersonId == selfPersonId {
+                let key = BalanceKey(personId: settlement.toPersonId, currency: settlement.currency)
+                balances[key, default: 0] += settlement.amountMinor
+            }
+        }
+
+        return sortedBalances(from: balances)
+    }
+
+    private static func itemResponsibilities(
+        receiptItems: [ReceiptItem],
+        sharesByItemId: [UUID: [ItemShare]]
+    ) -> [UUID: Int] {
+        var responsibilities: [UUID: Int] = [:]
+        for item in receiptItems where !isReceiptAdjustmentItem(item) {
+            for share in sharesByItemId[item.id, default: []] {
+                responsibilities[share.personId, default: 0] += share.amountMinor
+            }
+        }
+        return responsibilities
+    }
+
+    private static func responsibilitiesByApplyingReceiptAdjustments(
+        to baseResponsibilities: [UUID: Int],
+        receipt: Receipt,
+        peopleById: [UUID: Person]
+    ) -> [UUID: Int] {
+        let adjustmentMinor = receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
+        guard adjustmentMinor != 0 else { return baseResponsibilities }
+
+        let positiveResponsibilities = baseResponsibilities.filter { $0.value > 0 }
+        let subtotalMinor = positiveResponsibilities.values.reduce(0, +)
+        guard subtotalMinor > 0 else { return baseResponsibilities }
+
+        var adjustedResponsibilities = baseResponsibilities
+        var allocatedMinor = 0
+        for (personId, baseMinor) in positiveResponsibilities {
+            let adjustmentShareMinor = adjustmentMinor * baseMinor / subtotalMinor
+            adjustedResponsibilities[personId, default: 0] += adjustmentShareMinor
+            allocatedMinor += adjustmentShareMinor
+        }
+
+        let remainderMinor = adjustmentMinor - allocatedMinor
+        if remainderMinor != 0,
+           let recipientId = adjustmentRemainderRecipient(
+            responsibilities: positiveResponsibilities,
+            payerPersonId: receipt.payerPersonId,
+            peopleById: peopleById
+           ) {
+            adjustedResponsibilities[recipientId, default: 0] += remainderMinor
+        }
+
+        return adjustedResponsibilities
+    }
+
+    private static func adjustmentRemainderRecipient(
+        responsibilities: [UUID: Int],
+        payerPersonId: UUID,
+        peopleById: [UUID: Person]
+    ) -> UUID? {
+        guard let largestResponsibility = responsibilities.values.max() else { return nil }
+        let tiedPersonIds = responsibilities
+            .filter { $0.value == largestResponsibility }
+            .map(\.key)
+
+        if tiedPersonIds.contains(payerPersonId) {
+            return payerPersonId
+        }
+
+        return tiedPersonIds.sorted { lhs, rhs in
+            let lhsCreatedAt = peopleById[lhs]?.createdAt ?? .distantFuture
+            let rhsCreatedAt = peopleById[rhs]?.createdAt ?? .distantFuture
+            if lhsCreatedAt != rhsCreatedAt {
+                return lhsCreatedAt < rhsCreatedAt
+            }
+            return lhs.uuidString < rhs.uuidString
+        }.first
+    }
+
+    private static func isReceiptAdjustmentItem(_ item: ReceiptItem) -> Bool {
+        if item.sourceLineReference == "taxMinor" || item.sourceLineReference == "tipMinor" || item.sourceLineReference == "discountMinor" {
+            return true
+        }
+        return item.name == "税费" || item.name == "小费" || item.name == "优惠 / Coupon"
+    }
+
+    private static func sortedBalances(from balances: [BalanceKey: Int]) -> [PersonCurrencyBalance] {
+        balances
+            .map { PersonCurrencyBalance(personId: $0.key.personId, currency: $0.key.currency, netMinor: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.currency.rawValue == rhs.currency.rawValue {
+                    return lhs.personId.uuidString < rhs.personId.uuidString
+                }
+                return lhs.currency.rawValue < rhs.currency.rawValue
+            }
+    }
+}
+
+private struct BalanceKey: Hashable {
+    let personId: UUID
+    let currency: Currency
+}
