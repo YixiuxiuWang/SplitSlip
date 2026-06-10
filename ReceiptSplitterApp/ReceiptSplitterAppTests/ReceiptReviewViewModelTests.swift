@@ -20,6 +20,70 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isValid)
     }
 
+    func testConvertUnassignedLineToItemExtractsAmountAndRemovesLine() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 500, sourceLine: "Milk 5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 500,
+            unassignedAmountLines: ["BAG FEE 0.25", "MEMBER CARD"]
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+
+        vm.convertUnassignedLineToItem(at: 0)
+
+        XCTAssertEqual(vm.parsedReceipt.unassignedAmountLines, ["MEMBER CARD"])
+        XCTAssertEqual(vm.parsedReceipt.items.count, 2)
+        XCTAssertEqual(vm.parsedReceipt.items.last?.name, "BAG FEE")
+        XCTAssertEqual(vm.parsedReceipt.items.last?.amountMinor, 25)
+        XCTAssertEqual(vm.parsedReceipt.items.last?.sourceLine, "BAG FEE 0.25")
+    }
+
+    func testConvertUnassignedLineWithoutAmountKeepsLineAsNameWithZeroAmount() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: ["MEMBER CARD"]
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+
+        vm.convertUnassignedLineToItem(at: 0)
+
+        XCTAssertTrue(vm.parsedReceipt.unassignedAmountLines.isEmpty)
+        XCTAssertEqual(vm.parsedReceipt.items.first?.name, "MEMBER CARD")
+        XCTAssertEqual(vm.parsedReceipt.items.first?.amountMinor, 0)
+    }
+
+    func testIgnoreUnassignedLineRemovesOnlyThatLine() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: ["LINE A 1.00", "LINE B 2.00"]
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+
+        vm.ignoreUnassignedLine(at: 0)
+
+        XCTAssertEqual(vm.parsedReceipt.unassignedAmountLines, ["LINE B 2.00"])
+        XCTAssertTrue(vm.parsedReceipt.items.isEmpty)
+    }
+
     func testValidReceiptHasNoValidationMessage() {
         let parsed = ParsedReceipt(
             merchantName: "Store",

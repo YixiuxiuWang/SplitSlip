@@ -103,6 +103,43 @@ final class ReceiptReviewViewModel {
         parsedReceipt.items.remove(at: index)
     }
 
+    func convertUnassignedLineToItem(at index: Int) {
+        guard parsedReceipt.unassignedAmountLines.indices.contains(index) else { return }
+        let line = parsedReceipt.unassignedAmountLines.remove(at: index)
+        let extracted = Self.extractAmount(fromLine: line)
+        parsedReceipt.items.append(
+            ParsedReceiptItem(
+                name: extracted.name.isEmpty ? line : extracted.name,
+                quantity: 1,
+                amountMinor: extracted.amountMinor ?? 0,
+                sourceLine: line
+            )
+        )
+    }
+
+    func ignoreUnassignedLine(at index: Int) {
+        guard parsedReceipt.unassignedAmountLines.indices.contains(index) else { return }
+        parsedReceipt.unassignedAmountLines.remove(at: index)
+    }
+
+    /// Pulls the trailing monetary value out of an OCR line so the converted
+    /// item starts with a sensible amount instead of always zero.
+    static func extractAmount(fromLine line: String) -> (name: String, amountMinor: Int?) {
+        guard let regex = try? NSRegularExpression(pattern: #"[-]?[$¥￥]?\s*(\d{1,3}(?:,\d{3})*|\d+)(\.\d{1,2})?\s*$"#) else {
+            return (line.trimmingCharacters(in: .whitespaces), nil)
+        }
+        let range = NSRange(line.startIndex..., in: line)
+        guard let match = regex.firstMatch(in: line, range: range),
+              let matchRange = Range(match.range, in: line) else {
+            return (line.trimmingCharacters(in: .whitespaces), nil)
+        }
+
+        let amountText = String(line[matchRange])
+        let name = String(line[..<matchRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let amountMinor = parseMinorUnits(from: amountText).flatMap { $0 >= 0 ? $0 : nil }
+        return (name, amountMinor)
+    }
+
     private func message(for issue: ParsedReceiptValidationIssue) -> String? {
         switch issue {
         case .emptyItems:

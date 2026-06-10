@@ -44,6 +44,7 @@ struct ReceiptReviewView: View {
 
                 receiptCard
                 summarySection
+                unassignedLinesSection
                 itemsSection
             }
             .padding(24)
@@ -141,6 +142,58 @@ struct ReceiptReviewView: View {
                 set: { viewModel.updateTotalAmount(text: $0) }
             ), emphasized: true)
         }
+    }
+
+    @ViewBuilder
+    private var unassignedLinesSection: some View {
+        if !viewModel.parsedReceipt.unassignedAmountLines.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("未归类金额行")
+                    .font(.title3.weight(.bold))
+                Text("这些 OCR 行包含金额但未被识别为项目，可以转为项目或忽略")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+
+                ForEach(Array(viewModel.parsedReceipt.unassignedAmountLines.enumerated()), id: \.offset) { index, line in
+                    unassignedLineRow(index: index, line: line)
+                }
+            }
+        }
+    }
+
+    private func unassignedLineRow(index: Int, line: String) -> some View {
+        HStack(spacing: 12) {
+            Text(line)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.ink)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("转为项目") {
+                viewModel.convertUnassignedLineToItem(at: index)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(AppTheme.chipTint)
+            .clipShape(Capsule())
+            .buttonStyle(.plain)
+
+            Button {
+                viewModel.ignoreUnassignedLine(at: index)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .frame(width: 30, height: 30)
+                    .background(AppTheme.surfaceTint)
+                    .foregroundStyle(AppTheme.muted)
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("忽略该行")
+        }
+        .appCard(cornerRadius: 18, padding: 16)
     }
 
     private var itemsSection: some View {
