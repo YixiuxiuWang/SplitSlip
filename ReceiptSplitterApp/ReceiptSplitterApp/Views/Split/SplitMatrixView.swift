@@ -15,13 +15,7 @@ struct SplitMatrixView: View {
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.muted)
 
-                peopleRail
-
-                LazyVStack(spacing: 14) {
-                    ForEach(viewModel.items) { item in
-                        splitRow(for: item)
-                    }
-                }
+                matrixCard
 
                 if !summaryText.isEmpty {
                     Text(summaryText)
@@ -65,72 +59,98 @@ struct SplitMatrixView: View {
         }
     }
 
-    private var peopleRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(viewModel.people) { person in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(hex: person.themeColorHex))
-                            .frame(width: 22, height: 22)
-                        Text(person.name)
-                            .font(.caption.weight(.semibold))
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 42)
-                    .background(AppTheme.surface)
-                    .clipShape(Capsule())
-                    .overlay {
-                        Capsule().stroke(AppTheme.line, lineWidth: 1)
-                    }
-                }
+    private let itemColumnWidth: CGFloat = 124
+    private let personColumnWidth: CGFloat = 78
+    private let headerHeight: CGFloat = 76
+    private let rowHeight: CGFloat = 72
 
-                Button {
-                    showAddPerson = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(AppTheme.ink)
-                        .frame(width: 42, height: 42)
-                        .background(AppTheme.surface)
-                        .clipShape(Circle())
-                        .overlay {
-                            Circle().stroke(AppTheme.line, lineWidth: 1)
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("添加成员")
-            }
-        }
-    }
-
-    private func splitRow(for item: ReceiptItem) -> some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(item.name)
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.ink)
-                    .lineLimit(2)
-                Text(viewModel.itemAmountDisplayString(for: item))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.muted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
+    /// One shared horizontal scroll keeps every person column vertically
+    /// aligned across the header and all item rows.
+    private var matrixCard: some View {
+        HStack(alignment: .top, spacing: 0) {
+            itemColumn
+            Divider()
+                .overlay(AppTheme.lineSoft)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(viewModel.people) { person in
-                        shareButton(person: person, item: item)
+                VStack(spacing: 0) {
+                    personHeaderRow
+                    ForEach(viewModel.items) { item in
+                        HStack(spacing: 0) {
+                            ForEach(viewModel.people) { person in
+                                shareCell(person: person, item: item)
+                                    .frame(width: personColumnWidth, height: rowHeight)
+                            }
+                        }
                     }
                 }
-                .padding(.vertical, 2)
             }
-            .frame(width: 190)
         }
-        .appCard(cornerRadius: 24, padding: 18)
+        .appCard(cornerRadius: 24, padding: 14)
     }
 
-    private func shareButton(person: Person, item: ReceiptItem) -> some View {
+    private var itemColumn: some View {
+        VStack(spacing: 0) {
+            Text("项目")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppTheme.muted)
+                .frame(width: itemColumnWidth, height: headerHeight, alignment: .leading)
+            ForEach(viewModel.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.ink)
+                        .lineLimit(2)
+                    Text(viewModel.itemAmountDisplayString(for: item))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.muted)
+                        .monospacedDigit()
+                }
+                .frame(width: itemColumnWidth, height: rowHeight, alignment: .leading)
+            }
+        }
+        .padding(.trailing, 8)
+    }
+
+    private var personHeaderRow: some View {
+        HStack(spacing: 0) {
+            ForEach(viewModel.people) { person in
+                VStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: person.themeColorHex))
+                        .frame(width: 34, height: 34)
+                        .overlay {
+                            Text(String(person.name.prefix(1)))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                        }
+                    Text(person.name)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.muted)
+                        .lineLimit(1)
+                }
+                .frame(width: personColumnWidth, height: headerHeight)
+            }
+
+            Button {
+                showAddPerson = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(AppTheme.ink)
+                    .frame(width: 38, height: 38)
+                    .background(AppTheme.surfaceTint)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle().stroke(AppTheme.line, lineWidth: 1)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加成员")
+            .frame(width: personColumnWidth, height: headerHeight)
+        }
+    }
+
+    private func shareCell(person: Person, item: ReceiptItem) -> some View {
         let amount = viewModel.shareAmountDisplayString(itemId: item.id, personId: person.id)
         let isSelected = amount != nil
         return VStack(spacing: 5) {
@@ -140,7 +160,7 @@ struct SplitMatrixView: View {
                 ZStack {
                     Circle()
                         .fill(isSelected ? Color(hex: person.themeColorHex) : AppTheme.surfaceTint)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .overlay {
                             Circle().stroke(isSelected ? Color(hex: person.themeColorHex) : AppTheme.line, lineWidth: 1)
                         }
@@ -164,7 +184,9 @@ struct SplitMatrixView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(isSelected ? Color(hex: person.themeColorHex) : AppTheme.quiet)
                     .monospacedDigit()
-                    .frame(width: 58, height: 24)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: personColumnWidth - 8, height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
