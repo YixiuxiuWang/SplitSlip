@@ -6,6 +6,7 @@ struct SplitMatrixView: View {
     let ledgerViewModel: LedgerViewModel
     let onReceiptSaved: () -> Void
     @State private var manualShareDraft: ManualShareDraft?
+    @State private var showAddPerson = false
 
     var body: some View {
         ScrollView {
@@ -44,6 +45,15 @@ struct SplitMatrixView: View {
         .appScreenBackground()
         .navigationTitle("分账")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showAddPerson) {
+            AddPersonSheet { name, themeColorHex in
+                guard let person = ledgerViewModel.addPerson(name: name, themeColorHex: themeColorHex) else {
+                    return false
+                }
+                viewModel.addPerson(person)
+                return true
+            }
+        }
         .sheet(item: $manualShareDraft) { draft in
             ManualShareAmountSheet(draft: draft, currency: viewModel.currency) { text in
                 if viewModel.updateManualShareAmount(item: draft.item, person: draft.person, text: text) {
@@ -75,16 +85,21 @@ struct SplitMatrixView: View {
                     }
                 }
 
-                Image(systemName: "plus")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AppTheme.ink)
-                    .frame(width: 42, height: 42)
-                    .background(AppTheme.surface)
-                    .clipShape(Circle())
-                    .overlay {
-                        Circle().stroke(AppTheme.line, lineWidth: 1)
-                    }
-                    .accessibilityLabel("添加成员")
+                Button {
+                    showAddPerson = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(AppTheme.ink)
+                        .frame(width: 42, height: 42)
+                        .background(AppTheme.surface)
+                        .clipShape(Circle())
+                        .overlay {
+                            Circle().stroke(AppTheme.line, lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加成员")
             }
         }
     }

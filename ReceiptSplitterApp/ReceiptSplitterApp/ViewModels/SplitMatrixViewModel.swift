@@ -117,6 +117,11 @@ final class SplitMatrixViewModel {
         self.isEditingExistingReceipt = true
     }
 
+    func addPerson(_ person: Person) {
+        guard !people.contains(where: { $0.id == person.id }) else { return }
+        people.append(person)
+    }
+
     func toggle(person: Person, for item: ReceiptItem) {
         if let index = shares.firstIndex(where: { $0.receiptItemId == item.id && $0.personId == person.id }) {
             shares.remove(at: index)

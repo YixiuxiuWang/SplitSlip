@@ -22,6 +22,21 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(vm.shareAmountDisplayString(itemId: item.id, personId: alice.id)), "¥8.00")
     }
 
+    func testAddPersonAppendsNewPersonAndIgnoresDuplicates() {
+        let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [item], people: [alice])
+
+        vm.addPerson(bob)
+        vm.addPerson(bob)
+
+        XCTAssertEqual(vm.people.map(\.id), [alice.id, bob.id])
+
+        vm.toggle(person: bob, for: item)
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: bob.id), 500)
+    }
+
     func testTotalShareAmountSumsSelectedItemsForPerson() {
         let receiptId = UUID()
         let milk = ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)

@@ -372,7 +372,7 @@ private struct ReceiptDetailView: View {
     }()
 }
 
-private struct AddPersonSheet: View {
+struct AddPersonSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var selectedColorHex = AppTheme.personColorPalette[1]
