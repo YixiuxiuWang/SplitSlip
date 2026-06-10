@@ -20,6 +20,7 @@ struct PersonDetailView: View {
         }
         .appScreenBackground()
         .navigationTitle(person.name)
+        .sensoryFeedback(.success, trigger: viewModel.settlements.count)
         .toolbar {
             Button("结清") {
                 startSettlement()
@@ -44,7 +45,9 @@ struct PersonDetailView: View {
                     currency: selectedSettlementCurrency,
                     maxAmountMinor: settlementMaxAmountMinor(for: selectedSettlementCurrency)
                 ) { amountMinor in
-                    viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
+                    withAnimation(.snappy(duration: 0.3)) {
+                        _ = viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
+                    }
                 }
             )
         }
@@ -139,6 +142,7 @@ struct PersonDetailView: View {
             Text(displayAmount(amountMinor, currency: currency))
                 .font(.title3.weight(.bold))
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(AppTheme.amountColor(minorUnits: amountMinor))
         }
     }

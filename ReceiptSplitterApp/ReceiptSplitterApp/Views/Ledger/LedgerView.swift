@@ -56,7 +56,43 @@ struct LedgerView: View {
         }
     }
 
+    @ViewBuilder
     private var peopleSection: some View {
+        if viewModel.people.isEmpty {
+            VStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(AppTheme.chipTint)
+                        .frame(width: 56, height: 56)
+                    Image(systemName: "person.crop.circle.badge.plus")
+                        .font(.title2)
+                        .foregroundStyle(AppTheme.primary)
+                }
+                Text("还没有成员")
+                    .font(.headline)
+                Text("点右上角的 + 添加成员，分账后这里会显示每个人的未结余额")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+                    .multilineTextAlignment(.center)
+                Button("添加成员") {
+                    showAddPerson = true
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(AppTheme.primary)
+                .clipShape(Capsule())
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .appCard(cornerRadius: 24, padding: 24)
+        } else {
+            peopleList
+        }
+    }
+
+    private var peopleList: some View {
         LazyVStack(spacing: 14) {
             ForEach(viewModel.people) { person in
                 NavigationLink {

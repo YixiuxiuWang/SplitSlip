@@ -39,6 +39,7 @@ struct SplitMatrixView: View {
         .appScreenBackground()
         .navigationTitle("分账")
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.selection, trigger: viewModel.shares)
         .sheet(isPresented: $showAddPerson) {
             AddPersonSheet { name, themeColorHex in
                 guard let person = ledgerViewModel.addPerson(name: name, themeColorHex: themeColorHex) else {
@@ -155,7 +156,9 @@ struct SplitMatrixView: View {
         let isSelected = amount != nil
         return VStack(spacing: 5) {
             Button {
-                viewModel.toggle(person: person, for: item)
+                withAnimation(.snappy(duration: 0.25)) {
+                    viewModel.toggle(person: person, for: item)
+                }
             } label: {
                 ZStack {
                     Circle()
@@ -168,6 +171,7 @@ struct SplitMatrixView: View {
                         Image(systemName: "checkmark")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
+                            .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
@@ -177,13 +181,16 @@ struct SplitMatrixView: View {
                 if let amount {
                     manualShareDraft = ManualShareDraft(item: item, person: person, amountText: amount)
                 } else {
-                    viewModel.toggle(person: person, for: item)
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.toggle(person: person, for: item)
+                    }
                 }
             } label: {
                 Text(amount ?? "-")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(isSelected ? Color(hex: person.themeColorHex) : AppTheme.quiet)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(width: personColumnWidth - 8, height: 22)

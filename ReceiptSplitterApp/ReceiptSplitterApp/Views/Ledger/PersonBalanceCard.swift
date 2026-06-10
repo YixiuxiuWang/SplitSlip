@@ -30,6 +30,7 @@ struct PersonBalanceCard: View {
                 .font(.title3.weight(.bold))
                 .foregroundStyle(AppTheme.amountColor(minorUnits: selectedAmount))
                 .monospacedDigit()
+                .contentTransition(.numericText())
         }
         .appCard(cornerRadius: 24, padding: 16)
     }
@@ -60,7 +61,7 @@ struct PersonBalanceCard: View {
         case let amount where amount > 0:
             return "欠我 \(Money(minorUnits: amount, currency: selectedCurrency).displayString)"
         case let amount where amount < 0:
-            return "我欠他 \(Money(minorUnits: abs(amount), currency: selectedCurrency).displayString)"
+            return "我欠 TA \(Money(minorUnits: abs(amount), currency: selectedCurrency).displayString)"
         default:
             return "已结清"
         }
