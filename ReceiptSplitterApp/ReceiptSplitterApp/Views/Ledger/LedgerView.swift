@@ -1,0 +1,443 @@
+import SwiftUI
+import ReceiptSplitterCore
+
+struct LedgerView: View {
+    let viewModel: LedgerViewModel
+    @State private var showAddPerson = false
+    @State private var selectedCurrency: Currency = .usd
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    header
+                    peopleSection
+                    recentSection
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+            }
+            .appScreenBackground()
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showAddPerson) {
+                AddPersonSheet { name, themeColorHex in
+                    viewModel.addPerson(name: name, themeColorHex: themeColorHex) != nil
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("未结账款")
+                        .font(.largeTitle.weight(.bold))
+                    Text("按人查看，两套账本互不抵消")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.muted)
+                }
+                Spacer()
+                Button {
+                    showAddPerson = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 48, height: 48)
+                        .background(AppTheme.primary)
+                        .foregroundStyle(.white)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加成员")
+            }
+            CurrencySegmentedControl(selection: $selectedCurrency)
+        }
+    }
+
+    private var peopleSection: some View {
+        LazyVStack(spacing: 14) {
+            ForEach(viewModel.people) { person in
+                NavigationLink {
+                    PersonDetailView(person: person, viewModel: viewModel)
+                } label: {
+                    PersonBalanceCard(
+                        person: person,
+                        usdMinor: viewModel.balances[person.id]?.usd ?? 0,
+                        rmbMinor: viewModel.balances[person.id]?.rmb ?? 0,
+                        selectedCurrency: selectedCurrency
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("最近账单")
+                .font(.title3.weight(.bold))
+
+            if viewModel.receipts.isEmpty {
+                HStack(spacing: 14) {
+                    Image(systemName: "doc.text")
+                        .foregroundStyle(AppTheme.primary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("暂无账单记录")
+                            .font(.headline)
+                        Text("完成一次分账后会显示在这里")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.muted)
+                    }
+                    Spacer()
+                }
+                .appCard(cornerRadius: 20, padding: 16)
+            } else {
+                ForEach(Array(viewModel.receipts.prefix(6))) { receipt in
+                    NavigationLink {
+                        ReceiptDetailView(receipt: receipt, viewModel: viewModel)
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle()
+                                    .fill(AppTheme.chipTint)
+                                    .frame(width: 42, height: 42)
+                                Image(systemName: "doc.text")
+                                    .foregroundStyle(AppTheme.primary)
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(receipt.merchantName)
+                                    .font(.headline)
+                                Text(Self.receiptDateFormatter.string(from: receipt.date))
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.muted)
+                            }
+                            Spacer()
+                            Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
+                                .font(.headline.weight(.semibold))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.quiet)
+                        }
+                        .appCard(cornerRadius: 20, padding: 16)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private static let receiptDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}
+
+private struct ReceiptDetailView: View {
+    @Environment(\.dismiss) private var dismiss
+    let receiptId: UUID
+    let viewModel: LedgerViewModel
+
+    @State private var showEditSplit = false
+    @State private var showEditReceipt = false
+    @State private var showDeleteConfirmation = false
+
+    init(receipt: Receipt, viewModel: LedgerViewModel) {
+        self.receiptId = receipt.id
+        self.viewModel = viewModel
+    }
+
+    var body: some View {
+        Group {
+            if let receipt {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        header(for: receipt)
+                        summarySection(for: receipt)
+                        itemsSection
+                    }
+                    .padding(24)
+                }
+            } else {
+                ContentUnavailableView("账单已删除", systemImage: "trash", description: Text("这张账单已经不在当前账本中"))
+            }
+        }
+        .appScreenBackground()
+        .navigationTitle("账单详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showEditReceipt = true
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .disabled(receipt == nil)
+                .accessibilityLabel("编辑账单内容")
+
+                Button {
+                    showEditSplit = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .disabled(receipt == nil)
+                .accessibilityLabel("编辑分账")
+
+                Button(role: .destructive) {
+                    showDeleteConfirmation = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(receipt == nil)
+                .accessibilityLabel("删除账单")
+            }
+        }
+        .navigationDestination(isPresented: $showEditReceipt) {
+            if let receipt {
+                ReceiptReviewView(
+                    viewModel: ReceiptReviewViewModel(receipt: receipt, items: receiptItems),
+                    ledgerViewModel: viewModel,
+                    source: receipt.source,
+                    existingReceipt: receipt,
+                    existingItems: receiptItems,
+                    existingShares: sharesForReceipt
+                ) {
+                    showEditReceipt = false
+                }
+            }
+        }
+        .navigationDestination(isPresented: $showEditSplit) {
+            if let receipt {
+                SplitMatrixView(
+                    viewModel: SplitMatrixViewModel(
+                        receipt: receipt,
+                        allItems: viewModel.receiptItems,
+                        allShares: viewModel.itemShares,
+                        people: [viewModel.selfPerson] + viewModel.people
+                    ),
+                    ledgerViewModel: viewModel
+                ) {
+                    showEditSplit = false
+                }
+            }
+        }
+        .confirmationDialog("删除这张账单？", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
+            Button("删除账单", role: .destructive) {
+                if viewModel.deleteReceipt(id: receiptId) {
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后会移除对应项目和分账记录，并重新计算余额。")
+        }
+    }
+
+    private var receipt: Receipt? {
+        viewModel.receipts.first { $0.id == receiptId }
+    }
+
+    private var receiptItems: [ReceiptItem] {
+        viewModel.receiptItems.filter { $0.receiptId == receiptId }
+    }
+
+    private var sharesByItemId: [UUID: [ItemShare]] {
+        Dictionary(grouping: viewModel.itemShares, by: \.receiptItemId)
+    }
+
+    private var sharesForReceipt: [ItemShare] {
+        let itemIds = Set(receiptItems.map(\.id))
+        return viewModel.itemShares.filter { itemIds.contains($0.receiptItemId) }
+    }
+
+    private func header(for receipt: Receipt) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(receipt.merchantName)
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(AppTheme.ink)
+            Text("\(Self.dateFormatter.string(from: receipt.date)) · \(payerText(for: receipt))")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summarySection(for receipt: Receipt) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("汇总")
+                .font(.title3.weight(.bold))
+            amountRow(title: "总额", amountMinor: receipt.rawTotalMinor, currency: receipt.currency, emphasized: true)
+            if receipt.taxMinor != 0 {
+                amountRow(title: "税费", amountMinor: receipt.taxMinor, currency: receipt.currency)
+            }
+            if receipt.tipMinor != 0 {
+                amountRow(title: "小费", amountMinor: receipt.tipMinor, currency: receipt.currency)
+            }
+            if receipt.discountMinor != 0 {
+                amountRow(title: "优惠", amountMinor: -receipt.discountMinor, currency: receipt.currency)
+            }
+        }
+    }
+
+    private var itemsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("项目")
+                .font(.title3.weight(.bold))
+            if receiptItems.isEmpty {
+                Text("暂无项目")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .appCard(cornerRadius: 18, padding: 16)
+            } else {
+                ForEach(receiptItems) { item in
+                    itemRow(item)
+                }
+            }
+        }
+    }
+
+    private func amountRow(title: String, amountMinor: Int, currency: Currency, emphasized: Bool = false) -> some View {
+        HStack {
+            Text(title)
+                .font(emphasized ? .headline.weight(.bold) : .headline)
+            Spacer()
+            Text(Money(minorUnits: amountMinor, currency: currency).displayString)
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+        }
+        .appCard(cornerRadius: 18, padding: 16)
+    }
+
+    private func itemRow(_ item: ReceiptItem) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.name)
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.ink)
+                Text(participantsText(for: item))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.muted)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Text(Money(minorUnits: item.amountMinor, currency: receipt?.currency ?? .usd).displayString)
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+        }
+        .appCard(cornerRadius: 18, padding: 16)
+    }
+
+    private func participantsText(for item: ReceiptItem) -> String {
+        let shares = sharesByItemId[item.id, default: []]
+        guard !shares.isEmpty else { return "未分配" }
+
+        return shares
+            .sorted { lhs, rhs in
+                name(for: lhs.personId) < name(for: rhs.personId)
+            }
+            .map { share in
+                "\(name(for: share.personId)) \(Money(minorUnits: share.amountMinor, currency: receipt?.currency ?? .usd).displayString)"
+            }
+            .joined(separator: " · ")
+    }
+
+    private func payerText(for receipt: Receipt) -> String {
+        if receipt.payerPersonId == viewModel.selfPerson.id {
+            return "我付款"
+        }
+        return "\(name(for: receipt.payerPersonId)) 付款"
+    }
+
+    private func name(for personId: UUID) -> String {
+        if personId == viewModel.selfPerson.id {
+            return viewModel.selfPerson.name
+        }
+        return viewModel.people.first { $0.id == personId }?.name ?? "未知成员"
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}
+
+private struct AddPersonSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var selectedColorHex = AppTheme.personColorPalette[1]
+
+    let onSave: (String, String) -> Bool
+
+    private let colorChoices = AppTheme.personColorPalette
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("姓名", text: $name)
+                        .textInputAutocapitalization(.never)
+                }
+
+                Section("主题色") {
+                    HStack(spacing: 12) {
+                        ForEach(colorChoices, id: \.self) { colorHex in
+                            Button {
+                                selectedColorHex = colorHex
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: colorHex))
+                                    .frame(width: 32, height: 32)
+                                    .overlay {
+                                        if selectedColorHex == colorHex {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("主题色")
+                            .accessibilityValue(selectedColorHex == colorHex ? "已选择" : "")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("新增成员")
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.background)
+            .tint(AppTheme.primary)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if onSave(name, selectedColorHex) {
+                            dismiss()
+                        }
+                    }
+                    .disabled(!canSave)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,358 @@
+import Foundation
+import Observation
+import ReceiptSplitterCore
+
+struct CurrencyBalanceTotals: Codable, Equatable, Sendable {
+    var usd: Int
+    var rmb: Int
+
+    static let zero = CurrencyBalanceTotals(usd: 0, rmb: 0)
+
+    func amount(for currency: Currency) -> Int {
+        switch currency {
+        case .usd:
+            usd
+        case .rmb:
+            rmb
+        }
+    }
+
+    static func from(balances: [PersonCurrencyBalance]) -> [UUID: CurrencyBalanceTotals] {
+        var totalsByPersonId: [UUID: CurrencyBalanceTotals] = [:]
+        for balance in balances {
+            var totals = totalsByPersonId[balance.personId] ?? .zero
+            switch balance.currency {
+            case .usd:
+                totals.usd += balance.netMinor
+            case .rmb:
+                totals.rmb += balance.netMinor
+            }
+            totalsByPersonId[balance.personId] = totals
+        }
+        return totalsByPersonId
+    }
+}
+
+struct LedgerActivity: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case receipt
+        case settlement
+    }
+
+    let id: UUID
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let currency: Currency
+    let amountMinor: Int
+    let date: Date
+}
+
+@Observable
+final class LedgerViewModel {
+    private static let themeColorPalette = AppTheme.personColorPalette
+
+    let selfPerson: Person
+    var people: [Person]
+    private(set) var settlements: [Settlement]
+    private(set) var receipts: [Receipt]
+    private(set) var receiptItems: [ReceiptItem]
+    private(set) var itemShares: [ItemShare]
+    private var balanceBasis: [UUID: CurrencyBalanceTotals]
+    private(set) var balances: [UUID: CurrencyBalanceTotals]
+    private let storage: LedgerStateStoring?
+
+    init(
+        selfPerson: Person = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            name: "我",
+            themeColorHex: AppTheme.primaryHex,
+            isSelf: true,
+            createdAt: Date(timeIntervalSince1970: 0)
+        ),
+        people: [Person]? = nil,
+        initialBalances: [UUID: CurrencyBalanceTotals]? = nil,
+        settlements: [Settlement] = [],
+        receipts: [Receipt] = [],
+        receiptItems: [ReceiptItem] = [],
+        itemShares: [ItemShare] = [],
+        storage: LedgerStateStoring? = nil
+    ) {
+        self.storage = storage
+        if people == nil,
+           initialBalances == nil,
+           settlements.isEmpty,
+           receipts.isEmpty,
+           receiptItems.isEmpty,
+           itemShares.isEmpty,
+           let snapshot = storage?.loadSnapshot() {
+            let migratedBalanceBasis = Self.migratedBalanceBasis(from: snapshot)
+            self.selfPerson = snapshot.selfPerson
+            self.people = snapshot.people
+            self.balanceBasis = migratedBalanceBasis
+            self.settlements = snapshot.settlements
+            self.receipts = snapshot.receipts
+            self.receiptItems = snapshot.receiptItems
+            self.itemShares = snapshot.itemShares
+            self.balances = migratedBalanceBasis
+            recalculateBalances()
+            return
+        }
+
+        let seededPeople = people ?? (storage == nil ? [
+            Person(id: UUID(), name: "Alice", themeColorHex: AppTheme.alexHex, isSelf: false, createdAt: Date(timeIntervalSince1970: 1)),
+            Person(id: UUID(), name: "Bob", themeColorHex: AppTheme.miaHex, isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        ] : [])
+
+        self.selfPerson = selfPerson
+        self.people = seededPeople
+        let seededBalances = initialBalances ?? (storage == nil ? Dictionary(uniqueKeysWithValues: seededPeople.map { person in
+            (person.id, person.name == "Alice" ? CurrencyBalanceTotals(usd: 4420, rmb: 0) : CurrencyBalanceTotals(usd: 8420, rmb: 0))
+        }) : [:])
+        self.balanceBasis = seededBalances
+        self.settlements = settlements
+        self.receipts = receipts
+        self.receiptItems = receiptItems
+        self.itemShares = itemShares
+        self.balances = seededBalances
+        recalculateBalances()
+    }
+
+    @discardableResult
+    func addPerson(name: String, themeColorHex: String? = nil, createdAt: Date = .now) -> Person? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return nil }
+
+        let person = Person(
+            id: UUID(),
+            name: trimmedName,
+            themeColorHex: themeColorHex ?? nextThemeColorHex(),
+            isSelf: false,
+            createdAt: createdAt
+        )
+        people.append(person)
+        balanceBasis[person.id] = .zero
+        balances[person.id] = .zero
+        saveSnapshot()
+        return person
+    }
+
+    @discardableResult
+    func recordSettlement(person: Person, currency: Currency, amountMinor: Int, date: Date = .now) -> Settlement? {
+        let currentBalanceMinor = balances[person.id]?.amount(for: currency) ?? 0
+        guard currentBalanceMinor != 0, amountMinor > 0 else { return nil }
+
+        let settlementAmountMinor = min(amountMinor, SettlementViewModel.absoluteMinorUnits(currentBalanceMinor))
+        let settlement = Settlement(
+            id: UUID(),
+            fromPersonId: currentBalanceMinor > 0 ? person.id : selfPerson.id,
+            toPersonId: currentBalanceMinor > 0 ? selfPerson.id : person.id,
+            currency: currency,
+            amountMinor: settlementAmountMinor,
+            date: date,
+            note: nil,
+            createdAt: .now
+        )
+
+        settlements.append(settlement)
+        recalculateBalances()
+        saveSnapshot()
+        return settlement
+    }
+
+    func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
+        receipts.append(receipt)
+        receiptItems.append(contentsOf: items)
+        itemShares.append(contentsOf: shares)
+
+        recalculateBalances()
+        saveSnapshot()
+    }
+
+    @discardableResult
+    func updateReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) -> Bool {
+        guard let receiptIndex = receipts.firstIndex(where: { $0.id == receipt.id }) else { return false }
+
+        receipts[receiptIndex] = receipt
+        replaceReceiptGraph(receiptId: receipt.id, items: items, shares: shares)
+        recalculateBalances()
+        saveSnapshot()
+        return true
+    }
+
+    @discardableResult
+    func deleteReceipt(id receiptId: UUID) -> Bool {
+        guard receipts.contains(where: { $0.id == receiptId }) else { return false }
+
+        receipts.removeAll { $0.id == receiptId }
+        replaceReceiptGraph(receiptId: receiptId, items: [], shares: [])
+        recalculateBalances()
+        saveSnapshot()
+        return true
+    }
+
+    func activities(for person: Person) -> [LedgerActivity] {
+        let receiptActivities = receipts.compactMap { receiptActivity(for: $0, person: person) }
+        let settlementActivities = settlements.compactMap { settlementActivity(for: $0, person: person) }
+        return (receiptActivities + settlementActivities).sorted { lhs, rhs in
+            if lhs.date != rhs.date {
+                return lhs.date > rhs.date
+            }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
+    private func recalculateBalances() {
+        var nextBalances = Dictionary(uniqueKeysWithValues: people.map { person in
+            (person.id, CurrencyBalanceTotals.zero)
+        })
+        var initial = balanceBasis.flatMap { personId, totals in
+            [
+                PersonCurrencyBalance(personId: personId, currency: .usd, netMinor: totals.usd),
+                PersonCurrencyBalance(personId: personId, currency: .rmb, netMinor: totals.rmb)
+            ]
+        }
+        initial.append(
+            contentsOf: LedgerCalculator.receiptBalances(
+                receipts: receipts,
+                receiptItems: receiptItems,
+                itemShares: itemShares,
+                people: [selfPerson] + people,
+                selfPersonId: selfPerson.id
+            )
+        )
+        let appliedBalances = LedgerCalculator.applySettlements(initial: initial, settlements: settlements, selfPersonId: selfPerson.id)
+        for balance in appliedBalances {
+            var totals = nextBalances[balance.personId] ?? .zero
+            switch balance.currency {
+            case .usd:
+                totals.usd = balance.netMinor
+            case .rmb:
+                totals.rmb = balance.netMinor
+            }
+            nextBalances[balance.personId] = totals
+        }
+        balances = nextBalances
+    }
+
+    private func replaceReceiptGraph(receiptId: UUID, items: [ReceiptItem], shares: [ItemShare]) {
+        let existingItemIds = Set(receiptItems.filter { $0.receiptId == receiptId }.map(\.id))
+        receiptItems.removeAll { $0.receiptId == receiptId }
+        itemShares.removeAll { existingItemIds.contains($0.receiptItemId) }
+
+        let replacementItemIds = Set(items.map(\.id))
+        receiptItems.append(contentsOf: items)
+        itemShares.append(contentsOf: shares.filter { replacementItemIds.contains($0.receiptItemId) })
+    }
+
+    private func receiptActivity(for receipt: Receipt, person: Person) -> LedgerActivity? {
+        let receiptItemsForReceipt = receiptItems.filter { $0.receiptId == receipt.id }
+        let itemIds = Set(receiptItemsForReceipt.map(\.id))
+        let sharesForReceipt = itemShares.filter { itemIds.contains($0.receiptItemId) }
+        let amountMinor = LedgerCalculator.receiptBalances(
+            receipts: [receipt],
+            receiptItems: receiptItemsForReceipt,
+            itemShares: sharesForReceipt,
+            people: [selfPerson] + people,
+            selfPersonId: selfPerson.id
+        )
+        .first { $0.personId == person.id }?
+        .netMinor ?? 0
+
+        guard amountMinor != 0 else { return nil }
+
+        return LedgerActivity(
+            id: receipt.id,
+            kind: .receipt,
+            title: receipt.merchantName,
+            subtitle: receiptPayerDescription(for: receipt),
+            currency: receipt.currency,
+            amountMinor: amountMinor,
+            date: receipt.date
+        )
+    }
+
+    private func settlementActivity(for settlement: Settlement, person: Person) -> LedgerActivity? {
+        let amountMinor: Int
+        let subtitle: String
+        if settlement.fromPersonId == person.id && settlement.toPersonId == selfPerson.id {
+            amountMinor = -settlement.amountMinor
+            subtitle = "\(person.name) 支付"
+        } else if settlement.fromPersonId == selfPerson.id && settlement.toPersonId == person.id {
+            amountMinor = settlement.amountMinor
+            subtitle = "我支付"
+        } else {
+            return nil
+        }
+
+        return LedgerActivity(
+            id: settlement.id,
+            kind: .settlement,
+            title: "结清",
+            subtitle: subtitle,
+            currency: settlement.currency,
+            amountMinor: amountMinor,
+            date: settlement.date
+        )
+    }
+
+    private func receiptPayerDescription(for receipt: Receipt) -> String {
+        if receipt.payerPersonId == selfPerson.id {
+            return "我付款"
+        }
+        if let payer = people.first(where: { $0.id == receipt.payerPersonId }) {
+            return "\(payer.name) 付款"
+        }
+        return "其他人付款"
+    }
+
+    private static func migratedBalanceBasis(from snapshot: LedgerSnapshot) -> [UUID: CurrencyBalanceTotals] {
+        guard !snapshot.receipts.isEmpty else { return snapshot.balanceBasis }
+
+        let receiptBalanceBasis = CurrencyBalanceTotals.from(
+            balances: LedgerCalculator.receiptBalances(
+                receipts: snapshot.receipts,
+                receiptItems: snapshot.receiptItems,
+                itemShares: snapshot.itemShares,
+                people: [snapshot.selfPerson] + snapshot.people,
+                selfPersonId: snapshot.selfPerson.id
+            )
+        )
+
+        var migratedBalanceBasis = snapshot.balanceBasis
+        for (personId, receiptTotals) in receiptBalanceBasis {
+            guard var totals = migratedBalanceBasis[personId] else { continue }
+            totals.usd = Self.removingLegacyReceiptTotalIfPresent(from: totals.usd, receiptTotal: receiptTotals.usd)
+            totals.rmb = Self.removingLegacyReceiptTotalIfPresent(from: totals.rmb, receiptTotal: receiptTotals.rmb)
+            migratedBalanceBasis[personId] = totals
+        }
+        return migratedBalanceBasis
+    }
+
+    private static func removingLegacyReceiptTotalIfPresent(from storedTotal: Int, receiptTotal: Int) -> Int {
+        guard receiptTotal != 0, storedTotal != 0 else { return storedTotal }
+        guard (storedTotal > 0) == (receiptTotal > 0) else { return storedTotal }
+        guard SettlementViewModel.absoluteMinorUnits(storedTotal) >= SettlementViewModel.absoluteMinorUnits(receiptTotal) else {
+            return storedTotal
+        }
+        return storedTotal - receiptTotal
+    }
+
+    private func nextThemeColorHex() -> String {
+        Self.themeColorPalette[people.count % Self.themeColorPalette.count]
+    }
+
+    private func saveSnapshot() {
+        storage?.saveSnapshot(
+            LedgerSnapshot(
+                selfPerson: selfPerson,
+                people: people,
+                balanceBasis: balanceBasis,
+                settlements: settlements,
+                receipts: receipts,
+                receiptItems: receiptItems,
+                itemShares: itemShares
+            )
+        )
+    }
+}

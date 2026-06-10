@@ -1,0 +1,184 @@
+import SwiftUI
+import PhotosUI
+import ReceiptSplitterCore
+import UIKit
+
+struct RecordView: View {
+    let ledgerViewModel: LedgerViewModel
+    let defaultCurrency: Currency
+    let onReceiptSaved: () -> Void
+
+    @State private var viewModel: RecordViewModel
+    @State private var showManualEntry = false
+    @State private var showReview = false
+    @State private var showCamera = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pendingSource: ReceiptSource = .photo
+
+    init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, onReceiptSaved: @escaping () -> Void) {
+        self.ledgerViewModel = ledgerViewModel
+        self.defaultCurrency = defaultCurrency
+        self.onReceiptSaved = onReceiptSaved
+        _viewModel = State(initialValue: RecordViewModel(selectedCurrency: defaultCurrency))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    header
+
+                    VStack(spacing: 20) {
+                        CircularIconButton(
+                            systemName: "camera.fill",
+                            title: "拍照识别",
+                            subtitle: "本机 OCR 后再整理文本",
+                            size: 152,
+                            variant: .primary,
+                            action: openCamera
+                        )
+                        .frame(maxWidth: .infinity)
+
+                        HStack(spacing: 40) {
+                            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                                CircularIconLabel(systemName: "square.and.arrow.up", title: "上传")
+                            }
+                            .buttonStyle(.plain)
+
+                            CircularIconButton(systemName: "plus", title: "手动") {
+                                showManualEntry = true
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    statusContent
+                    draftEntry
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+            }
+            .appScreenBackground()
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showManualEntry) {
+                ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: onReceiptSaved)
+            }
+            .navigationDestination(isPresented: $showReview) {
+                if let parsedReceipt = viewModel.parsedReceipt {
+                    ReceiptReviewView(
+                        viewModel: ReceiptReviewViewModel(parsedReceipt: parsedReceipt),
+                        ledgerViewModel: ledgerViewModel,
+                        source: pendingSource,
+                        onReceiptSaved: onReceiptSaved
+                    )
+                }
+            }
+            .sheet(isPresented: $showCamera) {
+                CameraCaptureView { image in
+                    Task {
+                        pendingSource = .photo
+                        await viewModel.process(image: image)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                loadPhoto(newItem)
+            }
+            .onChange(of: viewModel.parsedReceipt) { _, newReceipt in
+                showReview = newReceipt != nil
+            }
+            .onChange(of: defaultCurrency) { _, newCurrency in
+                guard viewModel.parsedReceipt == nil, !viewModel.isProcessing else { return }
+                viewModel.selectedCurrency = newCurrency
+            }
+        }
+    }
+
+    private func openCamera() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            viewModel.errorMessage = "当前设备不支持相机，请使用上传或手动录入"
+            return
+        }
+
+        showCamera = true
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        pendingSource = .upload
+
+        Task {
+            do {
+                let data = try await item.loadTransferable(type: Data.self)
+                await viewModel.process(imageData: data)
+            } catch {
+                await viewModel.process(imageData: nil)
+            }
+            selectedPhotoItem = nil
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("记账")
+                    .font(.largeTitle.weight(.bold))
+                Text("拍照、上传或手动录入")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+            }
+            Spacer()
+            CurrencySegmentedControl(selection: Binding(
+                get: { viewModel.selectedCurrency },
+                set: { viewModel.selectedCurrency = $0 }
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var statusContent: some View {
+        if viewModel.isProcessing {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(AppTheme.primary)
+                Text("识别中")
+                    .font(.subheadline.weight(.medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        } else if let errorMessage = viewModel.errorMessage {
+            Text(errorMessage)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var draftEntry: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(AppTheme.chipTint)
+                    .frame(width: 42, height: 42)
+                Image(systemName: "doc.text.magnifyingglass")
+                    .foregroundStyle(AppTheme.primary)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(viewModel.parsedReceipt == nil ? "待分账草稿" : "已识别小票")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.muted)
+                Text(viewModel.parsedReceipt?.merchantName ?? "暂无待处理小票")
+                    .font(.headline)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(AppTheme.quiet)
+        }
+        .appCard(cornerRadius: 22, padding: 16)
+    }
+}

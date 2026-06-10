@@ -1,0 +1,220 @@
+import SwiftUI
+import ReceiptSplitterCore
+
+struct PersonDetailView: View {
+    let person: Person
+    let viewModel: LedgerViewModel
+    @State private var showSettlement = false
+    @State private var showCurrencySelection = false
+    @State private var selectedActivityCurrency: Currency = .usd
+    @State private var selectedSettlementCurrency: Currency = .usd
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                personHeader
+                balancesCard
+                activitySection
+            }
+            .padding(24)
+        }
+        .appScreenBackground()
+        .navigationTitle(person.name)
+        .toolbar {
+            Button("结清") {
+                startSettlement()
+            }
+            .disabled(usdMinor == 0 && rmbMinor == 0)
+        }
+        .confirmationDialog("选择结清币种", isPresented: $showCurrencySelection, titleVisibility: .visible) {
+            if usdMinor != 0 {
+                Button("USD") {
+                    presentSettlement(currency: .usd)
+                }
+            }
+            if rmbMinor != 0 {
+                Button("RMB") {
+                    presentSettlement(currency: .rmb)
+                }
+            }
+        }
+        .sheet(isPresented: $showSettlement) {
+            SettlementSheet(
+                viewModel: SettlementViewModel(
+                    currency: selectedSettlementCurrency,
+                    maxAmountMinor: settlementMaxAmountMinor(for: selectedSettlementCurrency)
+                ) { amountMinor in
+                    viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
+                }
+            )
+        }
+    }
+
+    private var personHeader: some View {
+        HStack(spacing: 14) {
+            Circle()
+                .fill(Color(hex: person.themeColorHex))
+                .frame(width: 62, height: 62)
+                .overlay {
+                    Text(String(person.name.prefix(1)))
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(person.name)
+                    .font(.largeTitle.weight(.bold))
+                Text("单独账页")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+            }
+            Spacer()
+        }
+    }
+
+    private var balancesCard: some View {
+        VStack(spacing: 14) {
+            balanceRow(currency: .usd, amountMinor: usdMinor)
+            Divider().overlay(AppTheme.line)
+            balanceRow(currency: .rmb, amountMinor: rmbMinor)
+        }
+        .appCard(cornerRadius: 24, padding: 18)
+    }
+
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("明细")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                CurrencySegmentedControl(selection: $selectedActivityCurrency)
+            }
+
+            if filteredActivities.isEmpty {
+                detailsEmptyState
+            } else {
+                ForEach(filteredActivities) { activity in
+                    activityRow(activity)
+                }
+            }
+        }
+    }
+
+    private var filteredActivities: [LedgerActivity] {
+        viewModel.activities(for: person).filter { $0.currency == selectedActivityCurrency }
+    }
+
+    private func activityRow(_ activity: LedgerActivity) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(activity.kind == .receipt ? AppTheme.chipTint : AppTheme.surfaceTint)
+                    .frame(width: 42, height: 42)
+                Image(systemName: activity.kind == .receipt ? "doc.text" : "arrow.left.arrow.right")
+                    .foregroundStyle(AppTheme.primary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(activity.title)
+                    .font(.headline)
+                Text("\(activity.subtitle) · \(Self.activityDateFormatter.string(from: activity.date))")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+            }
+
+            Spacer()
+
+            Text(displayAmount(activity.amountMinor, currency: activity.currency))
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(AppTheme.amountColor(minorUnits: activity.amountMinor))
+        }
+        .appCard(cornerRadius: 18, padding: 16)
+    }
+
+    private func balanceRow(currency: Currency, amountMinor: Int) -> some View {
+        HStack {
+            Text(currency.rawValue)
+                .font(.headline)
+            Spacer()
+            Text(displayAmount(amountMinor, currency: currency))
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(AppTheme.amountColor(minorUnits: amountMinor))
+        }
+    }
+
+    private var detailsEmptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(AppTheme.primary)
+            Text("暂无明细")
+                .font(.headline)
+            Text("该币种下还没有账单或结清记录")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .appCard(cornerRadius: 24, padding: 24)
+    }
+
+    private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
+        let display = Money(minorUnits: abs(amountMinor), currency: currency).displayString
+        switch amountMinor {
+        case let amount where amount > 0:
+            return "+\(display)"
+        case let amount where amount < 0:
+            return "-\(display)"
+        default:
+            return display
+        }
+    }
+
+    private func startSettlement() {
+        switch (hasUSDBalance, hasRMBBalance) {
+        case (true, true):
+            showCurrencySelection = true
+        case (true, false):
+            presentSettlement(currency: .usd)
+        case (false, true):
+            presentSettlement(currency: .rmb)
+        case (false, false):
+            break
+        }
+    }
+
+    private func presentSettlement(currency: Currency) {
+        selectedSettlementCurrency = currency
+        showSettlement = true
+    }
+
+    private func settlementMaxAmountMinor(for currency: Currency) -> Int {
+        SettlementViewModel.absoluteMinorUnits(currency == .usd ? usdMinor : rmbMinor)
+    }
+
+    private var usdMinor: Int {
+        viewModel.balances[person.id]?.usd ?? 0
+    }
+
+    private var rmbMinor: Int {
+        viewModel.balances[person.id]?.rmb ?? 0
+    }
+
+    private var hasUSDBalance: Bool {
+        usdMinor != 0
+    }
+
+    private var hasRMBBalance: Bool {
+        rmbMinor != 0
+    }
+
+    private static let activityDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}
