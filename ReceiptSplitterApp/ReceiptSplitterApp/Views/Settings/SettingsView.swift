@@ -3,10 +3,13 @@ import ReceiptSplitterCore
 
 struct SettingsView: View {
     @State var viewModel: SettingsViewModel
+    let ledgerViewModel: LedgerViewModel?
     @State private var saveMessage: String?
+    @State private var editingPerson: Person?
 
-    init(viewModel: SettingsViewModel = SettingsViewModel()) {
+    init(viewModel: SettingsViewModel = SettingsViewModel(), ledgerViewModel: LedgerViewModel? = nil) {
         _viewModel = State(initialValue: viewModel)
+        self.ledgerViewModel = ledgerViewModel
     }
 
     var body: some View {
@@ -24,11 +27,17 @@ struct SettingsView: View {
                     apiSection
                     localSection
                     defaultSection
+                    membersSection
                 }
                 .padding(24)
             }
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $editingPerson) { person in
+                EditPersonSheet(person: person) { name, themeColorHex in
+                    ledgerViewModel?.updatePerson(id: person.id, name: name, themeColorHex: themeColorHex) ?? false
+                }
+            }
         }
     }
 
@@ -102,6 +111,148 @@ struct SettingsView: View {
                 .frame(width: 150)
             }
             .appCard(cornerRadius: 18, padding: 16)
+
+            if let ledgerViewModel {
+                HStack {
+                    Text("默认付款人")
+                        .font(.headline)
+                    Spacer()
+                    Picker("默认付款人", selection: Binding(
+                        get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
+                        set: { viewModel.updateDefaultPayer($0) }
+                    )) {
+                        ForEach([ledgerViewModel.selfPerson] + ledgerViewModel.people) { person in
+                            Text(person.name).tag(person.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(AppTheme.primary)
+                }
+                .appCard(cornerRadius: 18, padding: 16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var membersSection: some View {
+        if let ledgerViewModel, !ledgerViewModel.people.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("成员管理")
+                    .font(.title3.weight(.bold))
+                Text("点按成员可修改名字和主题色")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+
+                ForEach(ledgerViewModel.people) { person in
+                    Button {
+                        editingPerson = person
+                    } label: {
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(Color(hex: person.themeColorHex))
+                                .frame(width: 36, height: 36)
+                                .overlay {
+                                    Text(String(person.name.prefix(1)))
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                            Text(person.name)
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.quiet)
+                        }
+                        .appCard(cornerRadius: 18, padding: 14)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func resolvedDefaultPayerId(ledgerViewModel: LedgerViewModel) -> UUID {
+        let validIds = Set(([ledgerViewModel.selfPerson] + ledgerViewModel.people).map(\.id))
+        if let payerId = viewModel.defaultPayerId, validIds.contains(payerId) {
+            return payerId
+        }
+        return ledgerViewModel.selfPerson.id
+    }
+}
+
+private struct EditPersonSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let person: Person
+    let onSave: (String, String) -> Bool
+
+    @State private var name: String
+    @State private var selectedColorHex: String
+
+    init(person: Person, onSave: @escaping (String, String) -> Bool) {
+        self.person = person
+        self.onSave = onSave
+        _name = State(initialValue: person.name)
+        _selectedColorHex = State(initialValue: person.themeColorHex)
+    }
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("姓名", text: $name)
+                        .textInputAutocapitalization(.never)
+                }
+
+                Section("主题色") {
+                    HStack(spacing: 12) {
+                        ForEach(AppTheme.personColorPalette, id: \.self) { colorHex in
+                            Button {
+                                selectedColorHex = colorHex
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: colorHex))
+                                    .frame(width: 32, height: 32)
+                                    .overlay {
+                                        if selectedColorHex == colorHex {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("主题色")
+                            .accessibilityValue(selectedColorHex == colorHex ? "已选择" : "")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("编辑成员")
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.background)
+            .tint(AppTheme.primary)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if onSave(name, selectedColorHex) {
+                            dismiss()
+                        }
+                    }
+                    .disabled(!canSave)
+                }
+            }
         }
     }
 }

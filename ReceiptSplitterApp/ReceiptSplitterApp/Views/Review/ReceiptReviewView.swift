@@ -28,7 +28,18 @@ struct ReceiptReviewView: View {
         self.existingItems = existingItems
         self.existingShares = existingShares
         self.onReceiptSaved = onReceiptSaved
-        _selectedPayerId = State(initialValue: existingReceipt?.payerPersonId ?? ledgerViewModel.selfPerson.id)
+        _selectedPayerId = State(initialValue: Self.initialPayerId(existingReceipt: existingReceipt, ledgerViewModel: ledgerViewModel))
+    }
+
+    private static func initialPayerId(existingReceipt: Receipt?, ledgerViewModel: LedgerViewModel) -> UUID {
+        if let payerId = existingReceipt?.payerPersonId {
+            return payerId
+        }
+        let validIds = Set(([ledgerViewModel.selfPerson] + ledgerViewModel.people).map(\.id))
+        if let defaultPayerId = UserDefaultsAppSettingsStore().loadDefaultPayerId(), validIds.contains(defaultPayerId) {
+            return defaultPayerId
+        }
+        return ledgerViewModel.selfPerson.id
     }
 
     var body: some View {

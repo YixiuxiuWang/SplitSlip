@@ -27,7 +27,7 @@ struct RootTabView: View {
             LedgerView(viewModel: ledgerViewModel)
                 .tabItem { Label("账本", systemImage: "person.2.circle") }
                 .tag(RootTab.ledger)
-            SettingsView(viewModel: settingsViewModel)
+            SettingsView(viewModel: settingsViewModel, ledgerViewModel: ledgerViewModel)
                 .tabItem { Label("设置", systemImage: "gearshape.circle") }
                 .tag(RootTab.settings)
         }

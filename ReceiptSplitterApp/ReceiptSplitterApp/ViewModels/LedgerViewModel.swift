@@ -138,6 +138,18 @@ final class LedgerViewModel {
     }
 
     @discardableResult
+    func updatePerson(id personId: UUID, name: String, themeColorHex: String) -> Bool {
+        guard let index = people.firstIndex(where: { $0.id == personId }) else { return false }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return false }
+
+        people[index].name = trimmedName
+        people[index].themeColorHex = themeColorHex
+        saveSnapshot()
+        return true
+    }
+
+    @discardableResult
     func recordSettlement(person: Person, currency: Currency, amountMinor: Int, date: Date = .now) -> Settlement? {
         let currentBalanceMinor = balances[person.id]?.amount(for: currency) ?? 0
         guard currentBalanceMinor != 0, amountMinor > 0 else { return nil }

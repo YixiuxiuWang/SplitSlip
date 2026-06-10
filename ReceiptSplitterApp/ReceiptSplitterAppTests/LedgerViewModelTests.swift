@@ -59,6 +59,25 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertTrue(vm.balances.isEmpty)
     }
 
+    func testUpdatePersonChangesNameAndThemeColor() {
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let vm = LedgerViewModel(people: [alice], initialBalances: [alice.id: .zero])
+
+        XCTAssertTrue(vm.updatePerson(id: alice.id, name: "  Alicia  ", themeColorHex: "#AF52DE"))
+
+        XCTAssertEqual(vm.people.first?.name, "Alicia")
+        XCTAssertEqual(vm.people.first?.themeColorHex, "#AF52DE")
+    }
+
+    func testUpdatePersonRejectsBlankNameAndUnknownPerson() {
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let vm = LedgerViewModel(people: [alice], initialBalances: [alice.id: .zero])
+
+        XCTAssertFalse(vm.updatePerson(id: alice.id, name: "   ", themeColorHex: "#AF52DE"))
+        XCTAssertFalse(vm.updatePerson(id: UUID(), name: "Bob", themeColorHex: "#AF52DE"))
+        XCTAssertEqual(vm.people.first?.name, "Alice")
+    }
+
     func testDefaultPeopleUseRMBSciPaletteColors() {
         let vm = LedgerViewModel()
 

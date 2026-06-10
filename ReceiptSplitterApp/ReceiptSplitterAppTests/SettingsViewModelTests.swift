@@ -22,6 +22,41 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertEqual(vm.defaultCurrency, .usd)
         XCTAssertEqual(settingsStore.savedDefaultCurrency, .usd)
     }
+
+    func testDefaultPayerLoadsFromSettingsStoreAndPersistsUpdates() {
+        let payerId = UUID()
+        let settingsStore = InMemoryAppSettingsStore(defaultPayerId: payerId)
+        let vm = SettingsViewModel(apiKeyStore: InMemoryAPIKeyStore(), settingsStore: settingsStore)
+
+        XCTAssertEqual(vm.defaultPayerId, payerId)
+
+        let newPayerId = UUID()
+        vm.updateDefaultPayer(newPayerId)
+
+        XCTAssertEqual(vm.defaultPayerId, newPayerId)
+        XCTAssertEqual(settingsStore.storedDefaultPayerId, newPayerId)
+
+        vm.updateDefaultPayer(nil)
+
+        XCTAssertNil(vm.defaultPayerId)
+        XCTAssertNil(settingsStore.storedDefaultPayerId)
+    }
+
+    func testUserDefaultsStorePersistsAndClearsDefaultPayerId() {
+        let suiteName = "settings-tests-\(UUID().uuidString)"
+        let userDefaults = UserDefaults(suiteName: suiteName)!
+        defer { userDefaults.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsAppSettingsStore(userDefaults: userDefaults)
+
+        XCTAssertNil(store.loadDefaultPayerId())
+
+        let payerId = UUID()
+        store.saveDefaultPayerId(payerId)
+        XCTAssertEqual(store.loadDefaultPayerId(), payerId)
+
+        store.saveDefaultPayerId(nil)
+        XCTAssertNil(store.loadDefaultPayerId())
+    }
 }
 
 private final class InMemoryAPIKeyStore: APIKeyStoring {
@@ -33,9 +68,11 @@ private final class InMemoryAPIKeyStore: APIKeyStoring {
 private final class InMemoryAppSettingsStore: AppSettingsStoring {
     private var storedDefaultCurrency: Currency
     private(set) var savedDefaultCurrency: Currency?
+    private(set) var storedDefaultPayerId: UUID?
 
-    init(defaultCurrency: Currency = .usd) {
+    init(defaultCurrency: Currency = .usd, defaultPayerId: UUID? = nil) {
         self.storedDefaultCurrency = defaultCurrency
+        self.storedDefaultPayerId = defaultPayerId
     }
 
     func loadDefaultCurrency() -> Currency {
@@ -45,5 +82,13 @@ private final class InMemoryAppSettingsStore: AppSettingsStoring {
     func saveDefaultCurrency(_ currency: Currency) {
         storedDefaultCurrency = currency
         savedDefaultCurrency = currency
+    }
+
+    func loadDefaultPayerId() -> UUID? {
+        storedDefaultPayerId
+    }
+
+    func saveDefaultPayerId(_ personId: UUID?) {
+        storedDefaultPayerId = personId
     }
 }
