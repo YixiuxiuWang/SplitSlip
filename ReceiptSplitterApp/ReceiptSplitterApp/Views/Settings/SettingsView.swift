@@ -6,6 +6,7 @@ struct SettingsView: View {
     let ledgerViewModel: LedgerViewModel?
     @State private var saveMessage: String?
     @State private var editingPerson: Person?
+    @ScaledMetric(relativeTo: .body) private var currencyPickerWidth: CGFloat = 150
 
     init(viewModel: SettingsViewModel = SettingsViewModel(), ledgerViewModel: LedgerViewModel? = nil) {
         _viewModel = State(initialValue: viewModel)
@@ -108,7 +109,7 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 150)
+                .frame(width: currencyPickerWidth)
             }
             .appCard(cornerRadius: 18, padding: 16)
 

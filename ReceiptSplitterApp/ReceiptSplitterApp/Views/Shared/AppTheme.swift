@@ -52,6 +52,8 @@ enum AppTheme {
 
 struct CurrencySegmentedControl: View {
     @Binding var selection: Currency
+    @ScaledMetric(relativeTo: .caption) private var segmentWidth: CGFloat = 54
+    @ScaledMetric(relativeTo: .caption) private var segmentHeight: CGFloat = 30
 
     var body: some View {
         HStack(spacing: 4) {
@@ -62,7 +64,7 @@ struct CurrencySegmentedControl: View {
                     Text(currency.rawValue)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(selection == currency ? .white : AppTheme.muted)
-                        .frame(width: 54, height: 30)
+                        .frame(width: segmentWidth, height: segmentHeight)
                         .background {
                             if selection == currency {
                                 Capsule().fill(AppTheme.primary)

@@ -59,10 +59,10 @@ struct SplitMatrixView: View {
         }
     }
 
-    private let itemColumnWidth: CGFloat = 124
-    private let personColumnWidth: CGFloat = 78
-    private let headerHeight: CGFloat = 76
-    private let rowHeight: CGFloat = 72
+    @ScaledMetric(relativeTo: .subheadline) private var itemColumnWidth: CGFloat = 124
+    @ScaledMetric(relativeTo: .caption) private var personColumnWidth: CGFloat = 78
+    @ScaledMetric(relativeTo: .caption) private var headerHeight: CGFloat = 76
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 72
 
     /// One shared horizontal scroll keeps every person column vertically
     /// aligned across the header and all item rows.

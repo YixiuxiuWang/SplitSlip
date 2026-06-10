@@ -11,6 +11,8 @@ struct ReceiptReviewView: View {
     let onReceiptSaved: () -> Void
     @State private var selectedPayerId: UUID
     @State private var showSplit = false
+    @ScaledMetric(relativeTo: .headline) private var itemAmountFieldWidth: CGFloat = 96
+    @ScaledMetric(relativeTo: .headline) private var summaryAmountFieldWidth: CGFloat = 112
 
     init(
         viewModel: ReceiptReviewViewModel,
@@ -269,7 +271,7 @@ struct ReceiptReviewView: View {
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
-            .frame(width: 96)
+            .frame(width: itemAmountFieldWidth)
 
             Button {
                 viewModel.removeItem(at: index)
@@ -297,7 +299,7 @@ struct ReceiptReviewView: View {
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
-                .frame(width: 112)
+                .frame(width: summaryAmountFieldWidth)
         }
         .appCard(cornerRadius: 18, padding: 16)
     }
