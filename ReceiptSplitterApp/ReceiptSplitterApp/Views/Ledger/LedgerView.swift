@@ -219,10 +219,12 @@ struct LedgerView: View {
         }
     }
 
+    // 收据日期按 UTC 午夜存储，展示也用 UTC，保证显示日期与小票上印的一致
     private static let receiptDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter
@@ -476,6 +478,7 @@ private struct ReceiptDetailView: View {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter
