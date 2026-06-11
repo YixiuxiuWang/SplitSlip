@@ -1,0 +1,127 @@
+import XCTest
+@testable import ReceiptSplitterApp
+import ReceiptSplitterCore
+
+final class LedgerExcelExporterTests: XCTestCase {
+    func testExportsWorkbookWithLedgerSheetsAndRows() throws {
+        let selfPerson = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            name: "我",
+            themeColorHex: "#5B7F75",
+            isSelf: true,
+            createdAt: date(year: 2026, month: 1, day: 1)
+        )
+        let alex = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+            name: "Alex",
+            themeColorHex: "#5C96B1",
+            isSelf: false,
+            createdAt: date(year: 2026, month: 1, day: 2)
+        )
+        let receiptId = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
+        let itemId = UUID(uuidString: "00000000-0000-0000-0000-000000000201")!
+        let receipt = Receipt(
+            id: receiptId,
+            merchantName: "Cafe & Tea",
+            date: date(year: 2026, month: 5, day: 5),
+            currency: .usd,
+            payerPersonId: selfPerson.id,
+            source: .manual,
+            rawTotalMinor: 1400,
+            taxMinor: 80,
+            tipMinor: 120,
+            discountMinor: 50,
+            rawOCRLayout: nil,
+            createdAt: date(year: 2026, month: 5, day: 5),
+            updatedAt: date(year: 2026, month: 5, day: 6)
+        )
+        let item = ReceiptItem(
+            id: itemId,
+            receiptId: receiptId,
+            name: "拿铁",
+            quantity: 1,
+            amountMinor: 1250,
+            sourceLineReference: "LATTE 12.50"
+        )
+        let share = ItemShare(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000301")!,
+            receiptItemId: itemId,
+            personId: alex.id,
+            amountMinor: 1250,
+            isManualOverride: false
+        )
+        let settlement = Settlement(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000401")!,
+            fromPersonId: alex.id,
+            toPersonId: selfPerson.id,
+            currency: .usd,
+            amountMinor: 300,
+            date: date(year: 2026, month: 5, day: 7),
+            note: "微信",
+            createdAt: date(year: 2026, month: 5, day: 7)
+        )
+        let viewModel = LedgerViewModel(
+            selfPerson: selfPerson,
+            people: [alex],
+            initialBalances: [alex.id: .zero],
+            settlements: [settlement],
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: [share]
+        )
+
+        let data = try LedgerExcelExporter.makeWorkbookData(from: viewModel)
+
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        assertContains("xl/workbook.xml", in: data)
+        assertContains("xl/worksheets/sheet1.xml", in: data)
+        assertContains("账单汇总", in: data)
+        assertContains("项目明细", in: data)
+        assertContains("分账明细", in: data)
+        assertContains("结算记录", in: data)
+        assertContains("成员余额", in: data)
+        assertContains("小费/费用", in: data)
+        assertContains("Cafe &amp; Tea", in: data)
+        assertContains("拿铁", in: data)
+        assertContains("LATTE 12.50", in: data)
+        assertContains("Alex", in: data)
+        assertContains("微信", in: data)
+        assertContains("12.50", in: data)
+        assertContains("11.00", in: data)
+    }
+
+    func testWritesWorkbookToXlsxFile() throws {
+        let person = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+            name: "Alex",
+            themeColorHex: "#5C96B1",
+            isSelf: false,
+            createdAt: date(year: 2026, month: 1, day: 2)
+        )
+        let viewModel = LedgerViewModel(people: [person], initialBalances: [person.id: CurrencyBalanceTotals(usd: 1250, rmb: 0)])
+        let outputDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString, isDirectory: true)
+
+        let url = try LedgerExcelExporter.writeWorkbook(from: viewModel, to: outputDirectory)
+
+        XCTAssertEqual(url.pathExtension, "xlsx")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        let data = try Data(contentsOf: url)
+        assertContains("成员余额", in: data)
+        assertContains("12.50", in: data)
+    }
+
+    private func assertContains(_ needle: String, in data: Data, file: StaticString = #filePath, line: UInt = #line) {
+        let haystack = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(haystack.contains(needle), "Expected exported workbook to contain \(needle)", file: file, line: line)
+    }
+
+    private func date(year: Int, month: Int, day: Int) -> Date {
+        var components = DateComponents()
+        components.calendar = Calendar(identifier: .gregorian)
+        components.timeZone = TimeZone(secondsFromGMT: 0)
+        components.year = year
+        components.month = month
+        components.day = day
+        return components.date!
+    }
+}

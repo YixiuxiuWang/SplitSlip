@@ -5,6 +5,9 @@ struct LedgerView: View {
     let viewModel: LedgerViewModel
     @State private var showAddPerson = false
     @State private var selectedCurrency: Currency = .usd
+    @State private var exportedLedgerFile: LedgerExportFile?
+    @State private var exportErrorMessage: String?
+    @State private var isExporting = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +28,16 @@ struct LedgerView: View {
                     viewModel.addPerson(name: name, themeColorHex: themeColorHex) != nil
                 }
             }
+            .sheet(item: $exportedLedgerFile) { file in
+                ActivityShareSheet(activityItems: [file.url])
+            }
+            .alert("导出失败", isPresented: exportErrorBinding) {
+                Button("好", role: .cancel) {
+                    exportErrorMessage = nil
+                }
+            } message: {
+                Text(exportErrorMessage ?? "无法生成 Excel 文件")
+            }
         }
     }
 
@@ -40,6 +53,23 @@ struct LedgerView: View {
                 }
                 Spacer()
                 Button {
+                    exportLedger()
+                } label: {
+                    Image(systemName: isExporting ? "hourglass" : "square.and.arrow.up")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 48, height: 48)
+                        .background(AppTheme.surfaceTint)
+                        .foregroundStyle(AppTheme.ink)
+                        .clipShape(Circle())
+                        .overlay {
+                            Circle().stroke(AppTheme.line, lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting)
+                .accessibilityLabel("导出 Excel")
+
+                Button {
                     showAddPerson = true
                 } label: {
                     Image(systemName: "plus")
@@ -53,6 +83,30 @@ struct LedgerView: View {
                 .accessibilityLabel("添加成员")
             }
             CurrencySegmentedControl(selection: $selectedCurrency)
+        }
+    }
+
+    private var exportErrorBinding: Binding<Bool> {
+        Binding(
+            get: { exportErrorMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    exportErrorMessage = nil
+                }
+            }
+        )
+    }
+
+    private func exportLedger() {
+        isExporting = true
+        defer { isExporting = false }
+
+        do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SplitSlipExports", isDirectory: true)
+            let url = try LedgerExcelExporter.writeWorkbook(from: viewModel, to: directory)
+            exportedLedgerFile = LedgerExportFile(url: url)
+        } catch {
+            exportErrorMessage = "无法生成 Excel 文件，请稍后再试"
         }
     }
 
@@ -173,6 +227,11 @@ struct LedgerView: View {
         formatter.timeStyle = .none
         return formatter
     }()
+}
+
+private struct LedgerExportFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 private struct ReceiptDetailView: View {
@@ -313,7 +372,7 @@ private struct ReceiptDetailView: View {
                 amountRow(title: "税费", amountMinor: receipt.taxMinor, currency: receipt.currency)
             }
             if receipt.tipMinor != 0 {
-                amountRow(title: "小费", amountMinor: receipt.tipMinor, currency: receipt.currency)
+                amountRow(title: "小费/费用", amountMinor: receipt.tipMinor, currency: receipt.currency)
             }
             if receipt.discountMinor != 0 {
                 amountRow(title: "优惠", amountMinor: -receipt.discountMinor, currency: receipt.currency)
@@ -357,6 +416,12 @@ private struct ReceiptDetailView: View {
                 Text(item.name)
                     .font(.headline)
                     .foregroundStyle(AppTheme.ink)
+                if let originalText = originalText(for: item) {
+                    Text(originalText)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(AppTheme.quiet)
+                        .lineLimit(1)
+                }
                 Text(participantsText(for: item))
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
@@ -382,6 +447,15 @@ private struct ReceiptDetailView: View {
                 "\(name(for: share.personId)) \(Money(minorUnits: share.amountMinor, currency: receipt?.currency ?? .usd).displayString)"
             }
             .joined(separator: " · ")
+    }
+
+    private func originalText(for item: ReceiptItem) -> String? {
+        guard let sourceLine = item.sourceLineReference?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !sourceLine.isEmpty,
+              sourceLine != item.name else {
+            return nil
+        }
+        return sourceLine
     }
 
     private func payerText(for receipt: Receipt) -> String {

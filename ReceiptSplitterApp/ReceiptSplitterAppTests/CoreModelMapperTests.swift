@@ -25,7 +25,7 @@ final class CoreModelMapperTests: XCTestCase {
 
     func testSwiftDataLedgerStateStoreMigratesFromFallbackWhenRecordIsMissing() throws {
         let container = try Self.inMemoryContainer()
-        let fallback = InMemoryFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Fallback Cafe"))
+        let fallback = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Fallback Cafe"))
         let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: fallback)
 
         let firstLoad = try XCTUnwrap(store.loadSnapshot())
@@ -34,6 +34,33 @@ final class CoreModelMapperTests: XCTestCase {
 
         XCTAssertEqual(firstLoad.receipts.map(\.merchantName), ["Fallback Cafe"])
         XCTAssertEqual(secondLoad.receipts.map(\.merchantName), ["Fallback Cafe"])
+    }
+
+    func testSwiftDataLedgerStateStoreAlsoSavesSnapshotToFallback() throws {
+        let container = try Self.inMemoryContainer()
+        let fallback = RecordingFallbackLedgerStateStore(snapshot: nil)
+        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: fallback)
+        let snapshot = Self.snapshot(merchantName: "Backed Up Cafe")
+
+        store.saveSnapshot(snapshot)
+
+        XCTAssertEqual(fallback.savedSnapshot?.receipts.map(\.merchantName), ["Backed Up Cafe"])
+    }
+
+    func testSwiftDataLedgerStateStoreRecoversFromFallbackWhenStoredRecordCannotDecode() throws {
+        let container = try Self.inMemoryContainer()
+        let context = ModelContext(container)
+        context.insert(LedgerSnapshotRecord(key: "receipt-splitter.ledger.snapshot", data: Data("not-json".utf8)))
+        try context.save()
+        let fallback = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Recovered Cafe"))
+        let store = SwiftDataLedgerStateStore(modelContext: context, fallbackStore: fallback)
+
+        let restored = try XCTUnwrap(store.loadSnapshot())
+        let secondStore = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: nil)
+        let restoredFromSwiftData = try XCTUnwrap(secondStore.loadSnapshot())
+
+        XCTAssertEqual(restored.receipts.map(\.merchantName), ["Recovered Cafe"])
+        XCTAssertEqual(restoredFromSwiftData.receipts.map(\.merchantName), ["Recovered Cafe"])
     }
 
     private static func inMemoryContainer() throws -> ModelContainer {
@@ -91,12 +118,19 @@ final class CoreModelMapperTests: XCTestCase {
     }
 }
 
-private struct InMemoryFallbackLedgerStateStore: LedgerStateStoring {
-    let snapshot: LedgerSnapshot?
+private final class RecordingFallbackLedgerStateStore: LedgerStateStoring {
+    private let snapshot: LedgerSnapshot?
+    private(set) var savedSnapshot: LedgerSnapshot?
 
-    func loadSnapshot() -> LedgerSnapshot? {
-        snapshot
+    init(snapshot: LedgerSnapshot?) {
+        self.snapshot = snapshot
     }
 
-    func saveSnapshot(_ snapshot: LedgerSnapshot) {}
+    func loadSnapshot() -> LedgerSnapshot? {
+        savedSnapshot ?? snapshot
+    }
+
+    func saveSnapshot(_ snapshot: LedgerSnapshot) {
+        savedSnapshot = snapshot
+    }
 }

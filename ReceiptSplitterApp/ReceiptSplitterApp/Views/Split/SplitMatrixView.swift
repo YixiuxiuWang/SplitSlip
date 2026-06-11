@@ -7,13 +7,14 @@ struct SplitMatrixView: View {
     let onReceiptSaved: () -> Void
     @State private var manualShareDraft: ManualShareDraft?
     @State private var showAddPerson = false
+    @State private var dragSelection: SplitDragSelection?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("选择每个项目由谁承担")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
+                splitHeader
+
+                participantSection
 
                 matrixCard
 
@@ -63,7 +64,96 @@ struct SplitMatrixView: View {
     @ScaledMetric(relativeTo: .subheadline) private var itemColumnWidth: CGFloat = 124
     @ScaledMetric(relativeTo: .caption) private var personColumnWidth: CGFloat = 78
     @ScaledMetric(relativeTo: .caption) private var headerHeight: CGFloat = 76
-    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 72
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 92
+
+    private var splitHeader: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Text("选择每个项目由谁承担")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.muted)
+            Spacer()
+            Button {
+                showAddPerson = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(AppTheme.ink)
+                    .frame(width: 40, height: 40)
+                    .background(AppTheme.surfaceTint)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle().stroke(AppTheme.line, lineWidth: 1)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加成员")
+        }
+    }
+
+    private var participantSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("本次参与人")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.muted)
+                Spacer()
+                Text("\(viewModel.activePeople.count)/\(viewModel.people.count)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppTheme.quiet)
+                    .monospacedDigit()
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(viewModel.people) { person in
+                        participantChip(person)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    private func participantChip(_ person: Person) -> some View {
+        let isActive = viewModel.isParticipantActive(person)
+        let color = Color(hex: person.themeColorHex)
+
+        return Button {
+            withAnimation(.snappy(duration: 0.25)) {
+                viewModel.toggleParticipant(person)
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(isActive ? color : AppTheme.surfaceTint)
+                    .frame(width: 18, height: 18)
+                    .overlay {
+                        if isActive {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                        } else {
+                            Circle().stroke(AppTheme.line, lineWidth: 1)
+                        }
+                    }
+
+                Text(person.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isActive ? AppTheme.ink : AppTheme.muted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background {
+                Capsule().fill(isActive ? color.opacity(0.18) : AppTheme.surfaceTint)
+            }
+            .overlay {
+                Capsule().stroke(isActive ? color.opacity(0.72) : AppTheme.line, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isActive ? "\(person.name)已参与本次分账" : "\(person.name)未参与本次分账")
+    }
 
     /// One shared horizontal scroll keeps every person column vertically
     /// aligned across the header and all item rows.
@@ -73,15 +163,9 @@ struct SplitMatrixView: View {
             Divider()
                 .overlay(AppTheme.lineSoft)
             ScrollView(.horizontal, showsIndicators: false) {
-                VStack(spacing: 0) {
-                    personHeaderRow
-                    ForEach(viewModel.items) { item in
-                        HStack(spacing: 0) {
-                            ForEach(viewModel.people) { person in
-                                shareCell(person: person, item: item)
-                                    .frame(width: personColumnWidth, height: rowHeight)
-                            }
-                        }
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(viewModel.activePeople) { person in
+                        personColumn(person)
                     }
                 }
             }
@@ -101,6 +185,12 @@ struct SplitMatrixView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.ink)
                         .lineLimit(2)
+                    if let originalText = viewModel.itemOriginalText(for: item) {
+                        Text(originalText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.quiet)
+                            .lineLimit(1)
+                    }
                     Text(viewModel.itemAmountDisplayString(for: item))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.muted)
@@ -112,43 +202,50 @@ struct SplitMatrixView: View {
         .padding(.trailing, 8)
     }
 
-    private var personHeaderRow: some View {
-        HStack(spacing: 0) {
-            ForEach(viewModel.people) { person in
-                VStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(hex: person.themeColorHex))
-                        .frame(width: 34, height: 34)
-                        .overlay {
-                            Text(String(person.name.prefix(1)))
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                        }
-                    Text(person.name)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppTheme.muted)
-                        .lineLimit(1)
+    private func personColumn(_ person: Person) -> some View {
+        VStack(spacing: 0) {
+            personHeader(person)
+            VStack(spacing: 0) {
+                ForEach(viewModel.items) { item in
+                    shareCell(person: person, item: item)
+                        .frame(width: personColumnWidth, height: rowHeight)
                 }
-                .frame(width: personColumnWidth, height: headerHeight)
             }
-
-            Button {
-                showAddPerson = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AppTheme.ink)
-                    .frame(width: 38, height: 38)
-                    .background(AppTheme.surfaceTint)
-                    .clipShape(Circle())
-                    .overlay {
-                        Circle().stroke(AppTheme.line, lineWidth: 1)
-                    }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("添加成员")
-            .frame(width: personColumnWidth, height: headerHeight)
+            .contentShape(Rectangle())
+            .simultaneousGesture(columnDragGesture(for: person))
         }
+        .frame(width: personColumnWidth)
+    }
+
+    private func personHeader(_ person: Person) -> some View {
+        let isAllSelected = viewModel.isParticipatingInAllItems(person: person)
+        return Button {
+            withAnimation(.snappy(duration: 0.25)) {
+                viewModel.toggleAllItems(for: person)
+            }
+        } label: {
+            VStack(spacing: 6) {
+                Circle()
+                    .fill(isAllSelected ? Color(hex: person.themeColorHex) : AppTheme.surfaceTint)
+                    .frame(width: 34, height: 34)
+                    .overlay {
+                        Text(String(person.name.prefix(1)))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(isAllSelected ? .white : AppTheme.muted)
+                    }
+                    .overlay {
+                        Circle().stroke(isAllSelected ? Color(hex: person.themeColorHex) : AppTheme.line, lineWidth: 1)
+                    }
+                Text(person.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isAllSelected ? AppTheme.ink : AppTheme.muted)
+                    .lineLimit(1)
+            }
+            .frame(width: personColumnWidth, height: headerHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换\(person.name)所有项目")
     }
 
     private func shareCell(person: Person, item: ReceiptItem) -> some View {
@@ -201,8 +298,44 @@ struct SplitMatrixView: View {
         .accessibilityLabel("\(person.name), \(item.name)")
     }
 
+    private func columnDragGesture(for person: Person) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+            .onChanged { value in
+                guard abs(value.translation.height) >= abs(value.translation.width) else { return }
+                updateDragSelection(for: person, locationY: value.location.y)
+            }
+            .onEnded { _ in
+                dragSelection = nil
+            }
+    }
+
+    private func updateDragSelection(for person: Person, locationY: CGFloat) {
+        guard rowHeight > 0, locationY >= 0 else { return }
+        let index = Int(locationY / rowHeight)
+        guard viewModel.items.indices.contains(index) else { return }
+        let item = viewModel.items[index]
+
+        if dragSelection?.personId != person.id {
+            dragSelection = SplitDragSelection(
+                personId: person.id,
+                targetSelection: !viewModel.isParticipating(person: person, in: item),
+                touchedItemIds: []
+            )
+        }
+
+        guard var selection = dragSelection,
+              selection.personId == person.id,
+              !selection.touchedItemIds.contains(item.id) else { return }
+
+        withAnimation(.snappy(duration: 0.18)) {
+            viewModel.setParticipation(person: person, for: item, isSelected: selection.targetSelection)
+        }
+        selection.touchedItemIds.insert(item.id)
+        dragSelection = selection
+    }
+
     private var summaryText: String {
-        viewModel.people
+        viewModel.activePeople
             .filter { !$0.isSelf }
             .compactMap { person -> String? in
                 let amount = viewModel.totalShareAmount(for: person.id)
@@ -263,6 +396,12 @@ private struct ManualShareDraft: Identifiable {
     var id: String {
         "\(item.id.uuidString)-\(person.id.uuidString)"
     }
+}
+
+private struct SplitDragSelection {
+    let personId: UUID
+    let targetSelection: Bool
+    var touchedItemIds: Set<UUID>
 }
 
 private struct ManualShareAmountSheet: View {

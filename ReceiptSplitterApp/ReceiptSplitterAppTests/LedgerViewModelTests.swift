@@ -346,6 +346,146 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(restored.balances[alice.id]?.usd, 700)
     }
 
+    func testMySpendTotalsSumsMyShareWithinIntervalRegardlessOfPayer() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let receiptId = UUID()
+        let receipt = Self.receipt(id: receiptId, merchantName: "Cafe", currency: .usd, payerPersonId: alice.id, totalMinor: 1000)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 400, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 600, isManualOverride: false)
+        ]
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice],
+            initialBalances: [:],
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares
+        )
+
+        let coveringInterval = DateInterval(
+            start: Date(timeIntervalSince1970: 0),
+            end: Date(timeIntervalSince1970: 200)
+        )
+        XCTAssertEqual(vm.mySpendTotals(in: coveringInterval), CurrencyBalanceTotals(usd: 400, rmb: 0))
+
+        let laterInterval = DateInterval(
+            start: Date(timeIntervalSince1970: 200),
+            end: Date(timeIntervalSince1970: 400)
+        )
+        XCTAssertEqual(vm.mySpendTotals(in: laterInterval), .zero)
+
+        XCTAssertEqual(vm.thisWeekSpend, .zero, "1970 年的收据不属于当前自然周")
+        XCTAssertEqual(vm.thisMonthSpend, .zero, "1970 年的收据不属于当前自然月")
+    }
+
+    func testNaturalWeekIntervalIsMondayToMondayUTC() throws {
+        let formatter = ISO8601DateFormatter()
+        let wednesday = try XCTUnwrap(formatter.date(from: "2026-06-10T12:00:00Z"))
+
+        let interval = LedgerViewModel.naturalWeekInterval(containing: wednesday)
+
+        XCTAssertEqual(interval.start, formatter.date(from: "2026-06-08T00:00:00Z"))
+        XCTAssertEqual(interval.end, formatter.date(from: "2026-06-15T00:00:00Z"))
+    }
+
+    func testNaturalMonthIntervalCoversCalendarMonthUTC() throws {
+        let formatter = ISO8601DateFormatter()
+        let date = try XCTUnwrap(formatter.date(from: "2026-06-10T12:00:00Z"))
+
+        let interval = LedgerViewModel.naturalMonthInterval(containing: date)
+
+        XCTAssertEqual(interval.start, formatter.date(from: "2026-06-01T00:00:00Z"))
+        XCTAssertEqual(interval.end, formatter.date(from: "2026-07-01T00:00:00Z"))
+    }
+
+    func testMerchantSpendsAggregateMyShareAndSortDescending() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let costcoId = UUID()
+        let costco2Id = UUID()
+        let ranchId = UUID()
+        let receipts = [
+            Self.receipt(id: costcoId, merchantName: "Costco", currency: .usd, payerPersonId: me.id, totalMinor: 1000),
+            Self.receipt(id: costco2Id, merchantName: "Costco", currency: .usd, payerPersonId: alice.id, totalMinor: 600),
+            Self.receipt(id: ranchId, merchantName: "99 Ranch", currency: .usd, payerPersonId: me.id, totalMinor: 2000)
+        ]
+        let items = [
+            ReceiptItem(id: UUID(), receiptId: costcoId, name: "牛奶", quantity: 1, amountMinor: 1000, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: costco2Id, name: "鸡蛋", quantity: 1, amountMinor: 600, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: ranchId, name: "牛腱子", quantity: 1, amountMinor: 2000, sourceLineReference: nil)
+        ]
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: items[0].id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: items[0].id, personId: alice.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: items[1].id, personId: me.id, amountMinor: 600, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: items[2].id, personId: alice.id, amountMinor: 2000, isManualOverride: false)
+        ]
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice],
+            initialBalances: [:],
+            receipts: receipts,
+            receiptItems: items,
+            itemShares: shares
+        )
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 200))
+
+        let merchants = vm.merchantSpends(in: interval, currency: .usd)
+
+        XCTAssertEqual(merchants, [MerchantSpend(name: "Costco", amountMinor: 1100)], "两张 Costco 票合并；我没参与的 99 Ranch 不出现")
+
+        let stats = vm.myReceiptStats(in: interval, currency: .usd)
+        XCTAssertEqual(stats.receiptCount, 2)
+        XCTAssertEqual(stats.averageMinor, 550)
+    }
+
+    func testTopItemSpendsCountOnlyMyShares() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let receiptId = UUID()
+        let receipt = Self.receipt(id: receiptId, merchantName: "Costco", currency: .usd, payerPersonId: me.id, totalMinor: 1700)
+        let items = [
+            ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: receiptId, name: "鸡蛋", quantity: 1, amountMinor: 700, sourceLineReference: nil)
+        ]
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: items[0].id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: items[1].id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: items[2].id, personId: alice.id, amountMinor: 700, isManualOverride: false)
+        ]
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice],
+            initialBalances: [:],
+            receipts: [receipt],
+            receiptItems: items,
+            itemShares: shares
+        )
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 200))
+
+        let top = vm.topItemSpends(in: interval, currency: .usd)
+
+        XCTAssertEqual(top, [ItemSpend(name: "牛奶", count: 2, amountMinor: 1000)], "只统计我的份额，Alice 独享的鸡蛋不出现")
+    }
+
+    func testRecentNaturalWeeksAreConsecutiveAndEndWithCurrentWeek() throws {
+        let formatter = ISO8601DateFormatter()
+        let date = try XCTUnwrap(formatter.date(from: "2026-06-10T12:00:00Z"))
+
+        let weeks = LedgerViewModel.recentNaturalWeeks(count: 3, containing: date)
+
+        XCTAssertEqual(weeks.count, 3)
+        XCTAssertEqual(weeks[2].start, formatter.date(from: "2026-06-08T00:00:00Z"))
+        XCTAssertEqual(weeks[1].start, formatter.date(from: "2026-06-01T00:00:00Z"))
+        XCTAssertEqual(weeks[0].start, formatter.date(from: "2026-05-25T00:00:00Z"))
+        XCTAssertEqual(weeks[0].end, weeks[1].start, "区间首尾相接")
+        XCTAssertEqual(weeks[1].end, weeks[2].start)
+    }
+
     private static func person(id: UUID, name: String, isSelf: Bool = false) -> Person {
         Person(id: id, name: name, themeColorHex: "#007AFF", isSelf: isSelf, createdAt: Date(timeIntervalSince1970: 1))
     }

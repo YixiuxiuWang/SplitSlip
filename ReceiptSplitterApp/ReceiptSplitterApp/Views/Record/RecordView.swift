@@ -62,7 +62,7 @@ struct RecordView: View {
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showManualEntry) {
-                ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: onReceiptSaved)
+                ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: handleReceiptSaved)
             }
             .navigationDestination(isPresented: $showReview) {
                 if let parsedReceipt = viewModel.parsedReceipt {
@@ -70,7 +70,7 @@ struct RecordView: View {
                         viewModel: ReceiptReviewViewModel(parsedReceipt: parsedReceipt),
                         ledgerViewModel: ledgerViewModel,
                         source: pendingSource,
-                        onReceiptSaved: onReceiptSaved
+                        onReceiptSaved: handleReceiptSaved
                     )
                 }
             }
@@ -143,8 +143,9 @@ struct RecordView: View {
             HStack(spacing: 10) {
                 ProgressView()
                     .tint(AppTheme.primary)
-                Text("识别中")
+                Text(viewModel.processingStatusText ?? "识别中")
                     .font(.subheadline.weight(.medium))
+                    .contentTransition(.opacity)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
@@ -224,5 +225,13 @@ struct RecordView: View {
                 await viewModel.retryParse()
             }
         }
+    }
+
+    private func handleReceiptSaved() {
+        viewModel.resetAfterReceiptSaved()
+        selectedPhotoItem = nil
+        showReview = false
+        showManualEntry = false
+        onReceiptSaved()
     }
 }

@@ -33,6 +33,21 @@ struct CurrencyBalanceTotals: Codable, Equatable, Sendable {
     }
 }
 
+struct MerchantSpend: Identifiable, Equatable, Sendable {
+    let name: String
+    let amountMinor: Int
+
+    var id: String { name }
+}
+
+struct ItemSpend: Identifiable, Equatable, Sendable {
+    let name: String
+    let count: Int
+    let amountMinor: Int
+
+    var id: String { name }
+}
+
 struct LedgerActivity: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case receipt
@@ -202,6 +217,141 @@ final class LedgerViewModel {
         saveSnapshot()
         return true
     }
+
+    var thisWeekSpend: CurrencyBalanceTotals {
+        mySpendTotals(in: Self.naturalWeekInterval(containing: .now))
+    }
+
+    var thisMonthSpend: CurrencyBalanceTotals {
+        mySpendTotals(in: Self.naturalMonthInterval(containing: .now))
+    }
+
+    func mySpendMinor(in interval: DateInterval, currency: Currency) -> Int {
+        mySpendTotals(in: interval).amount(for: currency)
+    }
+
+    /// 区间内"我"参与的账单数和平均每单花费（按币种）。
+    func myReceiptStats(in interval: DateInterval, currency: Currency) -> (receiptCount: Int, averageMinor: Int) {
+        var count = 0
+        var totalMinor = 0
+        for receipt in receipts where receipt.currency == currency && Self.interval(interval, contains: receipt.date) {
+            let spendMinor = mySpend(for: receipt)
+            guard spendMinor > 0 else { continue }
+            count += 1
+            totalMinor += spendMinor
+        }
+        return (count, count > 0 ? totalMinor / count : 0)
+    }
+
+    func merchantSpends(in interval: DateInterval, currency: Currency, limit: Int = 5) -> [MerchantSpend] {
+        var totals: [String: Int] = [:]
+        for receipt in receipts where receipt.currency == currency && Self.interval(interval, contains: receipt.date) {
+            let spendMinor = mySpend(for: receipt)
+            guard spendMinor > 0 else { continue }
+            let name = receipt.merchantName.trimmingCharacters(in: .whitespacesAndNewlines)
+            totals[name.isEmpty ? "未知商家" : name, default: 0] += spendMinor
+        }
+        return totals
+            .map { MerchantSpend(name: $0.key, amountMinor: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.amountMinor != rhs.amountMinor { return lhs.amountMinor > rhs.amountMinor }
+                return lhs.name < rhs.name
+            }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    func topItemSpends(in interval: DateInterval, currency: Currency, limit: Int = 5) -> [ItemSpend] {
+        let matchingReceiptIds = Set(
+            receipts
+                .filter { $0.currency == currency && Self.interval(interval, contains: $0.date) }
+                .map(\.id)
+        )
+        let itemsById = Dictionary(uniqueKeysWithValues: receiptItems.map { ($0.id, $0) })
+
+        var counts: [String: Int] = [:]
+        var amounts: [String: Int] = [:]
+        for share in itemShares where share.personId == selfPerson.id && share.amountMinor > 0 {
+            guard let item = itemsById[share.receiptItemId],
+                  matchingReceiptIds.contains(item.receiptId) else { continue }
+            counts[item.name, default: 0] += 1
+            amounts[item.name, default: 0] += share.amountMinor
+        }
+        return counts
+            .map { ItemSpend(name: $0.key, count: $0.value, amountMinor: amounts[$0.key] ?? 0) }
+            .sorted { lhs, rhs in
+                if lhs.amountMinor != rhs.amountMinor { return lhs.amountMinor > rhs.amountMinor }
+                return lhs.name < rhs.name
+            }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    static func recentNaturalWeeks(count: Int, containing date: Date = .now) -> [DateInterval] {
+        recentIntervals(count: count, containing: date, intervalFor: naturalWeekInterval(containing:))
+    }
+
+    static func recentNaturalMonths(count: Int, containing date: Date = .now) -> [DateInterval] {
+        recentIntervals(count: count, containing: date, intervalFor: naturalMonthInterval(containing:))
+    }
+
+    private static func recentIntervals(
+        count: Int,
+        containing date: Date,
+        intervalFor: (Date) -> DateInterval
+    ) -> [DateInterval] {
+        var intervals: [DateInterval] = []
+        var anchor = date
+        for _ in 0..<max(count, 0) {
+            let interval = intervalFor(anchor)
+            intervals.append(interval)
+            anchor = interval.start.addingTimeInterval(-1)
+        }
+        return intervals.reversed()
+    }
+
+    private func mySpend(for receipt: Receipt) -> Int {
+        LedgerCalculator.responsibilities(
+            for: receipt,
+            receiptItems: receiptItems,
+            itemShares: itemShares,
+            people: [selfPerson] + people
+        )[selfPerson.id] ?? 0
+    }
+
+    private static func interval(_ interval: DateInterval, contains date: Date) -> Bool {
+        date >= interval.start && date < interval.end
+    }
+
+    func mySpendTotals(in interval: DateInterval) -> CurrencyBalanceTotals {
+        let totals = LedgerCalculator.personSpendTotals(
+            personId: selfPerson.id,
+            receipts: receipts,
+            receiptItems: receiptItems,
+            itemShares: itemShares,
+            people: [selfPerson] + people,
+            in: interval
+        )
+        return CurrencyBalanceTotals(usd: totals[.usd] ?? 0, rmb: totals[.rmb] ?? 0)
+    }
+
+    static func naturalWeekInterval(containing date: Date) -> DateInterval {
+        spendCalendar.dateInterval(of: .weekOfYear, for: date) ?? DateInterval(start: date, duration: 0)
+    }
+
+    static func naturalMonthInterval(containing date: Date) -> DateInterval {
+        spendCalendar.dateInterval(of: .month, for: date) ?? DateInterval(start: date, duration: 0)
+    }
+
+    // Receipt dates parsed from the YYYY-MM-DD on the receipt are stored as UTC
+    // midnight, so week/month boundaries are computed in UTC with Monday-first
+    // weeks to keep a receipt inside the natural week of its printed date.
+    private static let spendCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+        return calendar
+    }()
 
     func activities(for person: Person) -> [LedgerActivity] {
         let receiptActivities = receipts.compactMap { receiptActivity(for: $0, person: person) }

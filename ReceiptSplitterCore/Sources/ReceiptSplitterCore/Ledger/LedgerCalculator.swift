@@ -70,6 +70,43 @@ public enum LedgerCalculator {
         return sortedBalances(from: balances)
     }
 
+    /// Total amount a person is responsible for across receipts, including their
+    /// proportional share of tax/tip/discount, regardless of who paid.
+    /// Pass `interval` to limit to receipts whose date falls in [start, end).
+    public static func personSpendTotals(
+        personId: UUID,
+        receipts: [Receipt],
+        receiptItems: [ReceiptItem],
+        itemShares: [ItemShare],
+        people: [Person],
+        in interval: DateInterval? = nil
+    ) -> [Currency: Int] {
+        let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
+        let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+
+        var totals: [Currency: Int] = [:]
+        for receipt in receipts {
+            if let interval {
+                guard receipt.date >= interval.start, receipt.date < interval.end else { continue }
+            }
+            let baseResponsibilities = itemResponsibilities(
+                receiptItems: itemsByReceiptId[receipt.id, default: []],
+                sharesByItemId: sharesByItemId
+            )
+            let responsibilities = responsibilitiesByApplyingReceiptAdjustments(
+                to: baseResponsibilities,
+                receipt: receipt,
+                peopleById: peopleById
+            )
+            let spendMinor = responsibilities[personId] ?? 0
+            if spendMinor != 0 {
+                totals[receipt.currency, default: 0] += spendMinor
+            }
+        }
+        return totals
+    }
+
     public static func applySettlements(
         initial: [PersonCurrencyBalance],
         settlements: [Settlement],
@@ -168,7 +205,7 @@ public enum LedgerCalculator {
         if item.sourceLineReference == "taxMinor" || item.sourceLineReference == "tipMinor" || item.sourceLineReference == "discountMinor" {
             return true
         }
-        return item.name == "税费" || item.name == "小费" || item.name == "优惠 / Coupon"
+        return item.name == "税费" || item.name == "小费" || item.name == "小费/费用" || item.name == "优惠 / Coupon"
     }
 
     private static func sortedBalances(from balances: [BalanceKey: Int]) -> [PersonCurrencyBalance] {

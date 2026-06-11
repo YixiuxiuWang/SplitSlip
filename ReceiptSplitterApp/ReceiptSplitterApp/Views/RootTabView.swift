@@ -3,6 +3,7 @@ import SwiftUI
 private enum RootTab {
     case record
     case ledger
+    case stats
     case settings
 }
 
@@ -27,6 +28,9 @@ struct RootTabView: View {
             LedgerView(viewModel: ledgerViewModel)
                 .tabItem { Label("账本", systemImage: "person.2.circle") }
                 .tag(RootTab.ledger)
+            SpendStatsView(viewModel: ledgerViewModel)
+                .tabItem { Label("统计", systemImage: "chart.pie") }
+                .tag(RootTab.stats)
             SettingsView(viewModel: settingsViewModel, ledgerViewModel: ledgerViewModel)
                 .tabItem { Label("设置", systemImage: "gearshape.circle") }
                 .tag(RootTab.settings)

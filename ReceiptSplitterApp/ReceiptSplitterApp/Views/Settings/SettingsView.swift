@@ -4,9 +4,18 @@ import ReceiptSplitterCore
 struct SettingsView: View {
     @State var viewModel: SettingsViewModel
     let ledgerViewModel: LedgerViewModel?
-    @State private var saveMessage: String?
+    @State private var saveFeedback: SaveFeedback?
+    @State private var saveFeedbackDismissTask: Task<Void, Never>?
+    @State private var saveSuccessCount = 0
     @State private var editingPerson: Person?
+    @State private var showAddPerson = false
+    @FocusState private var apiKeyFieldFocused: Bool
     @ScaledMetric(relativeTo: .body) private var currencyPickerWidth: CGFloat = 150
+
+    private struct SaveFeedback: Equatable {
+        let text: String
+        let isSuccess: Bool
+    }
 
     init(viewModel: SettingsViewModel = SettingsViewModel(), ledgerViewModel: LedgerViewModel? = nil) {
         _viewModel = State(initialValue: viewModel)
@@ -20,157 +29,324 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("设置")
                             .font(.largeTitle.weight(.bold))
-                        Text("本机保存 API Key，不使用 iCloud")
+                        Text("解析服务、偏好和成员管理")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.muted)
                     }
 
                     apiSection
-                    localSection
-                    defaultSection
+                    preferencesSection
                     membersSection
+                    aboutFooter
                 }
                 .padding(24)
             }
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
+            .sensoryFeedback(.success, trigger: saveSuccessCount)
             .sheet(item: $editingPerson) { person in
                 EditPersonSheet(person: person) { name, themeColorHex in
                     ledgerViewModel?.updatePerson(id: person.id, name: name, themeColorHex: themeColorHex) ?? false
                 }
             }
+            .sheet(isPresented: $showAddPerson) {
+                AddPersonSheet { name, themeColorHex in
+                    ledgerViewModel?.addPerson(name: name, themeColorHex: themeColorHex) != nil
+                }
+            }
         }
     }
 
+    // MARK: - DeepSeek
+
     private var apiSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("DeepSeek")
-                .font(.title3.weight(.bold))
-            Text("API Key 存在本机 Keychain，用于把 OCR 文本整理成小票项目。")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.muted)
-            HStack {
-                SecureField("API Key", text: $viewModel.apiKey)
-                    .textInputAutocapitalization(.never)
-                    .font(.subheadline)
-                Button("保存") {
-                    do {
-                        try viewModel.saveAPIKey()
-                        saveMessage = "已保存"
-                    } catch {
-                        saveMessage = "保存失败"
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(AppTheme.primary)
-                .clipShape(Capsule())
+            HStack(spacing: 10) {
+                sectionIcon("sparkles")
+                Text("DeepSeek 解析")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                apiKeyStatusChip
             }
-            .padding(12)
-            .background(AppTheme.surfaceTint)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-            if let saveMessage {
-                Text(saveMessage)
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
+            Text("API Key 只保存在本机 Keychain，用于把小票照片整理成结构化账单。")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SecureField("粘贴 API Key（sk- 开头）", text: $viewModel.apiKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.subheadline.monospaced())
+                .focused($apiKeyFieldFocused)
+                .padding(14)
+                .background(AppTheme.surfaceTint)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(apiKeyFieldFocused ? AppTheme.primary.opacity(0.6) : AppTheme.line, lineWidth: 1)
+                }
+
+            HStack(spacing: 10) {
+                Button {
+                    saveAPIKey()
+                } label: {
+                    Label("保存", systemImage: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(AppTheme.primary)
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    apiKeyFieldFocused = false
+                    Task { await viewModel.testConnection() }
+                } label: {
+                    HStack(spacing: 7) {
+                        if viewModel.connectionTestState == .testing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(AppTheme.primary)
+                            Text("测试中…")
+                        } else {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                            Text("测试连接")
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(AppTheme.chipTint)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.connectionTestState == .testing)
+            }
+
+            feedbackRows
+        }
+        .appCard(cornerRadius: 24, padding: 20)
+    }
+
+    private var apiKeyStatusChip: some View {
+        let isConfigured = !viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Text(isConfigured ? "已配置" : "未配置")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(isConfigured ? AppTheme.primary : AppTheme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(isConfigured ? AppTheme.chipTint : AppTheme.surfaceTint)
+            .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var feedbackRows: some View {
+        if let saveFeedback {
+            Label(saveFeedback.text, systemImage: saveFeedback.isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(saveFeedback.isSuccess ? AppTheme.primary : AppTheme.negative)
+                .transition(.opacity)
+        }
+
+        switch viewModel.connectionTestState {
+        case .idle, .testing:
+            EmptyView()
+        case let .success(latencySeconds):
+            Label(String(format: "连接正常，往返 %.1f 秒", latencySeconds), systemImage: "checkmark.circle.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AppTheme.primary)
+        case let .failure(message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AppTheme.negative)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func saveAPIKey() {
+        apiKeyFieldFocused = false
+        let feedback: SaveFeedback
+        do {
+            try viewModel.saveAPIKey()
+            feedback = SaveFeedback(text: "已保存到本机 Keychain", isSuccess: true)
+            saveSuccessCount += 1
+        } catch {
+            feedback = SaveFeedback(text: "保存失败，请重试", isSuccess: false)
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            saveFeedback = feedback
+        }
+        saveFeedbackDismissTask?.cancel()
+        saveFeedbackDismissTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) {
+                saveFeedback = nil
+            }
+        }
+    }
+
+    // MARK: - 偏好
+
+    private var preferencesSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                sectionIcon("slider.horizontal.3")
+                Text("偏好")
+                    .font(.title3.weight(.bold))
+            }
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("默认货币")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Picker("默认货币", selection: Binding(
+                        get: { viewModel.defaultCurrency },
+                        set: { viewModel.updateDefaultCurrency($0) }
+                    )) {
+                        ForEach(Currency.allCases, id: \.self) { currency in
+                            Text(currency.rawValue).tag(currency)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: currencyPickerWidth)
+                }
+                .padding(.vertical, 12)
+
+                if let ledgerViewModel {
+                    Divider()
+                        .overlay(AppTheme.lineSoft)
+                    HStack {
+                        Text("默认付款人")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Picker("默认付款人", selection: Binding(
+                            get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
+                            set: { viewModel.updateDefaultPayer($0) }
+                        )) {
+                            ForEach([ledgerViewModel.selfPerson] + ledgerViewModel.people) { person in
+                                Text(person.name).tag(person.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(AppTheme.primary)
+                    }
+                    .padding(.vertical, 6)
+                }
             }
         }
         .appCard(cornerRadius: 24, padding: 20)
     }
 
-    private var localSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("本机账本")
-                .font(.headline)
-            Text("数据保存在这台设备上；没有开发者账号也不需要 iCloud。")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.muted)
-        }
-        .appCard(cornerRadius: 22, padding: 18)
-    }
-
-    private var defaultSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("默认设置")
-                .font(.title3.weight(.bold))
-            HStack {
-                Text("默认货币")
-                    .font(.headline)
-                Spacer()
-                Picker("默认货币", selection: Binding(
-                    get: { viewModel.defaultCurrency },
-                    set: { viewModel.updateDefaultCurrency($0) }
-                )) {
-                    ForEach(Currency.allCases, id: \.self) { currency in
-                        Text(currency.rawValue).tag(currency)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: currencyPickerWidth)
-            }
-            .appCard(cornerRadius: 18, padding: 16)
-
-            if let ledgerViewModel {
-                HStack {
-                    Text("默认付款人")
-                        .font(.headline)
-                    Spacer()
-                    Picker("默认付款人", selection: Binding(
-                        get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
-                        set: { viewModel.updateDefaultPayer($0) }
-                    )) {
-                        ForEach([ledgerViewModel.selfPerson] + ledgerViewModel.people) { person in
-                            Text(person.name).tag(person.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(AppTheme.primary)
-                }
-                .appCard(cornerRadius: 18, padding: 16)
-            }
-        }
-    }
+    // MARK: - 成员
 
     @ViewBuilder
     private var membersSection: some View {
-        if let ledgerViewModel, !ledgerViewModel.people.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("成员管理")
-                    .font(.title3.weight(.bold))
-                Text("点按成员可修改名字和主题色")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
-
-                ForEach(ledgerViewModel.people) { person in
+        if let ledgerViewModel {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    sectionIcon("person.2")
+                    Text("成员")
+                        .font(.title3.weight(.bold))
+                    Spacer()
                     Button {
-                        editingPerson = person
+                        showAddPerson = true
                     } label: {
-                        HStack(spacing: 12) {
-                            Circle()
-                                .fill(Color(hex: person.themeColorHex))
-                                .frame(width: 36, height: 36)
-                                .overlay {
-                                    Text(String(person.name.prefix(1)))
-                                        .font(.subheadline.weight(.bold))
-                                        .foregroundStyle(.white)
-                                }
-                            Text(person.name)
-                                .font(.headline)
-                                .foregroundStyle(AppTheme.ink)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(AppTheme.quiet)
-                        }
-                        .appCard(cornerRadius: 18, padding: 14)
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .background(AppTheme.chipTint)
+                            .foregroundStyle(AppTheme.primary)
+                            .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("添加成员")
+                }
+
+                if ledgerViewModel.people.isEmpty {
+                    Text("还没有成员，点右上角 + 添加；分账时也可以随时添加")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                } else {
+                    Text("点按成员可修改名字和主题色")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(ledgerViewModel.people.enumerated()), id: \.element.id) { index, person in
+                            Button {
+                                editingPerson = person
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Circle()
+                                        .fill(Color(hex: person.themeColorHex))
+                                        .frame(width: 34, height: 34)
+                                        .overlay {
+                                            Text(String(person.name.prefix(1)))
+                                                .font(.subheadline.weight(.bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    Text(person.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.ink)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(AppTheme.quiet)
+                                }
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if index < ledgerViewModel.people.count - 1 {
+                                Divider()
+                                    .overlay(AppTheme.lineSoft)
+                            }
+                        }
+                    }
                 }
             }
+            .appCard(cornerRadius: 24, padding: 20)
         }
+    }
+
+    // MARK: - 关于
+
+    private var aboutFooter: some View {
+        VStack(spacing: 6) {
+            Text("账本数据仅保存在本机 · 不使用 iCloud")
+                .font(.caption)
+                .foregroundStyle(AppTheme.muted)
+            Text("版本 \(Self.appVersionText)")
+                .font(.caption2)
+                .foregroundStyle(AppTheme.quiet)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+    }
+
+    private static let appVersionText: String = {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        if let build, !build.isEmpty {
+            return "\(version) (\(build))"
+        }
+        return version
+    }()
+
+    private func sectionIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(AppTheme.primary)
+            .frame(width: 30, height: 30)
+            .background(AppTheme.chipTint)
+            .clipShape(Circle())
     }
 
     private func resolvedDefaultPayerId(ledgerViewModel: LedgerViewModel) -> UUID {

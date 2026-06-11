@@ -50,20 +50,36 @@ struct UserDefaultsAppSettingsStore: AppSettingsStoring {
     }
 }
 
+enum ConnectionTestState: Equatable, Sendable {
+    case idle
+    case testing
+    case success(latencySeconds: Double)
+    case failure(message: String)
+}
+
+typealias DeepSeekConnectionTesting = @Sendable (String) async -> Result<DeepSeekConnectionTestSuccess, DeepSeekConnectionTestFailure>
+
+@MainActor
 @Observable
 final class SettingsViewModel {
     var apiKey = ""
     private(set) var defaultCurrency: Currency
     private(set) var defaultPayerId: UUID?
+    private(set) var connectionTestState: ConnectionTestState = .idle
     private let apiKeyStore: APIKeyStoring
     private let settingsStore: AppSettingsStoring
+    private let connectionTester: DeepSeekConnectionTesting
 
     init(
         apiKeyStore: APIKeyStoring = KeychainAPIKeyStore(),
-        settingsStore: AppSettingsStoring = UserDefaultsAppSettingsStore()
+        settingsStore: AppSettingsStoring = UserDefaultsAppSettingsStore(),
+        connectionTester: @escaping DeepSeekConnectionTesting = { apiKey in
+            await DeepSeekConnectionTester(apiKey: apiKey).runTest()
+        }
     ) {
         self.apiKeyStore = apiKeyStore
         self.settingsStore = settingsStore
+        self.connectionTester = connectionTester
         self.apiKey = (try? apiKeyStore.loadAPIKey()) ?? ""
         self.defaultCurrency = settingsStore.loadDefaultCurrency()
         self.defaultPayerId = settingsStore.loadDefaultPayerId()
@@ -71,6 +87,23 @@ final class SettingsViewModel {
 
     func saveAPIKey() throws {
         try apiKeyStore.saveAPIKey(apiKey)
+    }
+
+    func testConnection() async {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            connectionTestState = .failure(message: "请先填写 API Key")
+            return
+        }
+        guard connectionTestState != .testing else { return }
+
+        connectionTestState = .testing
+        switch await connectionTester(trimmedKey) {
+        case let .success(result):
+            connectionTestState = .success(latencySeconds: result.latencySeconds)
+        case let .failure(failure):
+            connectionTestState = .failure(message: failure.message)
+        }
     }
 
     func updateDefaultCurrency(_ currency: Currency) {

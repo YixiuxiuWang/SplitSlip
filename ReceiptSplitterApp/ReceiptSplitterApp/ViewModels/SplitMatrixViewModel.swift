@@ -11,15 +11,20 @@ final class SplitMatrixViewModel {
     var people: [Person]
     private(set) var shares: [ItemShare] = []
 
+    var activePeople: [Person] {
+        people.filter { isParticipantActive($0) }
+    }
+
     init(items: [ReceiptItem], people: [Person], currency: Currency = .usd) {
         self.receipt = nil
         self.items = items
         self.people = people
         self.currency = currency
         self.isEditingExistingReceipt = false
+        self.shares = Self.defaultShares(receiptItems: items, people: people)
     }
 
-    init(parsedReceipt: ParsedReceipt, payer: Person, people: [Person], source: ReceiptSource) {
+    init(parsedReceipt: ParsedReceipt, payer: Person, people: [Person], source: ReceiptSource, defaultParticipants: [Person]? = nil) {
         let receiptId = UUID()
         let now = Date()
         let receipt = Receipt(
@@ -43,7 +48,7 @@ final class SplitMatrixViewModel {
             ReceiptItem(
                 id: UUID(),
                 receiptId: receiptId,
-                name: item.name,
+                name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLine),
                 quantity: item.quantity,
                 amountMinor: item.amountMinor,
                 sourceLineReference: item.sourceLine
@@ -54,6 +59,9 @@ final class SplitMatrixViewModel {
         self.items = receiptItems
         self.currency = parsedReceipt.currency
         self.isEditingExistingReceipt = false
+        let defaultParticipantIds = Set((defaultParticipants ?? []).map(\.id))
+        let participants = people.filter { defaultParticipantIds.contains($0.id) }
+        self.shares = Self.defaultShares(receiptItems: receiptItems, people: participants.isEmpty ? people : participants)
     }
 
     init(
@@ -85,7 +93,7 @@ final class SplitMatrixViewModel {
             ReceiptItem(
                 id: existingItems.indices.contains(index) ? existingItems[index].id : UUID(),
                 receiptId: existingReceipt.id,
-                name: item.name,
+                name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLine),
                 quantity: item.quantity,
                 amountMinor: item.amountMinor,
                 sourceLineReference: item.sourceLine
@@ -120,15 +128,39 @@ final class SplitMatrixViewModel {
     func addPerson(_ person: Person) {
         guard !people.contains(where: { $0.id == person.id }) else { return }
         people.append(person)
+        for item in items {
+            setParticipation(person: person, for: item, isSelected: true)
+        }
     }
 
     func toggle(person: Person, for item: ReceiptItem) {
-        if let index = shares.firstIndex(where: { $0.receiptItemId == item.id && $0.personId == person.id }) {
-            shares.remove(at: index)
-            rebalance(item: item)
-        } else {
+        setParticipation(person: person, for: item, isSelected: shareAmount(itemId: item.id, personId: person.id) == nil)
+    }
+
+    func setParticipation(person: Person, for item: ReceiptItem, isSelected: Bool) {
+        guard people.contains(where: { $0.id == person.id }),
+              items.contains(where: { $0.id == item.id }) else { return }
+
+        let existingIndex = shares.firstIndex { $0.receiptItemId == item.id && $0.personId == person.id }
+        if isSelected {
+            guard existingIndex == nil else { return }
             shares.append(ItemShare(id: UUID(), receiptItemId: item.id, personId: person.id, amountMinor: 0, isManualOverride: false))
-            rebalance(item: item)
+        } else {
+            guard let existingIndex else { return }
+            shares.remove(at: existingIndex)
+        }
+        rebalance(item: item)
+    }
+
+    func toggleAllItems(for person: Person) {
+        let isSelectedInAllItems = items.allSatisfy { item in
+            shareAmount(itemId: item.id, personId: person.id) != nil
+        }
+        guard !(isSelectedInAllItems && activePeople.count <= 1) else { return }
+
+        let shouldSelect = !isSelectedInAllItems
+        for item in items {
+            setParticipation(person: person, for: item, isSelected: shouldSelect)
         }
     }
 
@@ -136,8 +168,46 @@ final class SplitMatrixViewModel {
         shares.first { $0.receiptItemId == itemId && $0.personId == personId }?.amountMinor
     }
 
+    func isParticipating(person: Person, in item: ReceiptItem) -> Bool {
+        shareAmount(itemId: item.id, personId: person.id) != nil
+    }
+
+    func isParticipatingInAllItems(person: Person) -> Bool {
+        !items.isEmpty && items.allSatisfy { item in
+            isParticipating(person: person, in: item)
+        }
+    }
+
+    func isParticipantActive(_ person: Person) -> Bool {
+        shares.contains { $0.personId == person.id }
+    }
+
+    func toggleParticipant(_ person: Person) {
+        guard people.contains(where: { $0.id == person.id }) else { return }
+
+        if isParticipantActive(person) {
+            guard activePeople.count > 1 else { return }
+            for item in items {
+                setParticipation(person: person, for: item, isSelected: false)
+            }
+        } else {
+            for item in items {
+                setParticipation(person: person, for: item, isSelected: true)
+            }
+        }
+    }
+
     func itemAmountDisplayString(for item: ReceiptItem) -> String {
         Money(minorUnits: item.amountMinor, currency: currency).displayString
+    }
+
+    func itemOriginalText(for item: ReceiptItem) -> String? {
+        guard let sourceLine = item.sourceLineReference?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !sourceLine.isEmpty,
+              sourceLine != item.name else {
+            return nil
+        }
+        return sourceLine
     }
 
     func shareAmountDisplayString(itemId: UUID, personId: UUID) -> String? {
@@ -220,6 +290,12 @@ final class SplitMatrixViewModel {
             nextShares.append(contentsOf: SplitAllocator.equalSplit(itemId: item.id, amountMinor: item.amountMinor, people: selectedPeople))
         }
         return nextShares
+    }
+
+    private static func defaultShares(receiptItems: [ReceiptItem], people: [Person]) -> [ItemShare] {
+        receiptItems.flatMap { item in
+            SplitAllocator.equalSplit(itemId: item.id, amountMinor: item.amountMinor, people: people)
+        }
     }
 
     private static func parseMinorUnits(from text: String) -> Int? {

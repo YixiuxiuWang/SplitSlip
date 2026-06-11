@@ -54,7 +54,12 @@ struct SwiftDataLedgerStateStore: LedgerStateStoring {
 
     func loadSnapshot() -> LedgerSnapshot? {
         if let record = existingRecord() {
-            return try? JSONDecoder().decode(LedgerSnapshot.self, from: record.data)
+            if let snapshot = try? JSONDecoder().decode(LedgerSnapshot.self, from: record.data) {
+                return snapshot
+            }
+            guard let fallbackSnapshot = fallbackStore?.loadSnapshot() else { return nil }
+            saveSnapshot(fallbackSnapshot)
+            return fallbackSnapshot
         }
 
         guard let fallbackSnapshot = fallbackStore?.loadSnapshot() else { return nil }
@@ -72,6 +77,7 @@ struct SwiftDataLedgerStateStore: LedgerStateStoring {
             modelContext.insert(LedgerSnapshotRecord(key: key, data: data))
         }
         try? modelContext.save()
+        fallbackStore?.saveSnapshot(snapshot)
     }
 
     private func existingRecord() -> LedgerSnapshotRecord? {

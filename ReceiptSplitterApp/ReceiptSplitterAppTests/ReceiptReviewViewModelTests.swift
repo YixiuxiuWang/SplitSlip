@@ -17,6 +17,7 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
+        XCTAssertEqual(vm.validationDetailMessage, "项目 $5.00 - 优惠 $0.00 + 税费 $0.00 + 小费/费用 $0.00 = $5.00，总额 $6.00")
         XCTAssertFalse(vm.isValid)
     }
 
@@ -231,6 +232,87 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertEqual(vm.parsedReceipt.discountMinor, 300)
         XCTAssertEqual(vm.parsedReceipt.totalMinor, 900)
         XCTAssertTrue(vm.isValid)
+    }
+
+    func testSummaryFieldsDisplayDiscountFirstAndTotalLast() {
+        XCTAssertEqual(
+            ReceiptReviewViewModel.summaryFieldsInDisplayOrder,
+            [.discount, .tax, .tip, .total]
+        )
+        XCTAssertEqual(ReceiptReviewViewModel.summaryFieldsInDisplayOrder.last, .total)
+    }
+
+    func testItemIconsAreVisualOnlyAndDerivedFromItemText() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Latte", quantity: 1, amountMinor: 500, sourceLine: "Latte 5.00"),
+                ParsedReceiptItem(name: "Chicken Sandwich", quantity: 1, amountMinor: 900, sourceLine: "Chicken Sandwich 9.00"),
+                ParsedReceiptItem(name: "牛奶", quantity: 1, amountMinor: 350, sourceLine: "牛奶 3.50"),
+                ParsedReceiptItem(name: "Mystery Item", quantity: 1, amountMinor: 100, sourceLine: "Mystery Item 1.00")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 1850,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+
+        XCTAssertEqual(vm.itemIcon(at: 0), "☕️")
+        XCTAssertEqual(vm.itemIcon(at: 1), "🥪")
+        XCTAssertEqual(vm.itemIcon(at: 2), "🥛")
+        XCTAssertEqual(vm.itemIcon(at: 3), "🛒")
+        XCTAssertEqual(vm.parsedReceipt.items.map(\.name), ["Latte", "Chicken Sandwich", "牛奶", "Mystery Item"])
+    }
+
+    func testInitializerKeepsItemNamesAndOriginalSourceLine() {
+        let parsed = ParsedReceipt(
+            merchantName: "99 Ranch",
+            dateISO8601: "2026-05-05",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "思念猪肉芹菜水饺", quantity: 1, amountMinor: 369, sourceLine: "SYNEAR DUMPLING PORK CELERY $3.69 F"),
+                ParsedReceiptItem(name: "  ", quantity: 1, amountMinor: 1606, sourceLine: "BEEF BANANA SHANK $16.06 F")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 324,
+            totalMinor: 1651,
+            unassignedAmountLines: []
+        )
+
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+
+        XCTAssertEqual(vm.parsedReceipt.items.map(\.name), ["思念猪肉芹菜水饺", "BEEF BANANA SHANK $16.06 F"], "空名字回退到 OCR 原文，其余原样保留")
+        XCTAssertEqual(vm.parsedReceipt.items.map(\.sourceLine), ["SYNEAR DUMPLING PORK CELERY $3.69 F", "BEEF BANANA SHANK $16.06 F"])
+    }
+
+    func testItemAccessorsAreSafeAfterRemovingRows() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 500, sourceLine: "Milk 5.00"),
+                ParsedReceiptItem(name: "Bread", quantity: 1, amountMinor: 300, sourceLine: "Bread 3.00")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 800,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        let removedIndex = 1
+
+        vm.removeItem(at: removedIndex)
+
+        XCTAssertEqual(vm.itemName(at: removedIndex), "")
+        XCTAssertEqual(vm.itemSourceLine(at: removedIndex), "")
+        XCTAssertEqual(vm.itemAmountMinor(at: removedIndex), 0)
     }
 
     func testAddAndRemoveItemsForManualCorrection() {

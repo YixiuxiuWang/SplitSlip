@@ -11,6 +11,7 @@ struct ReceiptReviewView: View {
     let onReceiptSaved: () -> Void
     @State private var selectedPayerId: UUID
     @State private var showSplit = false
+    @ScaledMetric(relativeTo: .headline) private var itemIconSize: CGFloat = 34
     @ScaledMetric(relativeTo: .headline) private var itemAmountFieldWidth: CGFloat = 96
     @ScaledMetric(relativeTo: .headline) private var summaryAmountFieldWidth: CGFloat = 112
 
@@ -56,21 +57,38 @@ struct ReceiptReviewView: View {
                 }
 
                 receiptCard
-                summarySection
-                unassignedLinesSection
                 itemsSection
+                unassignedLinesSection
+                summarySection
+                continueButton
             }
             .padding(24)
+            .padding(.bottom, 96)
         }
         .appScreenBackground()
         .navigationTitle("校对小票")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showSplit) {
-            SplitMatrixView(
-                viewModel: splitMatrixViewModel(),
-                ledgerViewModel: ledgerViewModel,
-                onReceiptSaved: onReceiptSaved
-            )
+            if existingReceipt == nil {
+                ParticipantSelectionView(
+                    ledgerViewModel: ledgerViewModel,
+                    onReceiptSaved: onReceiptSaved
+                ) { participants in
+                    SplitMatrixViewModel(
+                        parsedReceipt: viewModel.parsedReceipt,
+                        payer: selectedPayer,
+                        people: people,
+                        source: source,
+                        defaultParticipants: participants
+                    )
+                }
+            } else {
+                SplitMatrixView(
+                    viewModel: splitMatrixViewModel(),
+                    ledgerViewModel: ledgerViewModel,
+                    onReceiptSaved: onReceiptSaved
+                )
+            }
         }
     }
 
@@ -126,9 +144,17 @@ struct ReceiptReviewView: View {
             }
 
             if let message = viewModel.validationMessage {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.negative)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.negative)
+                    if let detail = viewModel.validationDetailMessage {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
         .appCard(cornerRadius: 24, padding: 22)
@@ -138,22 +164,9 @@ struct ReceiptReviewView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("汇总")
                 .font(.title3.weight(.bold))
-            editableAmountRow(title: "税费", amountText: Binding(
-                get: { viewModel.amountText(for: viewModel.parsedReceipt.taxMinor) },
-                set: { viewModel.updateTaxAmount(text: $0) }
-            ))
-            editableAmountRow(title: "小费", amountText: Binding(
-                get: { viewModel.amountText(for: viewModel.parsedReceipt.tipMinor) },
-                set: { viewModel.updateTipAmount(text: $0) }
-            ))
-            editableAmountRow(title: "优惠 / Coupon", amountText: Binding(
-                get: { viewModel.amountText(for: viewModel.parsedReceipt.discountMinor) },
-                set: { viewModel.updateDiscountAmount(text: $0) }
-            ))
-            editableAmountRow(title: "总额", amountText: Binding(
-                get: { viewModel.amountText(for: viewModel.parsedReceipt.totalMinor) },
-                set: { viewModel.updateTotalAmount(text: $0) }
-            ), emphasized: true)
+            ForEach(ReceiptReviewViewModel.summaryFieldsInDisplayOrder, id: \.self) { field in
+                editableAmountRow(field: field)
+            }
         }
     }
 
@@ -232,39 +245,35 @@ struct ReceiptReviewView: View {
                 .accessibilityLabel("添加项目")
             }
 
-            ForEach(Array(viewModel.parsedReceipt.items.indices), id: \.self) { index in
+            ForEach(Array(viewModel.itemRowIdentifiers.enumerated()), id: \.element) { index, _ in
                 editableItemRow(index: index)
             }
-
-            Button("继续分账") {
-                showSplit = true
-            }
-                .font(.headline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(viewModel.isValid ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
-                .foregroundStyle(.white)
-                .clipShape(Capsule())
-                .disabled(!viewModel.isValid)
         }
     }
 
     private func editableItemRow(index: Int) -> some View {
         HStack(spacing: 12) {
+            Text(viewModel.itemIcon(at: index))
+                .font(.title3)
+                .frame(width: itemIconSize, height: itemIconSize)
+                .background(AppTheme.surfaceTint)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 8) {
                 TextField("项目名", text: Binding(
-                    get: { viewModel.parsedReceipt.items[index].name },
+                    get: { viewModel.itemName(at: index) },
                     set: { viewModel.updateItemName(at: index, text: $0) }
                 ))
                 .font(.headline)
 
-                Text(viewModel.parsedReceipt.items[index].sourceLine)
+                Text(viewModel.itemSourceLine(at: index))
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
                     .lineLimit(1)
             }
             TextField("0.00", text: Binding(
-                get: { viewModel.amountText(for: viewModel.parsedReceipt.items[index].amountMinor) },
+                get: { viewModel.amountText(for: viewModel.itemAmountMinor(at: index)) },
                 set: { viewModel.updateItemAmount(at: index, text: $0) }
             ))
             .font(.headline.weight(.semibold))
@@ -289,6 +298,13 @@ struct ReceiptReviewView: View {
         .appCard(cornerRadius: 18, padding: 16)
     }
 
+    private func editableAmountRow(field: ReceiptReviewViewModel.SummaryField) -> some View {
+        editableAmountRow(title: field.title, amountText: Binding(
+            get: { viewModel.amountText(for: field) },
+            set: { viewModel.updateSummaryAmount(field, text: $0) }
+        ), emphasized: field.isEmphasized)
+    }
+
     private func editableAmountRow(title: String, amountText: Binding<String>, emphasized: Bool = false) -> some View {
         HStack {
             Text(title)
@@ -302,6 +318,19 @@ struct ReceiptReviewView: View {
                 .frame(width: summaryAmountFieldWidth)
         }
         .appCard(cornerRadius: 18, padding: 16)
+    }
+
+    private var continueButton: some View {
+        Button("继续分账") {
+            showSplit = true
+        }
+            .font(.headline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(viewModel.isValid ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
+            .foregroundStyle(.white)
+            .clipShape(Capsule())
+            .disabled(!viewModel.isValid)
     }
 
     private var people: [Person] {

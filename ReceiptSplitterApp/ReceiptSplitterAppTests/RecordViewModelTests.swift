@@ -39,11 +39,10 @@ final class RecordViewModelTests: XCTestCase {
     func testSuccessfulOCRWithAPIKeyParsesReceiptAndKeepsSelectedCurrency() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { apiKey, layout, currency, peopleNames in
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { apiKey, layout, currency in
             XCTAssertEqual(apiKey, "sk-test")
             XCTAssertEqual(layout, self.sampleLayout)
             XCTAssertEqual(currency, .rmb)
-            XCTAssertEqual(peopleNames, [])
             return self.sampleParsedReceipt
         }
         viewModel.selectedCurrency = .rmb
@@ -55,6 +54,61 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(viewModel.parsedReceipt).merchantName, "早市")
         XCTAssertFalse(viewModel.isProcessing)
         XCTAssertFalse(viewModel.canRetryParse)
+    }
+
+    func testParseAppliesItemNameTranslatorToParsedReceipt() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let englishReceipt = ParsedReceipt(
+            merchantName: "99 Ranch",
+            dateISO8601: "2026-06-10",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "SYNEAR DUMPLING", quantity: 1, amountMinor: 369, sourceLine: "SYNEAR DUMPLING $3.69")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 369,
+            unassignedAmountLines: []
+        )
+        let viewModel = RecordViewModel(
+            ocrService: ocr,
+            apiKeyStore: keyStore,
+            deepSeekReceiptParser: { _, _, _ in englishReceipt },
+            receiptItemNamesTranslator: { apiKey, receipt in
+                XCTAssertEqual(apiKey, "sk-test")
+                var translated = receipt
+                translated.items[0].name = "思念水饺"
+                return translated
+            }
+        )
+
+        await viewModel.process(image: makeTestImage())
+
+        let parsed = try XCTUnwrap(viewModel.parsedReceipt)
+        XCTAssertEqual(parsed.items.map(\.name), ["思念水饺"])
+        XCTAssertEqual(parsed.items.map(\.sourceLine), ["SYNEAR DUMPLING $3.69"])
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testParseFailureMessagesSurfaceUnderlyingCause() async {
+        let cases: [(Error, String)] = [
+            (DeepSeekReceiptParserError.invalidStatusCode(400), "DeepSeek 拒绝了请求（状态码 400）。OCR 结果已保留，可重试"),
+            (DeepSeekReceiptParserError.missingContent, "DeepSeek 返回了空结果，请重试。OCR 结果已保留"),
+            (DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "bad json")),
+             "DeepSeek 返回的内容格式无法解析，请重试。OCR 结果已保留")
+        ]
+
+        for (thrownError, expectedMessage) in cases {
+            let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+            let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+            let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+                throw thrownError
+            }
+
+            await viewModel.process(image: makeTestImage())
+
+            XCTAssertEqual(viewModel.errorMessage, expectedMessage)
+        }
     }
 
     func testAPIKeyStoreFailureShowsSettingsFailureMessage() async {
@@ -72,7 +126,7 @@ final class RecordViewModelTests: XCTestCase {
     func testDeepSeekParseFailureShowsParseFailureMessageAndKeepsLayoutForRetry() async {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _, _ in
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             throw TestError.expected
         }
 
@@ -88,7 +142,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         var shouldFail = true
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, layout, _, _ in
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, layout, _ in
             if shouldFail {
                 throw TestError.expected
             }
@@ -113,7 +167,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         var parserCallCount = 0
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _, _ in
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             parserCallCount += 1
             return self.sampleParsedReceipt
         }
@@ -122,6 +176,25 @@ final class RecordViewModelTests: XCTestCase {
 
         XCTAssertEqual(parserCallCount, 0)
         XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testResetAfterReceiptSavedClearsDraftState() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+            self.sampleParsedReceipt
+        }
+
+        await viewModel.process(image: makeTestImage())
+        XCTAssertNotNil(viewModel.parsedReceipt)
+
+        viewModel.resetAfterReceiptSaved()
+
+        XCTAssertNil(viewModel.parsedReceipt)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.pendingOCRLayout)
+        XCTAssertFalse(viewModel.isProcessing)
+        XCTAssertFalse(viewModel.canRetryParse)
     }
 
     func testInvalidImageDataShowsReadFailureAndDoesNotRunOCR() async {

@@ -3,10 +3,73 @@ import XCTest
 import ReceiptSplitterCore
 
 final class SplitMatrixViewModelTests: XCTestCase {
-    func testTogglingPersonAddsEqualShare() {
+    func testNewSplitDefaultsEveryPersonOnEveryItem() {
+        let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [item], people: [alice, bob])
+
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: bob.id), 250)
+    }
+
+    func testNewSplitDefaultsEveryPersonAsActiveParticipant() {
+        let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [item], people: [alice, bob])
+
+        XCTAssertEqual(vm.activePeople.map(\.id), [alice.id, bob.id])
+        XCTAssertTrue(vm.isParticipantActive(alice))
+        XCTAssertTrue(vm.isParticipantActive(bob))
+    }
+
+    func testTogglingParticipantRemovesAndRestoresThemForEveryItem() {
+        let receiptId = UUID()
+        let milk = ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "咖啡", quantity: 1, amountMinor: 900, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [milk, coffee], people: [alice, bob])
+
+        vm.toggleParticipant(bob)
+
+        XCTAssertEqual(vm.activePeople.map(\.id), [alice.id])
+        XCTAssertEqual(vm.shareAmount(itemId: milk.id, personId: alice.id), 500)
+        XCTAssertNil(vm.shareAmount(itemId: milk.id, personId: bob.id))
+        XCTAssertEqual(vm.shareAmount(itemId: coffee.id, personId: alice.id), 900)
+        XCTAssertNil(vm.shareAmount(itemId: coffee.id, personId: bob.id))
+
+        vm.toggleParticipant(bob)
+
+        XCTAssertEqual(vm.activePeople.map(\.id), [alice.id, bob.id])
+        XCTAssertEqual(vm.shareAmount(itemId: milk.id, personId: alice.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: milk.id, personId: bob.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: coffee.id, personId: alice.id), 450)
+        XCTAssertEqual(vm.shareAmount(itemId: coffee.id, personId: bob.id), 450)
+    }
+
+    func testTogglingParticipantDoesNotRemoveLastActiveParticipant() {
         let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
         let vm = SplitMatrixViewModel(items: [item], people: [alice])
+
+        vm.toggleParticipant(alice)
+
+        XCTAssertEqual(vm.activePeople.map(\.id), [alice.id])
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 500)
+    }
+
+    func testTogglingSelectedPersonRemovesAndRestoresShare() {
+        let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let vm = SplitMatrixViewModel(items: [item], people: [alice])
+
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 500)
+
+        vm.toggle(person: alice, for: item)
+        XCTAssertNil(vm.shareAmount(itemId: item.id, personId: alice.id))
+
         vm.toggle(person: alice, for: item)
         XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 500)
     }
@@ -16,13 +79,11 @@ final class SplitMatrixViewModelTests: XCTestCase {
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
         let vm = SplitMatrixViewModel(items: [item], people: [alice], currency: .rmb)
 
-        vm.toggle(person: alice, for: item)
-
         XCTAssertEqual(vm.itemAmountDisplayString(for: item), "¥8.00")
         XCTAssertEqual(try XCTUnwrap(vm.shareAmountDisplayString(itemId: item.id, personId: alice.id)), "¥8.00")
     }
 
-    func testAddPersonAppendsNewPersonAndIgnoresDuplicates() {
+    func testAddPersonAppendsNewPersonDefaultsIntoAllItemsAndIgnoresDuplicates() {
         let item = ReceiptItem(id: UUID(), receiptId: UUID(), name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
         let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
@@ -32,12 +93,11 @@ final class SplitMatrixViewModelTests: XCTestCase {
         vm.addPerson(bob)
 
         XCTAssertEqual(vm.people.map(\.id), [alice.id, bob.id])
-
-        vm.toggle(person: bob, for: item)
-        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: bob.id), 500)
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: bob.id), 250)
     }
 
-    func testTotalShareAmountSumsSelectedItemsForPerson() {
+    func testTotalShareAmountSumsDefaultSelectedItemsForPerson() {
         let receiptId = UUID()
         let milk = ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
         let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "咖啡", quantity: 1, amountMinor: 900, sourceLineReference: nil)
@@ -45,12 +105,46 @@ final class SplitMatrixViewModelTests: XCTestCase {
         let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
         let vm = SplitMatrixViewModel(items: [milk, coffee], people: [alice, bob])
 
-        vm.toggle(person: alice, for: milk)
-        vm.toggle(person: alice, for: coffee)
-        vm.toggle(person: bob, for: coffee)
+        XCTAssertEqual(vm.totalShareAmount(for: alice.id), 700)
+        XCTAssertEqual(vm.totalShareAmount(for: bob.id), 700)
+    }
 
-        XCTAssertEqual(vm.totalShareAmount(for: alice.id), 950)
-        XCTAssertEqual(vm.totalShareAmount(for: bob.id), 450)
+    func testSettingParticipationRebalancesItemForDragSelection() {
+        let receiptId = UUID()
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [item], people: [alice, bob])
+
+        vm.setParticipation(person: bob, for: item, isSelected: false)
+
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 500)
+        XCTAssertNil(vm.shareAmount(itemId: item.id, personId: bob.id))
+
+        vm.setParticipation(person: bob, for: item, isSelected: true)
+
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: alice.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: item.id, personId: bob.id), 250)
+    }
+
+    func testTogglingPersonForAllItemsUpdatesWholeColumn() {
+        let receiptId = UUID()
+        let milk = ReceiptItem(id: UUID(), receiptId: receiptId, name: "牛奶", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "咖啡", quantity: 1, amountMinor: 900, sourceLineReference: nil)
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let vm = SplitMatrixViewModel(items: [milk, coffee], people: [alice, bob])
+
+        vm.toggleAllItems(for: bob)
+
+        XCTAssertNil(vm.shareAmount(itemId: milk.id, personId: bob.id))
+        XCTAssertNil(vm.shareAmount(itemId: coffee.id, personId: bob.id))
+        XCTAssertEqual(vm.totalShareAmount(for: alice.id), 1400)
+
+        vm.toggleAllItems(for: bob)
+
+        XCTAssertEqual(vm.shareAmount(itemId: milk.id, personId: bob.id), 250)
+        XCTAssertEqual(vm.shareAmount(itemId: coffee.id, personId: bob.id), 450)
     }
 
     func testParsedReceiptInitializerBuildsSelfPaidReceiptDraft() throws {
@@ -82,6 +176,8 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.map(\.name), ["包子", "豆浆"])
         XCTAssertEqual(vm.items.map(\.amountMinor), [750, 500])
         XCTAssertEqual(vm.items.map(\.sourceLineReference), ["包子 7.50", "豆浆 5.00"])
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: payer.id), 375)
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 375)
     }
 
     func testParsedReceiptInitializerKeepsSummaryAdjustmentsOffEditableItemRows() throws {
@@ -111,6 +207,29 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(receipt.discountMinor, 300)
     }
 
+    func testParsedReceiptInitializerKeepsItemNamesAndPreservesSourceLines() {
+        let payer = Person(id: UUID(), name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+        let parsedReceipt = ParsedReceipt(
+            merchantName: "99 Ranch",
+            dateISO8601: "2026-05-05",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "伊利巧乐兹经典蓝莓", quantity: 1, amountMinor: 549, sourceLine: "YILI QIAOLEZI CLASSIC BLUBRRY $5.49 F"),
+                ParsedReceiptItem(name: "", quantity: 1, amountMinor: 3947, sourceLine: "NATURAL PORK LOIN ROAST-BON $39.47 F")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 4496,
+            unassignedAmountLines: []
+        )
+
+        let vm = SplitMatrixViewModel(parsedReceipt: parsedReceipt, payer: payer, people: [payer], source: .photo)
+
+        XCTAssertEqual(vm.items.map(\.name), ["伊利巧乐兹经典蓝莓", "NATURAL PORK LOIN ROAST-BON $39.47 F"], "空名字回退到 OCR 原文，其余原样保留")
+        XCTAssertEqual(vm.items.map(\.sourceLineReference), ["YILI QIAOLEZI CLASSIC BLUBRRY $5.49 F", "NATURAL PORK LOIN ROAST-BON $39.47 F"])
+    }
+
     func testTotalShareAmountIncludesAutomaticSummaryAdjustments() {
         let payer = Person(id: UUID(), name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#5C96B1", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
@@ -130,7 +249,7 @@ final class SplitMatrixViewModelTests: XCTestCase {
         let vm = SplitMatrixViewModel(parsedReceipt: parsedReceipt, payer: payer, people: [payer, alice], source: .upload)
 
         for item in vm.items {
-            vm.toggle(person: alice, for: item)
+            vm.setParticipation(person: payer, for: item, isSelected: false)
         }
 
         XCTAssertEqual(vm.totalShareAmount(for: alice.id), 900)
@@ -181,8 +300,6 @@ final class SplitMatrixViewModelTests: XCTestCase {
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
         let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
         let vm = SplitMatrixViewModel(items: [item], people: [alice, bob])
-        vm.toggle(person: alice, for: item)
-        vm.toggle(person: bob, for: item)
 
         XCTAssertTrue(vm.updateManualShareAmount(item: item, person: alice, text: "7.00"))
 
@@ -199,8 +316,6 @@ final class SplitMatrixViewModelTests: XCTestCase {
         let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
         let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
         let vm = SplitMatrixViewModel(items: [item], people: [alice, bob])
-        vm.toggle(person: alice, for: item)
-        vm.toggle(person: bob, for: item)
         let originalShares = vm.shares
 
         XCTAssertFalse(vm.updateManualShareAmount(item: item, person: alice, text: "12.00"))
@@ -266,5 +381,67 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.map(\.name), ["Coffee Large"])
         XCTAssertEqual(vm.shareAmount(itemId: itemId, personId: alice.id), 800)
         XCTAssertEqual(vm.shareAmount(itemId: itemId, personId: bob.id), 800)
+    }
+
+    func testParsedReceiptInitializerWithDefaultParticipantsSplitsOnlyAmongThem() {
+        let payer = Person(id: UUID(), name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#5C96B1", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#B98A5C", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let parsedReceipt = ParsedReceipt(
+            merchantName: "早市",
+            dateISO8601: "2026-06-07",
+            currency: .rmb,
+            items: [ParsedReceiptItem(name: "包子", quantity: 1, amountMinor: 750, sourceLine: "包子 7.50")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 750,
+            unassignedAmountLines: []
+        )
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: payer,
+            people: [payer, alice, bob],
+            source: .manual,
+            defaultParticipants: [payer]
+        )
+
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: payer.id), 750)
+        XCTAssertNil(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id))
+        XCTAssertNil(vm.shareAmount(itemId: vm.items[0].id, personId: bob.id))
+        XCTAssertEqual(vm.activePeople.map(\.id), [payer.id])
+
+        vm.toggleParticipant(alice)
+
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: payer.id), 375)
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 375)
+    }
+
+    func testParsedReceiptInitializerWithEmptyDefaultParticipantsFallsBackToEveryone() {
+        let payer = Person(id: UUID(), name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#5C96B1", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let parsedReceipt = ParsedReceipt(
+            merchantName: "早市",
+            dateISO8601: "2026-06-07",
+            currency: .rmb,
+            items: [ParsedReceiptItem(name: "包子", quantity: 1, amountMinor: 750, sourceLine: "包子 7.50")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 750,
+            unassignedAmountLines: []
+        )
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: payer,
+            people: [payer, alice],
+            source: .manual,
+            defaultParticipants: []
+        )
+
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: payer.id), 375)
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 375)
     }
 }

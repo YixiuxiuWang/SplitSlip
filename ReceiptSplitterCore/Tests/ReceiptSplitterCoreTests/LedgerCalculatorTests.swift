@@ -161,6 +161,91 @@ final class LedgerCalculatorTests: XCTestCase {
             PersonCurrencyBalance(personId: alice.id, currency: .usd, netMinor: 50)
         ])
     }
+
+    func testPersonSpendTotalsIncludesAdjustmentShareRegardlessOfPayer() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(
+            id: receiptId,
+            payerPersonId: alice.id,
+            rawTotalMinor: 1100,
+            taxMinor: 100
+        )
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 500, isManualOverride: false)
+        ]
+
+        let totals = LedgerCalculator.personSpendTotals(
+            personId: me.id,
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice]
+        )
+
+        XCTAssertEqual(totals, [.usd: 550])
+    }
+
+    func testPersonSpendTotalsFiltersReceiptsByDateInterval() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let insideReceiptId = UUID()
+        let outsideReceiptId = UUID()
+        let boundaryReceiptId = UUID()
+        let receipts = [
+            TestFactory.receipt(id: insideReceiptId, payerPersonId: me.id, rawTotalMinor: 1000, date: Date(timeIntervalSince1970: 100)),
+            TestFactory.receipt(id: outsideReceiptId, payerPersonId: me.id, rawTotalMinor: 2000, date: Date(timeIntervalSince1970: 900)),
+            TestFactory.receipt(id: boundaryReceiptId, payerPersonId: me.id, rawTotalMinor: 4000, date: Date(timeIntervalSince1970: 500))
+        ]
+        let items = [
+            ReceiptItem(id: UUID(), receiptId: insideReceiptId, name: "A", quantity: 1, amountMinor: 1000, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: outsideReceiptId, name: "B", quantity: 1, amountMinor: 2000, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: boundaryReceiptId, name: "C", quantity: 1, amountMinor: 4000, sourceLineReference: nil)
+        ]
+        let shares = items.map { item in
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: item.amountMinor, isManualOverride: false)
+        }
+
+        let totals = LedgerCalculator.personSpendTotals(
+            personId: me.id,
+            receipts: receipts,
+            receiptItems: items,
+            itemShares: shares,
+            people: [me],
+            in: DateInterval(start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 500))
+        )
+
+        XCTAssertEqual(totals, [.usd: 1000], "Interval is [start, end): the boundary receipt belongs to the next interval.")
+    }
+
+    func testPersonSpendTotalsKeepsCurrenciesSeparate() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let usdReceiptId = UUID()
+        let rmbReceiptId = UUID()
+        let receipts = [
+            TestFactory.receipt(id: usdReceiptId, payerPersonId: me.id, rawTotalMinor: 1000, currency: .usd),
+            TestFactory.receipt(id: rmbReceiptId, payerPersonId: me.id, rawTotalMinor: 2000, currency: .rmb)
+        ]
+        let items = [
+            ReceiptItem(id: UUID(), receiptId: usdReceiptId, name: "A", quantity: 1, amountMinor: 1000, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: rmbReceiptId, name: "B", quantity: 1, amountMinor: 2000, sourceLineReference: nil)
+        ]
+        let shares = items.map { item in
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: item.amountMinor, isManualOverride: false)
+        }
+
+        let totals = LedgerCalculator.personSpendTotals(
+            personId: me.id,
+            receipts: receipts,
+            receiptItems: items,
+            itemShares: shares,
+            people: [me]
+        )
+
+        XCTAssertEqual(totals, [.usd: 1000, .rmb: 2000])
+    }
 }
 
 private enum TestFactory {
@@ -174,13 +259,15 @@ private enum TestFactory {
         rawTotalMinor: Int,
         taxMinor: Int = 0,
         tipMinor: Int = 0,
-        discountMinor: Int = 0
+        discountMinor: Int = 0,
+        date: Date = Date(timeIntervalSince1970: 100),
+        currency: Currency = .usd
     ) -> Receipt {
         Receipt(
             id: id,
             merchantName: "Store",
-            date: Date(timeIntervalSince1970: 100),
-            currency: .usd,
+            date: date,
+            currency: currency,
             payerPersonId: payerPersonId,
             source: .manual,
             rawTotalMinor: rawTotalMinor,

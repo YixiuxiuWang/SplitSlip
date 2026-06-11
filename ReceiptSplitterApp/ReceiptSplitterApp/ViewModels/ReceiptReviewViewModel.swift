@@ -4,10 +4,38 @@ import ReceiptSplitterCore
 
 @Observable
 final class ReceiptReviewViewModel {
+    enum SummaryField: Equatable, Hashable {
+        case discount
+        case tax
+        case tip
+        case total
+
+        var title: String {
+            switch self {
+            case .discount:
+                return "优惠 / Coupon"
+            case .tax:
+                return "税费"
+            case .tip:
+                return "小费/费用"
+            case .total:
+                return "总额"
+            }
+        }
+
+        var isEmphasized: Bool {
+            self == .total
+        }
+    }
+
+    static let summaryFieldsInDisplayOrder: [SummaryField] = [.discount, .tax, .tip, .total]
+
     var parsedReceipt: ParsedReceipt
+    private var itemRowIDs: [UUID]
 
     init(parsedReceipt: ParsedReceipt) {
-        self.parsedReceipt = parsedReceipt
+        self.parsedReceipt = Self.localizedReceipt(parsedReceipt)
+        self.itemRowIDs = parsedReceipt.items.map { _ in UUID() }
     }
 
     init(receipt: Receipt, items: [ReceiptItem]) {
@@ -17,7 +45,7 @@ final class ReceiptReviewViewModel {
             currency: receipt.currency,
             items: items.map { item in
                 ParsedReceiptItem(
-                    name: item.name,
+                    name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLineReference),
                     quantity: item.quantity,
                     amountMinor: item.amountMinor,
                     sourceLine: item.sourceLineReference ?? item.name
@@ -29,6 +57,11 @@ final class ReceiptReviewViewModel {
             totalMinor: receipt.rawTotalMinor,
             unassignedAmountLines: []
         )
+        self.itemRowIDs = items.map { _ in UUID() }
+    }
+
+    var itemRowIdentifiers: [UUID] {
+        itemRowIDs
     }
 
     var validationIssues: [ParsedReceiptValidationIssue] {
@@ -49,12 +82,74 @@ final class ReceiptReviewViewModel {
         return validationIssues.compactMap(message(for:)).first
     }
 
+    var validationDetailMessage: String? {
+        for issue in validationIssues {
+            if case .totalMismatch = issue {
+                let itemTotal = parsedReceipt.items.reduce(0) { $0 + $1.amountMinor }
+                let expected = itemTotal + parsedReceipt.taxMinor + parsedReceipt.tipMinor - parsedReceipt.discountMinor
+                return "项目 \(moneyText(itemTotal)) - 优惠 \(moneyText(parsedReceipt.discountMinor)) + 税费 \(moneyText(parsedReceipt.taxMinor)) + 小费/费用 \(moneyText(parsedReceipt.tipMinor)) = \(moneyText(expected))，总额 \(moneyText(parsedReceipt.totalMinor))"
+            }
+        }
+        return nil
+    }
+
     func amountText(for minorUnits: Int) -> String {
         let absoluteMinorUnits = abs(minorUnits)
         let major = absoluteMinorUnits / 100
         let minor = absoluteMinorUnits % 100
         let sign = minorUnits < 0 ? "-" : ""
         return "\(sign)\(major).\(minor < 10 ? "0\(minor)" : "\(minor)")"
+    }
+
+    private func moneyText(_ minorUnits: Int) -> String {
+        Money(minorUnits: minorUnits, currency: parsedReceipt.currency).displayString
+    }
+
+    func amountText(for field: SummaryField) -> String {
+        switch field {
+        case .discount:
+            return amountText(for: parsedReceipt.discountMinor)
+        case .tax:
+            return amountText(for: parsedReceipt.taxMinor)
+        case .tip:
+            return amountText(for: parsedReceipt.tipMinor)
+        case .total:
+            return amountText(for: parsedReceipt.totalMinor)
+        }
+    }
+
+    func updateSummaryAmount(_ field: SummaryField, text: String) {
+        switch field {
+        case .discount:
+            updateDiscountAmount(text: text)
+        case .tax:
+            updateTaxAmount(text: text)
+        case .tip:
+            updateTipAmount(text: text)
+        case .total:
+            updateTotalAmount(text: text)
+        }
+    }
+
+    func itemIcon(at index: Int) -> String {
+        guard parsedReceipt.items.indices.contains(index) else { return "🛒" }
+        let item = parsedReceipt.items[index]
+        return Self.itemIcon(for: "\(item.name) \(item.sourceLine)")
+    }
+
+    func itemName(at index: Int) -> String {
+        guard parsedReceipt.items.indices.contains(index) else { return "" }
+        return parsedReceipt.items[index].name
+    }
+
+    func itemSourceLine(at index: Int) -> String {
+        guard parsedReceipt.items.indices.contains(index) else { return "" }
+        return parsedReceipt.items[index].sourceLine
+    }
+
+    func itemAmountMinor(at index: Int) -> Int {
+        guard parsedReceipt.items.indices.contains(index) else { return 0 }
+        return parsedReceipt.items[index].amountMinor
     }
 
     func updateItemName(at index: Int, text: String) {
@@ -96,11 +191,15 @@ final class ReceiptReviewViewModel {
                 sourceLine: "manual review item"
             )
         )
+        itemRowIDs.append(UUID())
     }
 
     func removeItem(at index: Int) {
         guard parsedReceipt.items.indices.contains(index) else { return }
         parsedReceipt.items.remove(at: index)
+        if itemRowIDs.indices.contains(index) {
+            itemRowIDs.remove(at: index)
+        }
     }
 
     func convertUnassignedLineToItem(at index: Int) {
@@ -109,12 +208,13 @@ final class ReceiptReviewViewModel {
         let extracted = Self.extractAmount(fromLine: line)
         parsedReceipt.items.append(
             ParsedReceiptItem(
-                name: extracted.name.isEmpty ? line : extracted.name,
+                name: ReceiptItemNameLocalizer.displayName(for: extracted.name.isEmpty ? line : extracted.name, sourceLine: line),
                 quantity: 1,
                 amountMinor: extracted.amountMinor ?? 0,
                 sourceLine: line
             )
         )
+        itemRowIDs.append(UUID())
     }
 
     func ignoreUnassignedLine(at index: Int) {
@@ -140,6 +240,33 @@ final class ReceiptReviewViewModel {
         return (name, amountMinor)
     }
 
+    private static func itemIcon(for text: String) -> String {
+        let normalized = text.lowercased()
+        let mappings: [(keywords: [String], icon: String)] = [
+            (["coffee", "latte", "espresso", "americano", "cappuccino", "mocha", "咖啡", "拿铁"], "☕️"),
+            (["tea", "boba", "milk tea", "奶茶"], "🧋"),
+            (["milk", "yogurt", "豆浆", "牛奶", "酸奶"], "🥛"),
+            (["sandwich", "sub", "toast", "bread", "bagel", "三明治", "面包", "吐司"], "🥪"),
+            (["burger", "hamburger", "cheeseburger", "汉堡"], "🍔"),
+            (["pizza", "披萨"], "🍕"),
+            (["noodle", "ramen", "pho", "pasta", "面", "拉面", "粉"], "🍜"),
+            (["rice", "bowl", "fried rice", "饭", "米饭", "盖饭"], "🍚"),
+            (["dumpling", "bao", "bun", "包子", "饺子", "小笼包"], "🥟"),
+            (["chicken", "wing", "鸡"], "🍗"),
+            (["beef", "steak", "pork", "肉"], "🥩"),
+            (["fish", "salmon", "sushi", "鱼", "寿司"], "🍣"),
+            (["salad", "greens", "lettuce", "沙拉"], "🥗"),
+            (["apple", "banana", "orange", "fruit", "水果"], "🍎"),
+            (["cake", "cookie", "dessert", "ice cream", "蛋糕", "甜点", "冰淇淋"], "🍰"),
+            (["beer", "wine", "cocktail", "酒"], "🍺"),
+            (["water", "soda", "juice", "cola", "drink", "饮料", "果汁", "可乐"], "🥤")
+        ]
+
+        return mappings.first { mapping in
+            mapping.keywords.contains { normalized.contains($0) }
+        }?.icon ?? "🛒"
+    }
+
     private func message(for issue: ParsedReceiptValidationIssue) -> String? {
         switch issue {
         case .emptyItems:
@@ -160,7 +287,7 @@ final class ReceiptReviewViewModel {
         case "taxMinor":
             return "税费"
         case "tipMinor":
-            return "小费"
+            return "小费/费用"
         case "discountMinor":
             return "折扣"
         default:
@@ -217,5 +344,27 @@ final class ReceiptReviewViewModel {
 
         let result = whole * 100 + minor
         return isNegative ? -result : result
+    }
+
+    private static func localizedReceipt(_ receipt: ParsedReceipt) -> ParsedReceipt {
+        var localized = receipt
+        localized.items = receipt.items.map { item in
+            ParsedReceiptItem(
+                name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLine),
+                quantity: item.quantity,
+                amountMinor: item.amountMinor,
+                sourceLine: item.sourceLine
+            )
+        }
+        return localized
+    }
+}
+
+enum ReceiptItemNameLocalizer {
+    /// Chinese display names now come from ReceiptItemTranslationService; this
+    /// only guards against blank names by falling back to the OCR source line.
+    static func displayName(for name: String, sourceLine: String?) -> String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedName.isEmpty ? (sourceLine ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : trimmedName
     }
 }

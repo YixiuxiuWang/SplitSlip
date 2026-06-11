@@ -2,6 +2,7 @@ import XCTest
 @testable import ReceiptSplitterApp
 import ReceiptSplitterCore
 
+@MainActor
 final class SettingsViewModelTests: XCTestCase {
     func testSavingAPIKeyDelegatesToStore() throws {
         let store = InMemoryAPIKeyStore()
@@ -9,6 +10,86 @@ final class SettingsViewModelTests: XCTestCase {
         vm.apiKey = "sk-test"
         try vm.saveAPIKey()
         XCTAssertEqual(store.savedKey, "sk-test")
+    }
+
+    func testConnectionTestRequiresAPIKey() async {
+        let vm = SettingsViewModel(
+            apiKeyStore: InMemoryAPIKeyStore(),
+            settingsStore: InMemoryAppSettingsStore(),
+            connectionTester: { _ in
+                XCTFail("没有 Key 时不应发起请求")
+                return .failure(.malformedResponse)
+            }
+        )
+        vm.apiKey = "   "
+
+        await vm.testConnection()
+
+        XCTAssertEqual(vm.connectionTestState, .failure(message: "请先填写 API Key"))
+    }
+
+    func testConnectionTestSuccessRecordsLatency() async {
+        let vm = SettingsViewModel(
+            apiKeyStore: InMemoryAPIKeyStore(),
+            settingsStore: InMemoryAppSettingsStore(),
+            connectionTester: { apiKey in
+                XCTAssertEqual(apiKey, "sk-test")
+                return .success(DeepSeekConnectionTestSuccess(latencySeconds: 1.2))
+            }
+        )
+        vm.apiKey = " sk-test "
+
+        await vm.testConnection()
+
+        XCTAssertEqual(vm.connectionTestState, .success(latencySeconds: 1.2))
+    }
+
+    func testConnectionTestFailureShowsReadableMessage() async {
+        let vm = SettingsViewModel(
+            apiKeyStore: InMemoryAPIKeyStore(),
+            settingsStore: InMemoryAppSettingsStore(),
+            connectionTester: { _ in .failure(.invalidKey) }
+        )
+        vm.apiKey = "sk-bad"
+
+        await vm.testConnection()
+
+        XCTAssertEqual(vm.connectionTestState, .failure(message: "API Key 无效或已过期（401），请检查后重新保存"))
+    }
+
+    func testConnectionTesterMapsTimeoutAndStatusCodes() async {
+        let timeoutResult = await stubbedTesterResult { request in
+            throw URLError(.timedOut)
+        }
+        XCTAssertEqual(timeoutResult, .failure(.timedOut))
+
+        let invalidKeyResult = await stubbedTesterResult { request in
+            try ConnectionStubURLProtocol.response(for: request, statusCode: 401, body: "{}")
+        }
+        XCTAssertEqual(invalidKeyResult, .failure(.invalidKey))
+
+        let balanceResult = await stubbedTesterResult { request in
+            try ConnectionStubURLProtocol.response(for: request, statusCode: 402, body: "{}")
+        }
+        XCTAssertEqual(balanceResult, .failure(.insufficientBalance))
+
+        let okResult = await stubbedTesterResult { request in
+            try ConnectionStubURLProtocol.response(for: request, statusCode: 200, body: #"{"choices":[{"message":{"content":"ok"}}]}"#)
+        }
+        guard case .success = okResult else {
+            return XCTFail("200 响应应判定为连通成功，实际：\(okResult)")
+        }
+    }
+
+    private func stubbedTesterResult(
+        handler: @escaping (URLRequest) throws -> (HTTPURLResponse, Data)
+    ) async -> Result<DeepSeekConnectionTestSuccess, DeepSeekConnectionTestFailure> {
+        ConnectionStubURLProtocol.requestHandler = handler
+        defer { ConnectionStubURLProtocol.requestHandler = nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ConnectionStubURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        return await DeepSeekConnectionTester(apiKey: "sk-test", session: session).runTest()
     }
 
     func testDefaultCurrencyLoadsFromSettingsStoreAndPersistsUpdates() {
@@ -91,4 +172,42 @@ private final class InMemoryAppSettingsStore: AppSettingsStoring {
     func saveDefaultPayerId(_ personId: UUID?) {
         storedDefaultPayerId = personId
     }
+}
+
+private final class ConnectionStubURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    static func response(for request: URLRequest, statusCode: Int, body: String) throws -> (HTTPURLResponse, Data) {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil) else {
+            throw URLError(.badURL)
+        }
+        return (response, Data(body.utf8))
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let requestHandler = Self.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+
+        do {
+            let (response, data) = try requestHandler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

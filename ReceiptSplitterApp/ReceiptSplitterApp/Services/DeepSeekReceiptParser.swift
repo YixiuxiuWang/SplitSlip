@@ -1,72 +1,453 @@
 import Foundation
 import ReceiptSplitterCore
 
-final class DeepSeekReceiptParser {
+final class DeepSeekReceiptParser: Sendable {
     private let apiKey: String
     private let session: URLSession
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
+    // Receipts longer than the threshold are split into chunks parsed in
+    // parallel; wall-clock time then tracks the slowest chunk instead of the
+    // whole receipt's serial generation.
+    static let chunkThreshold = 24
+    static let chunkSize = 12
+    private static let chunkContextLines = 2
+    // Fast pass runs on flash for latency; the repair pass only fires when
+    // validation failed, so it pays for the stronger pro model. Thinking mode
+    // is deliberately not used: its reasoning tokens add 30s+ per request.
+    private static let fastPassModel = "deepseek-v4-flash"
+    private static let repairPassModel = "deepseek-v4-pro"
+    // Responses are streamed, so this is an idle timeout between SSE chunks,
+    // not a ceiling on total generation time: long receipts can take minutes
+    // without ever tripping it as long as tokens keep flowing. 60s leaves room
+    // for queueing before the first token under load.
+    private static let idleTimeout: TimeInterval = 60
 
     init(apiKey: String, session: URLSession = .shared) {
         self.apiKey = apiKey
         self.session = session
     }
 
-    func makeRequest(layout: OCRLayout, currency: Currency, peopleNames: [String]) throws -> URLRequest {
+    func makeRequest(layout: OCRLayout, currency: Currency) throws -> URLRequest {
+        try makeChatRequest(messages: [
+            ["role": "system", "content": ReceiptPromptBuilder.systemPrompt],
+            ["role": "user", "content": userPrompt(layout: layout, currency: currency)]
+        ], model: Self.fastPassModel)
+    }
+
+    func makeRepairRequest(
+        layout: OCRLayout,
+        currency: Currency,
+        previousReceipt: ParsedReceipt,
+        issues: [ParsedReceiptValidationIssue]
+    ) throws -> URLRequest {
+        let rows = OCRRowComposer.composedRows(from: layout.lines)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let payload = ModelReceiptPayload(receipt: previousReceipt, rows: rows)
+        let previousJSON = String(data: try encoder.encode(payload), encoding: .utf8) ?? "{}"
+        return try makeChatRequest(messages: [
+            ["role": "system", "content": ReceiptPromptBuilder.systemPrompt],
+            ["role": "user", "content": userPrompt(layout: layout, currency: currency)],
+            ["role": "assistant", "content": previousJSON],
+            ["role": "user", "content": ReceiptPromptBuilder.repairPrompt(for: issues)]
+        ], model: Self.repairPassModel)
+    }
+
+    func parse(layout: OCRLayout, currency: Currency) async throws -> ParsedReceipt {
+        let rows = OCRRowComposer.composedRows(from: layout.lines)
+        let receipt: ParsedReceipt
+        if rows.count > Self.chunkThreshold {
+            receipt = try await parseChunked(rows: rows, layout: layout, currency: currency)
+        } else {
+            let request = try makeRequest(layout: layout, currency: currency)
+            receipt = try await fetchReceipt(for: request, layout: layout, currency: currency)
+        }
+        let issues = ParsedReceiptValidator.validate(receipt)
+        guard !issues.isEmpty else { return receipt }
+
+        guard let repairRequest = try? makeRepairRequest(
+                  layout: layout,
+                  currency: currency,
+                  previousReceipt: receipt,
+                  issues: issues
+              ),
+              let repairedReceipt = try? await fetchReceipt(for: repairRequest, layout: layout, currency: currency) else {
+            return receipt
+        }
+
+        let repairedIssues = ParsedReceiptValidator.validate(repairedReceipt)
+        return repairedIssues.count < issues.count ? repairedReceipt : receipt
+    }
+
+    private func parseChunked(rows: [String], layout: OCRLayout, currency: Currency) async throws -> ParsedReceipt {
+        let inputKind = ReceiptInputClassifier.classify(layout: layout)
+        let ownedRanges = Self.chunkOwnedRanges(totalRows: rows.count, chunkSize: Self.chunkSize)
+
+        let payloads = try await withThrowingTaskGroup(of: (Int, ModelReceiptPayload).self) { group in
+            for (index, range) in ownedRanges.enumerated() {
+                group.addTask {
+                    let payload = try await self.fetchChunkPayload(
+                        rows: rows,
+                        ownedRange: range,
+                        currency: currency,
+                        inputKind: inputKind
+                    )
+                    return (index, payload)
+                }
+            }
+            var indexed: [(Int, ModelReceiptPayload)] = []
+            for try await result in group {
+                indexed.append(result)
+            }
+            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+
+        let merged = Self.mergedReceipt(chunks: Array(zip(ownedRanges, payloads)), rows: rows)
+        var normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(merged, ocrTextLines: rows)
+        normalized.currency = currency
+        return normalized
+    }
+
+    private func fetchChunkPayload(
+        rows: [String],
+        ownedRange: ClosedRange<Int>,
+        currency: Currency,
+        inputKind: ReceiptInputKind
+    ) async throws -> ModelReceiptPayload {
+        func attempt() async throws -> ModelReceiptPayload {
+            let request = try makeChunkRequest(rows: rows, ownedRange: ownedRange, currency: currency, inputKind: inputKind)
+            let content = try await streamedContent(for: request)
+            return try JSONDecoder().decode(ModelReceiptPayload.self, from: Data(content.utf8))
+        }
+
+        do {
+            return try await attempt()
+        } catch {
+            return try await attempt()
+        }
+    }
+
+    func makeChunkRequest(
+        rows: [String],
+        ownedRange: ClosedRange<Int>,
+        currency: Currency,
+        inputKind: ReceiptInputKind
+    ) throws -> URLRequest {
+        let contextStart = max(1, ownedRange.lowerBound - Self.chunkContextLines)
+        let contextEnd = min(rows.count, ownedRange.upperBound + Self.chunkContextLines)
+        let numberedLines = (contextStart...contextEnd)
+            .map { "\($0)| \(rows[$0 - 1])" }
+            .joined(separator: "\n")
+        return try makeChatRequest(messages: [
+            ["role": "system", "content": ReceiptPromptBuilder.systemPrompt],
+            ["role": "user", "content": ReceiptPromptBuilder.chunkUserPrompt(
+                numberedLines: numberedLines,
+                ownedRange: ownedRange,
+                currency: currency,
+                inputKind: inputKind
+            )]
+        ], model: Self.fastPassModel)
+    }
+
+    static func chunkOwnedRanges(totalRows: Int, chunkSize: Int) -> [ClosedRange<Int>] {
+        guard totalRows > 0, chunkSize > 0 else { return [] }
+        var ranges: [ClosedRange<Int>] = []
+        var start = 1
+        while start <= totalRows {
+            let end = min(totalRows, start + chunkSize - 1)
+            ranges.append(start...end)
+            start = end + 1
+        }
+        return ranges
+    }
+
+    private func userPrompt(layout: OCRLayout, currency: Currency) -> String {
+        let numberedRows = OCRRowComposer.composedRows(from: layout.lines)
+            .enumerated()
+            .map { "\($0.offset + 1)| \($0.element)" }
+        return ReceiptPromptBuilder.userPrompt(
+            layoutText: numberedRows.joined(separator: "\n"),
+            currency: currency,
+            inputKind: ReceiptInputClassifier.classify(layout: layout)
+        )
+    }
+
+    private func makeChatRequest(messages: [[String: String]], model: String) throws -> URLRequest {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
+        request.timeoutInterval = Self.idleTimeout
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let layoutText = layout.lines
-            .map { "\($0.text) | x:\($0.x) y:\($0.y) w:\($0.width) h:\($0.height)" }
-            .joined(separator: "\n")
-        let prompt = """
-        Parse this receipt OCR layout into strict JSON matching the ParsedReceipt contract. Currency: \(currency.rawValue). Known people: \(peopleNames.joined(separator: ", ")).
-        Return exactly one JSON object with this shape:
-        {
-          "merchantName": String,
-          "dateISO8601": String,
-          "currency": "USD" | "RMB",
-          "items": [{ "name": String, "quantity": Number, "amountMinor": Int, "sourceLine": String }],
-          "taxMinor": Int,
-          "tipMinor": Int,
-          "discountMinor": Int,
-          "totalMinor": Int,
-          "unassignedAmountLines": [String]
-        }
-        All *Minor fields are integer minor units, such as cents or fen, with no decimals. Do not calculate split balances.
-        Treat coupon, coupons, discount, discounts, promotion, promo, reward, rewards, savings, member savings, offer, 优惠券, 优惠, 折扣, 满减, 立减, 会员折扣, and 省 as receipt-level discounts unless the OCR text clearly attaches the discount to a single item.
-        Return receipt-level discounts as a positive integer in discountMinor. Do not add coupon or discount lines to items.
-        If tax or tip/service charge appears, put those values in taxMinor and tipMinor.
-        The returned numbers must satisfy items + tax + tip - discount = total. If an OCR line looks monetary but cannot be assigned, keep it in unassignedAmountLines.
-        OCR layout:
-        \(layoutText)
-        """
         let body: [String: Any] = [
-            "model": "deepseek-chat",
+            "model": model,
+            "temperature": 0,
+            "max_tokens": 8192,
+            "stream": true,
             "response_format": ["type": "json_object"],
-            "messages": [
-                ["role": "system", "content": "You convert receipt OCR text layout into exact structured receipt JSON. Do not calculate split balances."],
-                ["role": "user", "content": prompt]
-            ]
+            "messages": messages
         ]
-
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
-    func parse(layout: OCRLayout, currency: Currency, peopleNames: [String]) async throws -> ParsedReceipt {
-        let request = try makeRequest(layout: layout, currency: currency, peopleNames: peopleNames)
-        let (data, response) = try await session.data(for: request)
+    private func streamedContent(for request: URLRequest) async throws -> String {
+        let (bytes, response) = try await session.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw DeepSeekReceiptParserError.invalidStatusCode(httpResponse.statusCode)
         }
 
-        let completion = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
-        guard let content = completion.choices.first?.message.content else {
+        var content = ""
+        var sawSSELine = false
+        var rawBody = ""
+        for try await line in bytes.lines {
+            if line.hasPrefix("data:") {
+                sawSSELine = true
+                let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard let chunk = try? JSONDecoder().decode(StreamChunk.self, from: Data(payload.utf8)),
+                      let delta = chunk.choices.first?.text else { continue }
+                content += delta
+            } else if !sawSSELine {
+                rawBody += line + "\n"
+            }
+        }
+
+        // Some gateways ignore "stream": true and return a plain completion
+        // body; fall back to parsing it as a non-streaming response.
+        if content.isEmpty, !rawBody.isEmpty,
+           let completion = try? JSONDecoder().decode(NonStreamCompletion.self, from: Data(rawBody.utf8)),
+           let messageContent = completion.choices.first?.message.content {
+            content = messageContent
+        }
+
+        guard !content.isEmpty else {
             throw DeepSeekReceiptParserError.missingContent
         }
-        return try JSONDecoder().decode(ParsedReceipt.self, from: Data(content.utf8))
+        return content
+    }
+
+    /// Merges chunk results: items are kept only by the chunk that owns their
+    /// line (context lines are someone else's responsibility), inline charges
+    /// (CRV deposits, instant savings) sum across chunks, and footer-only
+    /// fields (tax, total) take the largest reported value.
+    private static func mergedReceipt(chunks: [(ClosedRange<Int>, ModelReceiptPayload)], rows: [String]) -> ParsedReceipt {
+        var merchantName = ""
+        var dateISO8601 = ""
+        var taxMinor = 0
+        var tipMinor = 0
+        var discountMinor = 0
+        var totalMinor = 0
+        var unassignedAmountLines: [String] = []
+        var orderedItems: [(line: Int?, order: Int, item: ParsedReceiptItem)] = []
+        var keylessItemKeys = Set<String>()
+
+        for (range, payload) in chunks {
+            if merchantName.isEmpty {
+                merchantName = payload.merchantName
+            }
+            if dateISO8601.isEmpty {
+                dateISO8601 = payload.dateISO8601
+            }
+            taxMinor = max(taxMinor, payload.taxMinor)
+            totalMinor = max(totalMinor, payload.totalMinor)
+            tipMinor += payload.tipMinor
+            discountMinor += payload.discountMinor
+            unassignedAmountLines.append(contentsOf: payload.unassignedAmountLines ?? [])
+
+            for item in payload.items {
+                if let line = item.line {
+                    guard range.contains(line) else { continue }
+                    let sourceLine = (1...rows.count).contains(line) ? rows[line - 1] : item.name
+                    orderedItems.append((line, orderedItems.count, ParsedReceiptItem(
+                        name: item.name,
+                        quantity: item.quantity,
+                        amountMinor: item.amountMinor,
+                        sourceLine: sourceLine
+                    )))
+                } else {
+                    let key = "\(item.name)#\(item.amountMinor)"
+                    guard keylessItemKeys.insert(key).inserted else { continue }
+                    orderedItems.append((nil, orderedItems.count, ParsedReceiptItem(
+                        name: item.name,
+                        quantity: item.quantity,
+                        amountMinor: item.amountMinor,
+                        sourceLine: item.name
+                    )))
+                }
+            }
+        }
+
+        let items = orderedItems
+            .sorted { lhs, rhs in
+                let lhsLine = lhs.line ?? Int.max
+                let rhsLine = rhs.line ?? Int.max
+                if lhsLine != rhsLine { return lhsLine < rhsLine }
+                return lhs.order < rhs.order
+            }
+            .map(\.item)
+
+        return ParsedReceipt(
+            merchantName: merchantName,
+            dateISO8601: dateISO8601,
+            currency: .usd,
+            items: items,
+            taxMinor: taxMinor,
+            tipMinor: tipMinor,
+            discountMinor: discountMinor,
+            totalMinor: totalMinor,
+            unassignedAmountLines: unassignedAmountLines
+        )
+    }
+
+    private func fetchReceipt(for request: URLRequest, layout: OCRLayout, currency: Currency) async throws -> ParsedReceipt {
+        let content = try await streamedContent(for: request)
+        let rows = OCRRowComposer.composedRows(from: layout.lines)
+        let payload = try JSONDecoder().decode(ModelReceiptPayload.self, from: Data(content.utf8))
+        var normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(
+            payload.parsedReceipt(rows: rows),
+            ocrTextLines: rows
+        )
+        normalized.currency = currency
+        return normalized
+    }
+}
+
+/// The wire schema the model produces. Items reference receipt lines by their
+/// 1-based number instead of echoing the line text, roughly halving the output
+/// tokens; the app fills sourceLine back in from the composed OCR rows.
+/// Decoding is lenient: missing or mistyped fields fall back to defaults so a
+/// sloppy model response degrades into validation issues instead of a hard
+/// decode failure.
+private struct ModelReceiptPayload: Codable, Sendable {
+    let merchantName: String
+    let dateISO8601: String
+    let currency: Currency
+    let items: [Item]
+    let taxMinor: Int
+    let tipMinor: Int
+    let discountMinor: Int
+    let totalMinor: Int
+    let unassignedAmountLines: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case merchantName, dateISO8601, currency, items, taxMinor, tipMinor, discountMinor, totalMinor, unassignedAmountLines
+    }
+
+    struct Item: Codable, Sendable {
+        let name: String
+        let quantity: Decimal
+        let amountMinor: Int
+        let line: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case name, quantity, amountMinor, line
+        }
+    }
+
+    init(receipt: ParsedReceipt, rows: [String]) {
+        merchantName = receipt.merchantName
+        dateISO8601 = receipt.dateISO8601
+        currency = receipt.currency
+        items = receipt.items.map { item in
+            Item(
+                name: item.name,
+                quantity: item.quantity,
+                amountMinor: item.amountMinor,
+                line: rows.firstIndex(of: item.sourceLine).map { $0 + 1 }
+            )
+        }
+        taxMinor = receipt.taxMinor
+        tipMinor = receipt.tipMinor
+        discountMinor = receipt.discountMinor
+        totalMinor = receipt.totalMinor
+        unassignedAmountLines = receipt.unassignedAmountLines
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        merchantName = (try? container.decode(String.self, forKey: .merchantName)) ?? ""
+        dateISO8601 = (try? container.decode(String.self, forKey: .dateISO8601)) ?? ""
+        currency = (try? container.decode(Currency.self, forKey: .currency)) ?? .usd
+        items = (try? container.decode([Item].self, forKey: .items)) ?? []
+        taxMinor = Self.lenientInt(container, .taxMinor)
+        tipMinor = Self.lenientInt(container, .tipMinor)
+        discountMinor = Self.lenientInt(container, .discountMinor)
+        totalMinor = Self.lenientInt(container, .totalMinor)
+        unassignedAmountLines = try? container.decode([String].self, forKey: .unassignedAmountLines)
+    }
+
+    private static func lenientInt(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int {
+        if let value = try? container.decode(Int.self, forKey: key) {
+            return value
+        }
+        if let value = try? container.decode(Double.self, forKey: key) {
+            return Int(value.rounded())
+        }
+        if let text = try? container.decode(String.self, forKey: key), let value = Int(text) {
+            return value
+        }
+        return 0
+    }
+
+    func parsedReceipt(rows: [String]) -> ParsedReceipt {
+        ParsedReceipt(
+            merchantName: merchantName,
+            dateISO8601: dateISO8601,
+            currency: currency,
+            items: items.map { item in
+                let sourceLine: String
+                if let line = item.line, (1...rows.count).contains(line) {
+                    sourceLine = rows[line - 1]
+                } else {
+                    sourceLine = item.name
+                }
+                return ParsedReceiptItem(
+                    name: item.name,
+                    quantity: item.quantity,
+                    amountMinor: item.amountMinor,
+                    sourceLine: sourceLine
+                )
+            },
+            taxMinor: taxMinor,
+            tipMinor: tipMinor,
+            discountMinor: discountMinor,
+            totalMinor: totalMinor,
+            unassignedAmountLines: unassignedAmountLines ?? []
+        )
+    }
+}
+
+extension ModelReceiptPayload.Item {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? container.decode(String.self, forKey: .name)) ?? ""
+
+        if let decimal = try? container.decode(Decimal.self, forKey: .quantity) {
+            quantity = decimal
+        } else if let text = try? container.decode(String.self, forKey: .quantity), let decimal = Decimal(string: text) {
+            quantity = decimal
+        } else {
+            quantity = 1
+        }
+
+        if let value = try? container.decode(Int.self, forKey: .amountMinor) {
+            amountMinor = value
+        } else if let value = try? container.decode(Double.self, forKey: .amountMinor) {
+            amountMinor = Int(value.rounded())
+        } else if let text = try? container.decode(String.self, forKey: .amountMinor), let value = Int(text) {
+            amountMinor = value
+        } else {
+            amountMinor = 0
+        }
+
+        if let value = try? container.decode(Int.self, forKey: .line) {
+            line = value
+        } else if let text = try? container.decode(String.self, forKey: .line), let value = Int(text) {
+            line = value
+        } else {
+            line = nil
+        }
     }
 }
 
@@ -75,7 +456,24 @@ enum DeepSeekReceiptParserError: Error, Equatable {
     case missingContent
 }
 
-private struct ChatCompletionResponse: Decodable {
+private struct StreamChunk: Decodable {
+    let choices: [Choice]
+
+    struct Choice: Decodable {
+        let delta: Delta?
+        let message: Delta?
+
+        var text: String? {
+            delta?.content ?? message?.content
+        }
+    }
+
+    struct Delta: Decodable {
+        let content: String?
+    }
+}
+
+private struct NonStreamCompletion: Decodable {
     let choices: [Choice]
 
     struct Choice: Decodable {
@@ -83,6 +481,201 @@ private struct ChatCompletionResponse: Decodable {
     }
 
     struct Message: Decodable {
-        let content: String
+        let content: String?
+    }
+}
+
+enum ReceiptInputKind: Equatable {
+    case onlineOrder
+    case physicalReceipt
+    case generic
+}
+
+enum ReceiptInputClassifier {
+    static func classify(layout: OCRLayout) -> ReceiptInputKind {
+        let text = layout.lines
+            .map(\.text)
+            .joined(separator: "\n")
+            .lowercased()
+
+        let onlineScore = score(text, phrases: [
+            ("order summary", 5),
+            ("order #", 4),
+            ("item(s) subtotal", 5),
+            ("shipping & handling", 3),
+            ("estimated tax", 4),
+            ("grand total", 3),
+            ("sold by", 3),
+            ("track package", 3),
+            ("buy it again", 2),
+            ("cancel items", 2)
+        ])
+
+        let physicalScore = score(text, phrases: [
+            ("promotion", 4),
+            ("you saved", 4),
+            ("saving grand total", 4),
+            ("savings total", 4),
+            ("item store coupon", 4),
+            ("college student", 3),
+            ("subtotal", 2),
+            ("debit card", 2),
+            ("auth code", 2),
+            ("points start", 2),
+            ("points given", 2),
+            ("customer:", 2)
+        ])
+
+        if onlineScore >= 5, onlineScore >= physicalScore + 2 {
+            return .onlineOrder
+        }
+        if physicalScore >= 4, physicalScore >= onlineScore {
+            return .physicalReceipt
+        }
+        return .generic
+    }
+
+    private static func score(_ text: String, phrases: [(String, Int)]) -> Int {
+        phrases.reduce(0) { total, phrase in
+            text.contains(phrase.0) ? total + phrase.1 : total
+        }
+    }
+}
+
+enum ReceiptPromptBuilder {
+    // Static across all requests so the DeepSeek prefix cache can reuse it;
+    // anything request-specific belongs in the user prompt.
+    static let systemPrompt = """
+    You convert receipt OCR text layout into exact structured receipt JSON. Do not calculate split balances.
+    \(schema)
+    \(sharedInstructions)
+    """
+
+    static func userPrompt(layoutText: String, currency: Currency, inputKind: ReceiptInputKind) -> String {
+        [
+            header(currency: currency, inputKind: inputKind),
+            modeInstructions(for: inputKind),
+            "Receipt lines in reading order:\n\(layoutText)"
+        ].joined(separator: "\n")
+    }
+
+    static func chunkUserPrompt(
+        numberedLines: String,
+        ownedRange: ClosedRange<Int>,
+        currency: Currency,
+        inputKind: ReceiptInputKind
+    ) -> String {
+        """
+        Parse this receipt section into strict JSON matching the ParsedReceipt contract. Currency: \(currency.rawValue).
+        Parsing mode: \(modeName(for: inputKind)).
+        This is part of a longer receipt and line numbers are global. Only account for lines \(ownedRange.lowerBound) through \(ownedRange.upperBound); any other lines shown are context only — do not create items from them and do not add their amounts anywhere.
+        For taxMinor, tipMinor, discountMinor, and totalMinor, report only amounts printed inside lines \(ownedRange.lowerBound)–\(ownedRange.upperBound); use 0 when not present there. Fill merchantName and dateISO8601 only if they are visible inside your lines, otherwise use "".
+        The totals equation applies to the whole receipt, not to this section; do not force it to balance here.
+        \(modeInstructions(for: inputKind))
+        Receipt lines in reading order:
+        \(numberedLines)
+        """
+    }
+
+    static func repairPrompt(for issues: [ParsedReceiptValidationIssue]) -> String {
+        let issueLines = issues.map { "- \(description(for: $0))" }.joined(separator: "\n")
+        return """
+        The JSON object you returned has these problems:
+        \(issueLines)
+        Return the complete corrected JSON object with the same shape. Fix the problems by reassigning amounts already present in the OCR layout; do not invent amounts that are not in the OCR text.
+        """
+    }
+
+    private static func description(for issue: ParsedReceiptValidationIssue) -> String {
+        switch issue {
+        case .emptyItems:
+            return "items is empty; extract the merchandise lines as items."
+        case let .totalMismatch(expectedMinor, actualMinor):
+            return "items + tax + tip - discount = \(expectedMinor) but totalMinor is \(actualMinor); these must be equal."
+        case let .negativeAmount(field):
+            return "\(field) is negative; every *Minor field must be a non-negative integer."
+        case let .nonPositiveQuantity(itemName):
+            return "item \"\(itemName)\" has a non-positive quantity; quantity must be greater than zero."
+        }
+    }
+
+    private static func header(currency: Currency, inputKind: ReceiptInputKind) -> String {
+        """
+        Parse this receipt OCR layout into strict JSON matching the ParsedReceipt contract. Currency: \(currency.rawValue).
+        Parsing mode: \(modeName(for: inputKind)).
+        """
+    }
+
+    private static let schema = """
+    Return exactly one JSON object with this shape:
+    {
+      "merchantName": String,
+      "dateISO8601": String,
+      "currency": "USD" | "RMB",
+      "items": [{ "name": String, "quantity": Number, "amountMinor": Int, "line": Int }],
+      "taxMinor": Int,
+      "tipMinor": Int,
+      "discountMinor": Int,
+      "totalMinor": Int,
+      "unassignedAmountLines": [String]
+    }
+    """
+
+    private static let sharedInstructions = """
+    All *Minor fields are integer minor units, such as cents or fen, with no decimals. Do not calculate split balances.
+    currency must be exactly the currency stated in the user message.
+    dateISO8601 must be exactly YYYY-MM-DD. If the receipt shows no date, use an empty string; never invent a date.
+    item.amountMinor is the total amount of that line with quantity already multiplied in, not the unit price.
+    item.name is the product name cleaned of prices, quantities, and tax flag markers. item.line is the number of the receipt line the item came from, exactly as numbered in the user message ("N| ..."); reference the line by number only and never echo the line text back.
+    Create exactly one item per printed merchandise line: never duplicate a line that is printed once, and keep repeated identical printed lines as separate items.
+    Return receipt-level discounts as a positive integer in discountMinor. Do not add coupon or discount lines to items.
+    If tax appears, put it in taxMinor.
+    If tip or service charge appears, put those values in tipMinor.
+    The returned numbers must satisfy items + tax + tip - discount = total. If an OCR line looks monetary but cannot be assigned, keep it in unassignedAmountLines. For example, a standalone "You Saved: $3.50" summary or a stray "$2.99" with no label belongs in unassignedAmountLines; lines already counted in items or the summary fields do not.
+    """
+
+    private static func modeInstructions(for inputKind: ReceiptInputKind) -> String {
+        switch inputKind {
+        case .onlineOrder:
+            return onlineOrderInstructions
+        case .physicalReceipt:
+            return physicalReceiptInstructions
+        case .generic:
+            return """
+            Apply whichever of the following rules match the receipt content.
+            \(physicalReceiptInstructions)
+            \(onlineOrderInstructions)
+            """
+        }
+    }
+
+    private static let physicalReceiptInstructions = """
+    Physical receipt rules:
+    Treat coupon, coupons, discount, discounts, promotion, promo, reward, rewards, offer, off, dollars off, percent off, student discount, student off, college student off, 优惠券, 优惠, 折扣, 满减, 立减, and 会员折扣 as receipt-level discounts unless the OCR text clearly attaches the discount to a single item.
+    Do not put informational savings summaries such as SAVINGS TOTAL, Saving grand total, TOTAL SAVINGS, YOU SAVED, or member savings total in discountMinor. Those lines are retail/list-price savings, not tender discounts, and are often already reflected in item prices; keep them out of discountMinor unless the same line is clearly an actual coupon/off/discount that reduces the amount due.
+    PROMOTION is a section label, not an item name. If a promotion header appears near coupon lines, use it only as context for discounts; keep the actual product line as the item name.
+    F, T, or similar tax flag markers after item prices are tax flag text, not part of the item amount.
+    Beverage container deposit lines such as CA REDEMP VA, CA CRV, CRV, REDEMP VAL, bottle deposit, container deposit, and recycling fee are mandatory fee-like charges that increase the amount due: sum every one of them into tipMinor. Count each deposit line separately, including repeated identical lines. They are not merchandise items, not discounts, and must never be dropped.
+    An amount with a trailing minus sign, such as 8.00-, is negative. Such a line is a discount or instant savings, not a merchandise item: add its absolute value to discountMinor and do not create an item for it. Costco-style instant savings lines like "0000378935 / BEEF CHUCK 8.00-" only name the product they discount; the product already appears as its own printed line, so never create an extra item from the savings line.
+    """
+
+    private static let onlineOrderInstructions = """
+    Online order screenshot rules:
+    Order summary, Item(s) Subtotal, Total before tax, Estimated tax, Shipping & Handling, Free Shipping, and Grand Total are summary rows, not merchandise items.
+    Treat Shipping & Handling, delivery fee, delivery charge, service fee, service charge, bag fee, handling fee, and similar positive fee lines as fee-like charges in tipMinor when they increase the amount due.
+    If Shipping & Handling is exactly offset by Free Shipping, shipping discount, shipping promo, waived shipping, or a similar shipping waiver, net those shipping lines to zero. Do not treat Free Shipping as a merchandise coupon when it offsets Shipping & Handling.
+    Treat Total before tax as a subtotal/checkpoint only; do not add it to items, taxMinor, tipMinor, discountMinor, totalMinor, or unassignedAmountLines.
+    Use Grand Total as totalMinor when present.
+    """
+
+    private static func modeName(for inputKind: ReceiptInputKind) -> String {
+        switch inputKind {
+        case .onlineOrder:
+            return "online order screenshot"
+        case .physicalReceipt:
+            return "physical store receipt"
+        case .generic:
+            return "generic receipt or order"
+        }
     }
 }
