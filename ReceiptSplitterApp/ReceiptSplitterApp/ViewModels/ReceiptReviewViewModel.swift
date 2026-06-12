@@ -134,7 +134,7 @@ final class ReceiptReviewViewModel {
     func itemIcon(at index: Int) -> String {
         guard parsedReceipt.items.indices.contains(index) else { return "🛒" }
         let item = parsedReceipt.items[index]
-        return Self.itemIcon(for: "\(item.name) \(item.sourceLine)")
+        return ItemIconProvider.icon(forName: item.name, sourceLine: item.sourceLine)
     }
 
     func itemName(at index: Int) -> String {
@@ -240,10 +240,6 @@ final class ReceiptReviewViewModel {
         return (name, amountMinor)
     }
 
-    private static func itemIcon(for text: String) -> String {
-        ItemIconProvider.icon(for: text)
-    }
-
     private func message(for issue: ParsedReceiptValidationIssue) -> String? {
         switch issue {
         case .emptyItems:
@@ -341,7 +337,31 @@ final class ReceiptReviewViewModel {
 /// 中文子串匹配；表按"具体 → 泛化"排序，先命中先用（如 鸡蛋 在 鸡 之前、
 /// 椰子水 在 水 之前）。
 enum ItemIconProvider {
+    /// 词表落空时的二级来源：翻译服务缓存里模型为该商品选的 emoji。
+    /// 可注入便于测试；默认读本机翻译缓存。
+    nonisolated(unsafe) static var cachedIconLookup: @Sendable (String) -> String? = { normalizedName in
+        UserDefaultsReceiptItemTranslationCache().translation(forNormalizedName: normalizedName)?.icon
+    }
+
     static func icon(for text: String) -> String {
+        keywordIcon(for: text) ?? "🛒"
+    }
+
+    /// 优先级：内置词表 → 模型 emoji 缓存（按译名/原名查）→ 🛒
+    static func icon(forName name: String, sourceLine: String?) -> String {
+        if let keywordIcon = keywordIcon(for: "\(name) \(sourceLine ?? "")") {
+            return keywordIcon
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty,
+           let cached = cachedIconLookup(ReceiptItemTranslationService.normalizedKey(trimmedName)),
+           !cached.isEmpty {
+            return cached
+        }
+        return "🛒"
+    }
+
+    private static func keywordIcon(for text: String) -> String? {
         let normalized = text.lowercased()
         for entry in table {
             if entry.zh.contains(where: { normalized.contains($0) }) {
@@ -351,7 +371,7 @@ enum ItemIconProvider {
                 return entry.emoji
             }
         }
-        return "🛒"
+        return nil
     }
 
     private struct Entry {

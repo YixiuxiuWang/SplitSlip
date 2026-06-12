@@ -284,6 +284,18 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertEqual(ItemIconProvider.icon(for: "Mystery Item"), "🛒")
     }
 
+    func testItemIconFallsBackToCachedModelEmojiWhenKeywordsMiss() {
+        let originalLookup = ItemIconProvider.cachedIconLookup
+        defer { ItemIconProvider.cachedIconLookup = originalLookup }
+        ItemIconProvider.cachedIconLookup = { normalizedName in
+            normalizedName == "ahcc 免疫胶囊" ? "💊" : nil
+        }
+
+        XCTAssertEqual(ItemIconProvider.icon(forName: "AHCC 免疫胶囊", sourceLine: "1234567 AHCC 60CT"), "💊", "词表落空时用模型缓存的 emoji")
+        XCTAssertEqual(ItemIconProvider.icon(forName: "完全未知商品", sourceLine: nil), "🛒", "两级都落空回退购物车")
+        XCTAssertEqual(ItemIconProvider.icon(forName: "蓝莓", sourceLine: nil), "🫐", "词表优先于模型缓存")
+    }
+
     func testInitializerKeepsItemNamesAndOriginalSourceLine() {
         let parsed = ParsedReceipt(
             merchantName: "99 Ranch",

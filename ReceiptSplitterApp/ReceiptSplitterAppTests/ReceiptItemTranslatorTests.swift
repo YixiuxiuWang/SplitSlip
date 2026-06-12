@@ -42,10 +42,10 @@ final class ReceiptItemTranslatorTests: XCTestCase {
         XCTAssertTrue(userContent.contains("BEEF BANANA SHANK"))
     }
 
-    func testTranslateDecodesMappingFromResponse() async throws {
+    func testTranslateDecodesMappingWithIconsFromResponse() async throws {
         let translator = makeStubbedTranslator()
         TranslatorStubURLProtocol.stubContent("""
-        {"translations": {"SYNEAR DUMPLING PORK CELERY": "思念猪肉芹菜水饺", "BEEF BANANA SHANK": "牛腱子"}}
+        {"translations": {"SYNEAR DUMPLING PORK CELERY": {"name": "思念猪肉芹菜水饺", "icon": "🥟"}, "BEEF BANANA SHANK": {"name": "牛腱子", "icon": "🥩"}}}
         """)
 
         let mapping = try await translator.translate(
@@ -54,16 +54,27 @@ final class ReceiptItemTranslatorTests: XCTestCase {
         )
 
         XCTAssertEqual(mapping, [
-            "SYNEAR DUMPLING PORK CELERY": "思念猪肉芹菜水饺",
-            "BEEF BANANA SHANK": "牛腱子"
+            "SYNEAR DUMPLING PORK CELERY": TranslatedReceiptItem(name: "思念猪肉芹菜水饺", icon: "🥟"),
+            "BEEF BANANA SHANK": TranslatedReceiptItem(name: "牛腱子", icon: "🥩")
         ])
+    }
+
+    func testTranslateToleratesLegacyPlainStringValues() async throws {
+        let translator = makeStubbedTranslator()
+        TranslatorStubURLProtocol.stubContent("""
+        {"translations": {"BEEF BANANA SHANK": "牛腱子"}}
+        """)
+
+        let mapping = try await translator.translate(itemNames: ["BEEF BANANA SHANK"], merchantName: "99 Ranch")
+
+        XCTAssertEqual(mapping, ["BEEF BANANA SHANK": TranslatedReceiptItem(name: "牛腱子", icon: nil)])
     }
 
     func testServiceTranslatesItemsAndStoresNewEntriesInCache() async {
         let cache = InMemoryTranslationCache()
         let service = ReceiptItemTranslationService(translator: makeStubbedTranslator(), cache: cache)
         TranslatorStubURLProtocol.stubContent("""
-        {"translations": {"SYNEAR DUMPLING PORK CELERY": "思念猪肉芹菜水饺"}}
+        {"translations": {"SYNEAR DUMPLING PORK CELERY": {"name": "思念猪肉芹菜水饺", "icon": "🥟"}}}
         """)
 
         let receipt = makeReceipt(itemNames: ["SYNEAR DUMPLING PORK CELERY", "包子"])
@@ -71,12 +82,13 @@ final class ReceiptItemTranslatorTests: XCTestCase {
 
         XCTAssertEqual(translated.items.map(\.name), ["思念猪肉芹菜水饺", "包子"])
         XCTAssertEqual(translated.items.map(\.sourceLine), receipt.items.map(\.sourceLine), "sourceLine 保留原文不动")
-        XCTAssertEqual(cache.stored["synear dumpling pork celery"], "思念猪肉芹菜水饺")
+        XCTAssertEqual(cache.stored["synear dumpling pork celery"], TranslatedReceiptItem(name: "思念猪肉芹菜水饺", icon: "🥟"))
+        XCTAssertEqual(cache.stored["思念猪肉芹菜水饺"], TranslatedReceiptItem(name: "思念猪肉芹菜水饺", icon: "🥟"), "按译名也建索引，展示层按中文名查 emoji")
     }
 
     func testServiceUsesCacheWithoutCallingAPI() async {
         let cache = InMemoryTranslationCache()
-        cache.stored["synear dumpling pork celery"] = "思念猪肉芹菜水饺"
+        cache.stored["synear dumpling pork celery"] = TranslatedReceiptItem(name: "思念猪肉芹菜水饺", icon: "🥟")
         let service = ReceiptItemTranslationService(translator: makeStubbedTranslator(), cache: cache)
         var requestCount = 0
         TranslatorStubURLProtocol.requestHandler = { request in
@@ -156,13 +168,13 @@ final class ReceiptItemTranslatorTests: XCTestCase {
 }
 
 private final class InMemoryTranslationCache: ReceiptItemTranslationCaching {
-    var stored: [String: String] = [:]
+    var stored: [String: TranslatedReceiptItem] = [:]
 
-    func translation(forNormalizedName name: String) -> String? {
+    func translation(forNormalizedName name: String) -> TranslatedReceiptItem? {
         stored[name]
     }
 
-    func store(_ translations: [String: String]) {
+    func store(_ translations: [String: TranslatedReceiptItem]) {
         for (key, value) in translations {
             stored[key] = value
         }
