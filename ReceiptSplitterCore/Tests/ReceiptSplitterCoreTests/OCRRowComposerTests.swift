@@ -55,14 +55,49 @@ final class OCRRowComposerTests: XCTestCase {
         ])
     }
 
-    func testAdaptiveToleranceScalesWithGlyphHeightAndStaysCapped() {
-        let dense = [OCRLine(text: "a", x: 0, y: 0.5, width: 0.1, height: 0.01)]
-        XCTAssertEqual(OCRRowComposer.adaptiveRowTolerance(for: dense), 0.006, accuracy: 0.0001)
+    func testTiltedRowSegmentsWithPartialOverlapStillMerge() {
+        // 纸面卷曲：同一打印行的名字和价格盒子上下错位约半个行高，
+        // 但竖直区间仍有过半重叠，应判为同一行
+        let rows = OCRRowComposer.composedRows(from: [
+            OCRLine(text: "E 521456 KS D-GRN TEA", x: 0.05, y: 0.500, width: 0.5, height: 0.010),
+            OCRLine(text: "10.79", x: 0.8, y: 0.495, width: 0.1, height: 0.010),
+            OCRLine(text: "6600000000 CA REDEMP VA", x: 0.05, y: 0.488, width: 0.5, height: 0.010),
+            OCRLine(text: "1.75", x: 0.8, y: 0.484, width: 0.1, height: 0.010)
+        ])
 
-        let large = [OCRLine(text: "a", x: 0, y: 0.5, width: 0.1, height: 0.1)]
-        XCTAssertEqual(OCRRowComposer.adaptiveRowTolerance(for: large), 0.02, accuracy: 0.0001, "大字高封顶在原固定容差")
+        XCTAssertEqual(rows, [
+            "E 521456 KS D-GRN TEA 10.79",
+            "6600000000 CA REDEMP VA 1.75"
+        ])
+    }
 
-        XCTAssertEqual(OCRRowComposer.adaptiveRowTolerance(for: []), 0.02, accuracy: 0.0001)
+    func testStitchesOrphanAmountRowIntoNeighborMissingPrice() {
+        // 倾斜太大时价格整行掉出：纯金额行应缝合回相邻缺价格的文字行
+        let stitched = OCRRowComposer.stitchingOrphanAmounts(into: [
+            "E 521456 KS D-GRN TEA",
+            "10.79",
+            "6600000000 CA REDEMP VA 1.75"
+        ])
+        XCTAssertEqual(stitched, [
+            "E 521456 KS D-GRN TEA 10.79",
+            "6600000000 CA REDEMP VA 1.75"
+        ])
+
+        let stitchedForward = OCRRowComposer.stitchingOrphanAmounts(into: [
+            "931484 KS WATER GAL 5.49",
+            "0.60",
+            "9900000000 CA REDEMP VA"
+        ])
+        XCTAssertEqual(stitchedForward, [
+            "931484 KS WATER GAL 5.49",
+            "9900000000 CA REDEMP VA 0.60"
+        ], "上一行已有价格时缝合到下一行")
+
+        let untouched = OCRRowComposer.stitchingOrphanAmounts(into: [
+            "SUBTOTAL 152.90",
+            "152.90"
+        ])
+        XCTAssertEqual(untouched, ["SUBTOTAL 152.90", "152.90"], "两侧都不缺价格时保持原样")
     }
 
     func testDistinctRowsBeyondToleranceStaySeparate() {
