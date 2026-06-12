@@ -268,6 +268,22 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertEqual(vm.parsedReceipt.items.map(\.name), ["Latte", "Chicken Sandwich", "牛奶", "Mystery Item"])
     }
 
+    func testItemIconUsesWordBoundaryAndSpecificKeywordsFirst() {
+        XCTAssertEqual(ItemIconProvider.icon(for: "牛肩肉排 34182 CHUCK STEAK 39.22"), "🥩", "STEAK 不能子串命中 tea")
+        XCTAssertEqual(ItemIconProvider.icon(for: "有机散养鸡蛋 1068083 ORG FR EGGS"), "🥚", "鸡蛋应命中蛋而不是鸡")
+        XCTAssertEqual(ItemIconProvider.icon(for: "KS 绿茶 521456 KS D-GRN TEA"), "🍵")
+        XCTAssertEqual(ItemIconProvider.icon(for: "KS 椰子水 1394201 KS COCO WATE"), "🥥", "椰子水先于水")
+        XCTAssertEqual(ItemIconProvider.icon(for: "KS 水 加仑 931484 KS WATER GAL"), "💧")
+        XCTAssertEqual(ItemIconProvider.icon(for: "蓝莓 57554 BLUEBERRIES"), "🫐")
+        XCTAssertEqual(ItemIconProvider.icon(for: "有机香蕉 2619 ORG BANANAS"), "🍌")
+        XCTAssertEqual(ItemIconProvider.icon(for: "花椰菜 31255 CAULIFLOWER"), "🥦")
+        XCTAssertEqual(ItemIconProvider.icon(for: "红葱头 126718 SHALLOTS"), "🧅")
+        XCTAssertEqual(ItemIconProvider.icon(for: "有机法国豆 939542 ORGFRNCHBEAN"), "🫛")
+        XCTAssertEqual(ItemIconProvider.icon(for: "蛋糕 CHEESECAKE"), "🍰", "蛋糕先于蛋")
+        XCTAssertEqual(ItemIconProvider.icon(for: "水饺 SYNEAR DUMPLING"), "🥟", "水饺先于水")
+        XCTAssertEqual(ItemIconProvider.icon(for: "Mystery Item"), "🛒")
+    }
+
     func testInitializerKeepsItemNamesAndOriginalSourceLine() {
         let parsed = ParsedReceipt(
             merchantName: "99 Ranch",

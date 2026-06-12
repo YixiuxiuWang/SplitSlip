@@ -241,30 +241,7 @@ final class ReceiptReviewViewModel {
     }
 
     private static func itemIcon(for text: String) -> String {
-        let normalized = text.lowercased()
-        let mappings: [(keywords: [String], icon: String)] = [
-            (["coffee", "latte", "espresso", "americano", "cappuccino", "mocha", "咖啡", "拿铁"], "☕️"),
-            (["tea", "boba", "milk tea", "奶茶"], "🧋"),
-            (["milk", "yogurt", "豆浆", "牛奶", "酸奶"], "🥛"),
-            (["sandwich", "sub", "toast", "bread", "bagel", "三明治", "面包", "吐司"], "🥪"),
-            (["burger", "hamburger", "cheeseburger", "汉堡"], "🍔"),
-            (["pizza", "披萨"], "🍕"),
-            (["noodle", "ramen", "pho", "pasta", "面", "拉面", "粉"], "🍜"),
-            (["rice", "bowl", "fried rice", "饭", "米饭", "盖饭"], "🍚"),
-            (["dumpling", "bao", "bun", "包子", "饺子", "小笼包"], "🥟"),
-            (["chicken", "wing", "鸡"], "🍗"),
-            (["beef", "steak", "pork", "肉"], "🥩"),
-            (["fish", "salmon", "sushi", "鱼", "寿司"], "🍣"),
-            (["salad", "greens", "lettuce", "沙拉"], "🥗"),
-            (["apple", "banana", "orange", "fruit", "水果"], "🍎"),
-            (["cake", "cookie", "dessert", "ice cream", "蛋糕", "甜点", "冰淇淋"], "🍰"),
-            (["beer", "wine", "cocktail", "酒"], "🍺"),
-            (["water", "soda", "juice", "cola", "drink", "饮料", "果汁", "可乐"], "🥤")
-        ]
-
-        return mappings.first { mapping in
-            mapping.keywords.contains { normalized.contains($0) }
-        }?.icon ?? "🛒"
+        ItemIconProvider.icon(for: text)
     }
 
     private func message(for issue: ParsedReceiptValidationIssue) -> String? {
@@ -357,6 +334,102 @@ final class ReceiptReviewViewModel {
             )
         }
         return localized
+    }
+}
+
+/// 商品名 → emoji 图标。英文整词匹配（防止 STEAK 命中 tea 这类子串误伤），
+/// 中文子串匹配；表按"具体 → 泛化"排序，先命中先用（如 鸡蛋 在 鸡 之前、
+/// 椰子水 在 水 之前）。
+enum ItemIconProvider {
+    static func icon(for text: String) -> String {
+        let normalized = text.lowercased()
+        for entry in table {
+            if entry.zh.contains(where: { normalized.contains($0) }) {
+                return entry.emoji
+            }
+            if entry.en.contains(where: { containsWord($0, in: normalized) }) {
+                return entry.emoji
+            }
+        }
+        return "🛒"
+    }
+
+    private struct Entry {
+        let emoji: String
+        let en: [String]
+        let zh: [String]
+
+        init(_ emoji: String, en: [String] = [], zh: [String] = []) {
+            self.emoji = emoji
+            self.en = en
+            self.zh = zh
+        }
+    }
+
+    private static let table: [Entry] = [
+        // 具体饮品（必须先于 茶/水 等泛词）
+        Entry("🧋", en: ["boba", "milk tea"], zh: ["奶茶"]),
+        Entry("🥥", en: ["coconut", "coco"], zh: ["椰子", "椰汁", "椰青"]),
+        Entry("☕️", en: ["coffee", "latte", "espresso", "americano", "cappuccino", "mocha"], zh: ["咖啡", "拿铁"]),
+        // 具体水果（先于泛化的 fruit/水果）
+        Entry("🫐", en: ["blueberry", "blueberries"], zh: ["蓝莓"]),
+        Entry("🍌", en: ["banana", "bananas"], zh: ["香蕉"]),
+        Entry("🍓", en: ["strawberry", "strawberries"], zh: ["草莓"]),
+        Entry("🍇", en: ["grape", "grapes"], zh: ["葡萄", "提子"]),
+        Entry("🍊", en: ["orange", "mandarin", "tangerine", "citrus"], zh: ["橙", "橘", "柑"]),
+        Entry("🍉", en: ["watermelon"], zh: ["西瓜"]),
+        Entry("🍑", en: ["peach"], zh: ["桃"]),
+        Entry("🥭", en: ["mango"], zh: ["芒果"]),
+        Entry("🍍", en: ["pineapple"], zh: ["菠萝", "凤梨"]),
+        Entry("🥑", en: ["avocado"], zh: ["牛油果"]),
+        Entry("🍋", en: ["lemon", "lime"], zh: ["柠檬"]),
+        // 甜点要先于 蛋（蛋糕≠鸡蛋）
+        Entry("🍰", en: ["cake", "cookie", "dessert", "pastry", "donut", "ice cream"], zh: ["蛋糕", "甜点", "饼干", "甜甜圈", "冰淇淋", "雪糕"]),
+        Entry("🥚", en: ["egg", "eggs"], zh: ["鸡蛋", "鸭蛋", "皮蛋", "蛋"]),
+        // 面包先于 面（面包≠面条）
+        Entry("🍞", en: ["bread", "baguette", "croissant", "bun"], zh: ["面包", "吐司", "可颂"]),
+        Entry("🥪", en: ["sandwich", "sub", "toast", "bagel"], zh: ["三明治"]),
+        Entry("🍔", en: ["burger", "hamburger", "cheeseburger"], zh: ["汉堡"]),
+        Entry("🍕", en: ["pizza"], zh: ["披萨", "比萨"]),
+        // 饺子包子先于 水
+        Entry("🥟", en: ["dumpling", "dumplings", "wonton", "potsticker"], zh: ["饺子", "水饺", "包子", "馄饨", "小笼包", "锅贴"]),
+        Entry("🍜", en: ["noodle", "noodles", "ramen", "pho", "pasta", "spaghetti", "udon"], zh: ["面条", "拉面", "米粉", "河粉", "面"]),
+        Entry("🍚", en: ["rice"], zh: ["米饭", "大米", "饭"]),
+        // 肉类（整词匹配后 steak 不会再命中 tea）
+        Entry("🥩", en: ["beef", "steak", "chuck", "pork", "loin", "rib", "ribs", "lamb", "brisket", "shank", "bacon", "ham"], zh: ["牛肉", "牛排", "牛肩", "牛腱", "牛腩", "猪肉", "猪排", "里脊", "五花", "羊肉", "培根", "火腿", "肉"]),
+        Entry("🍗", en: ["chicken", "wing", "wings", "turkey", "drumstick"], zh: ["鸡", "鸭", "鹅"]),
+        Entry("🍣", en: ["fish", "salmon", "shrimp", "sushi", "crab", "tuna", "tilapia", "seafood"], zh: ["鱼", "虾", "蟹", "寿司", "三文鱼", "海鲜"]),
+        Entry("🥛", en: ["milk", "yogurt", "cream", "cheese", "butter"], zh: ["牛奶", "酸奶", "豆浆", "奶酪", "芝士", "黄油"]),
+        Entry("🧈", en: ["tofu"], zh: ["豆腐"]),
+        // 蔬菜
+        Entry("🥦", en: ["broccoli", "cauliflower"], zh: ["西兰花", "花椰菜", "菜花"]),
+        Entry("🥬", en: ["lettuce", "romaine", "spinach", "celery", "cabbage", "kale", "greens"], zh: ["生菜", "芹菜", "菠菜", "白菜", "青菜", "油菜", "韭菜", "香菜"]),
+        Entry("🧅", en: ["onion", "shallot", "shallots", "scallion"], zh: ["洋葱", "葱"]),
+        Entry("🧄", en: ["garlic"], zh: ["蒜"]),
+        Entry("🥕", en: ["carrot", "carrots"], zh: ["胡萝卜"]),
+        Entry("🥔", en: ["potato", "potatoes"], zh: ["土豆", "马铃薯", "红薯"]),
+        Entry("🍅", en: ["tomato", "tomatoes"], zh: ["番茄", "西红柿"]),
+        Entry("🌽", en: ["corn"], zh: ["玉米"]),
+        Entry("🥒", en: ["cucumber", "zucchini"], zh: ["黄瓜", "西葫芦"]),
+        Entry("🍄", en: ["mushroom", "mushrooms"], zh: ["蘑菇", "香菇", "金针菇", "菇"]),
+        Entry("🫑", en: ["pepper", "peppers"], zh: ["青椒", "辣椒", "彩椒"]),
+        Entry("🫛", en: ["bean", "beans", "edamame", "pea", "peas"], zh: ["法国豆", "四季豆", "豆角", "毛豆", "豌豆", "豆"]),
+        Entry("🥗", en: ["salad"], zh: ["沙拉"]),
+        Entry("🍎", en: ["apple", "fruit"], zh: ["苹果", "水果"]),
+        // 酒水饮料（水放最后兜底）
+        Entry("🍺", en: ["beer", "wine", "vodka", "whiskey", "cocktail"], zh: ["啤酒", "红酒", "白酒", "清酒", "酒"]),
+        Entry("🍵", en: ["tea", "green tea", "grn tea"], zh: ["绿茶", "红茶", "乌龙", "茶"]),
+        Entry("🥤", en: ["soda", "cola", "juice", "drink", "sprite", "gatorade"], zh: ["饮料", "果汁", "可乐", "汽水", "气泡水"]),
+        Entry("💧", en: ["water", "wtr"], zh: ["矿泉水", "纯净水", "水"]),
+        // 日用品
+        Entry("🧻", en: ["tissue", "paper towel", "toilet paper", "napkin"], zh: ["纸巾", "抽纸", "卷纸", "厨房纸"]),
+        Entry("🧴", en: ["detergent", "soap", "shampoo", "lotion", "sanitizer"], zh: ["洗衣液", "洗发水", "沐浴露", "洗手液", "洗洁精"])
+    ]
+
+    private static func containsWord(_ keyword: String, in text: String) -> Bool {
+        let escaped = NSRegularExpression.escapedPattern(for: keyword)
+        let pattern = #"(^|[^a-z0-9])"# + escaped + #"([^a-z0-9]|$)"#
+        return text.range(of: pattern, options: .regularExpression) != nil
     }
 }
 
