@@ -27,6 +27,34 @@ final class SettlementViewModel {
         amountMinor > 0 && amountMinor <= maxAmountMinor
     }
 
+    var isFullSettlement: Bool {
+        amountMinor == maxAmountMinor
+    }
+
+    var exceedsMaxAmount: Bool {
+        amountMinor > maxAmountMinor
+    }
+
+    /// 本次结清后该成员剩余的未结金额。
+    var remainingAfterSaveMinor: Int {
+        max(0, maxAmountMinor - amountMinor)
+    }
+
+    func applyFullAmount() {
+        amountText = Self.plainAmountText(forMinorUnits: maxAmountMinor, currency: currency)
+    }
+
+    func applyHalfAmount() {
+        let halfMinor = max(1, maxAmountMinor / 2)
+        amountText = Self.plainAmountText(forMinorUnits: halfMinor, currency: currency)
+    }
+
+    private static func plainAmountText(forMinorUnits minorUnits: Int, currency: Currency) -> String {
+        Money(minorUnits: minorUnits, currency: currency)
+            .displayString
+            .replacingOccurrences(of: currency.symbol, with: "")
+    }
+
     func save() -> Bool {
         guard canSave else { return false }
         onSave(amountMinor)

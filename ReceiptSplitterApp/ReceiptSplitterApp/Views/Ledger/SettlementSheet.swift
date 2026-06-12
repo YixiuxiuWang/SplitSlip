@@ -17,8 +17,15 @@ struct SettlementSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("金额")
-                        .font(.headline)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("金额")
+                            .font(.headline)
+                        Spacer()
+                        Text("待结清 \(Money(minorUnits: viewModel.maxAmountMinor, currency: viewModel.currency).displayString)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.muted)
+                            .monospacedDigit()
+                    }
                     HStack {
                         Text(viewModel.currency.rawValue)
                             .font(.caption.weight(.bold))
@@ -36,12 +43,19 @@ struct SettlementSheet: View {
                     .padding(14)
                     .background(AppTheme.surfaceTint)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    HStack(spacing: 10) {
+                        quickAmountChip("全额") { viewModel.applyFullAmount() }
+                        quickAmountChip("一半") { viewModel.applyHalfAmount() }
+                    }
+
+                    settlementHint
                 }
                 .appCard(cornerRadius: 24, padding: 18)
 
                 Spacer()
 
-                Button("保存") {
+                Button(viewModel.isFullSettlement ? "全额结清" : "部分结清") {
                     if viewModel.save() {
                         dismiss()
                     }
@@ -62,5 +76,39 @@ struct SettlementSheet: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var settlementHint: some View {
+        if viewModel.exceedsMaxAmount {
+            Label("不能超过待结清金额", systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AppTheme.negative)
+        } else if viewModel.canSave {
+            if viewModel.isFullSettlement {
+                Label("保存后该成员清零", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(AppTheme.primary)
+            } else {
+                Label(
+                    "部分结清，剩余 \(Money(minorUnits: viewModel.remainingAfterSaveMinor, currency: viewModel.currency).displayString)",
+                    systemImage: "circle.lefthalf.filled"
+                )
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AppTheme.muted)
+                .monospacedDigit()
+            }
+        }
+    }
+
+    private func quickAmountChip(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(AppTheme.chipTint)
+            .clipShape(Capsule())
+            .buttonStyle(.plain)
     }
 }

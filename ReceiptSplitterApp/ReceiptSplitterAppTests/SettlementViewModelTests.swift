@@ -75,4 +75,34 @@ final class SettlementViewModelTests: XCTestCase {
         XCTAssertFalse(vm.save())
         XCTAssertFalse(didSave)
     }
+
+    func testQuickAmountsAndPartialSettlementState() {
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: 1201)
+
+        XCTAssertTrue(vm.isFullSettlement, "默认预填全额")
+        XCTAssertEqual(vm.remainingAfterSaveMinor, 0)
+
+        vm.applyHalfAmount()
+        XCTAssertEqual(vm.amountMinor, 600, "奇数分按向下取整折半")
+        XCTAssertFalse(vm.isFullSettlement)
+        XCTAssertEqual(vm.remainingAfterSaveMinor, 601)
+        XCTAssertTrue(vm.canSave)
+
+        vm.applyFullAmount()
+        XCTAssertEqual(vm.amountMinor, 1201)
+        XCTAssertTrue(vm.isFullSettlement)
+
+        vm.amountText = "13.00"
+        XCTAssertTrue(vm.exceedsMaxAmount)
+        XCTAssertFalse(vm.canSave)
+    }
+
+    func testHalfAmountOfTinyBalanceStaysAtLeastOneCent() {
+        let vm = SettlementViewModel(currency: .usd, maxAmountMinor: 1)
+
+        vm.applyHalfAmount()
+
+        XCTAssertEqual(vm.amountMinor, 1)
+        XCTAssertTrue(vm.canSave)
+    }
 }
