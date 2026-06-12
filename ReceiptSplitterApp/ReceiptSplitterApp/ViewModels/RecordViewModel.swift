@@ -137,17 +137,20 @@ final class RecordViewModel {
         if error is DecodingError {
             return "DeepSeek 返回的内容格式无法解析，请重试。OCR 结果已保留"
         }
+        if error is CancellationError {
+            return "解析被中断，请重试。OCR 结果已保留"
+        }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .timedOut:
                 return "DeepSeek 请求超时，请稍后重试。OCR 结果已保留"
-            case .notConnectedToInternet, .networkConnectionLost:
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
                 return "网络连接不可用，请检查网络后重试。OCR 结果已保留"
             default:
-                break
+                return "网络错误（\(urlError.code.rawValue)）：\(urlError.localizedDescription)。OCR 结果已保留，可重试"
             }
         }
-        return "DeepSeek 解析失败。OCR 结果已保留，可重试"
+        return "DeepSeek 解析失败：\(error.localizedDescription)。OCR 结果已保留，可重试"
     }
 
     /// Holds a UIKit background task assertion so an in-flight parse survives

@@ -83,29 +83,100 @@ final class DeepSeekReceiptParser: Sendable {
         let inputKind = ReceiptInputClassifier.classify(layout: layout)
         let ownedRanges = Self.chunkOwnedRanges(totalRows: rows.count, chunkSize: Self.chunkSize)
 
-        let payloads = try await withThrowingTaskGroup(of: (Int, ModelReceiptPayload).self) { group in
+        let results = await withTaskGroup(of: (Int, Result<ModelReceiptPayload, Error>).self) { group in
             for (index, range) in ownedRanges.enumerated() {
                 group.addTask {
-                    let payload = try await self.fetchChunkPayload(
-                        rows: rows,
-                        ownedRange: range,
-                        currency: currency,
-                        inputKind: inputKind
-                    )
-                    return (index, payload)
+                    do {
+                        let payload = try await self.fetchChunkPayload(
+                            rows: rows,
+                            ownedRange: range,
+                            currency: currency,
+                            inputKind: inputKind
+                        )
+                        return (index, .success(payload))
+                    } catch {
+                        return (index, .failure(error))
+                    }
                 }
             }
-            var indexed: [(Int, ModelReceiptPayload)] = []
-            for try await result in group {
+            var indexed: [(Int, Result<ModelReceiptPayload, Error>)] = []
+            for await result in group {
                 indexed.append(result)
             }
             return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+
+        // A failed chunk degrades to a local trailing-amount draft of its own
+        // lines instead of sinking the whole receipt; the merged result then
+        // goes through the normal validation + repair pass. Only bail out when
+        // every single chunk failed.
+        let failures = results.compactMap { result -> Error? in
+            if case let .failure(error) = result { return error }
+            return nil
+        }
+        if failures.count == results.count, let firstError = failures.first {
+            throw firstError
+        }
+
+        let payloads = zip(ownedRanges, results).map { range, result -> ModelReceiptPayload in
+            switch result {
+            case let .success(payload):
+                return payload
+            case .failure:
+                return Self.fallbackPayload(rows: rows, ownedRange: range)
+            }
         }
 
         let merged = Self.mergedReceipt(chunks: Array(zip(ownedRanges, payloads)), rows: rows)
         var normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(merged, ocrTextLines: rows)
         normalized.currency = currency
         return normalized
+    }
+
+    /// Deterministic draft for a chunk the model could not parse: lines with a
+    /// trailing positive amount become items, summary/deposit-looking lines go
+    /// to unassignedAmountLines where the normalizer and repair pass can sort
+    /// them out.
+    private static func fallbackPayload(rows: [String], ownedRange: ClosedRange<Int>) -> ModelReceiptPayload {
+        var items: [ModelReceiptPayload.Item] = []
+        var unassigned: [String] = []
+        for line in ownedRange where (1...rows.count).contains(line) {
+            let text = rows[line - 1]
+            guard hasTrailingAmount(text) else { continue }
+            let extracted = ReceiptReviewViewModel.extractAmount(fromLine: text)
+            if let amountMinor = extracted.amountMinor, amountMinor > 0, !isSummaryLikeLine(text) {
+                items.append(ModelReceiptPayload.Item(
+                    name: extracted.name.isEmpty ? text : extracted.name,
+                    quantity: 1,
+                    amountMinor: amountMinor,
+                    line: line
+                ))
+            } else {
+                unassigned.append(text)
+            }
+        }
+        return ModelReceiptPayload(
+            merchantName: "",
+            dateISO8601: "",
+            currency: .usd,
+            items: items,
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: unassigned
+        )
+    }
+
+    private static func isSummaryLikeLine(_ text: String) -> Bool {
+        let lowercased = text.lowercased()
+        return ["subtotal", "total", "tax", "balance", "change", "cash", "credit", "debit", "visa", "master",
+                "redemp", "crv", "deposit", "小计", "合计", "总额", "总计", "税", "找零", "实付"]
+            .contains { lowercased.contains($0) }
+    }
+
+    private static func hasTrailingAmount(_ text: String) -> Bool {
+        text.range(of: #"\d+(\.\d{1,2})?\s*-?\s*$"#, options: .regularExpression) != nil
     }
 
     private func fetchChunkPayload(
@@ -343,6 +414,28 @@ private struct ModelReceiptPayload: Codable, Sendable {
         enum CodingKeys: String, CodingKey {
             case name, quantity, amountMinor, line
         }
+    }
+
+    init(
+        merchantName: String,
+        dateISO8601: String,
+        currency: Currency,
+        items: [Item],
+        taxMinor: Int,
+        tipMinor: Int,
+        discountMinor: Int,
+        totalMinor: Int,
+        unassignedAmountLines: [String]?
+    ) {
+        self.merchantName = merchantName
+        self.dateISO8601 = dateISO8601
+        self.currency = currency
+        self.items = items
+        self.taxMinor = taxMinor
+        self.tipMinor = tipMinor
+        self.discountMinor = discountMinor
+        self.totalMinor = totalMinor
+        self.unassignedAmountLines = unassignedAmountLines
     }
 
     init(receipt: ParsedReceipt, rows: [String]) {

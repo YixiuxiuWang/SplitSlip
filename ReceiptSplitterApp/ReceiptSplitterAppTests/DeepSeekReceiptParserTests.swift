@@ -318,6 +318,84 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
     }
 
+    func testParseSalvagesFailedChunkWithLocalDraftAndStillMerges() async throws {
+        let parser = makeStubbedParser()
+        var lines: [OCRLine] = []
+        for index in 0..<24 {
+            lines.append(OCRLine(text: "ITEM\(index + 1) 1.00", x: 0, y: 1.0 - Double(index) * 0.03, width: 1, height: 0.02))
+        }
+        lines.append(OCRLine(text: "SUBTOTAL 24.00", x: 0, y: 1.0 - 24.0 * 0.03, width: 1, height: 0.02))
+        lines.append(OCRLine(text: "**** TOTAL 24.00", x: 0, y: 1.0 - 25.0 * 0.03, width: 1, height: 0.02))
+
+        func chunkContent(range: ClosedRange<Int>?, totalMinor: Int) -> String {
+            let itemParts = (range.map { range in
+                range.map { "{\"name\": \"商品\($0)\", \"quantity\": 1, \"amountMinor\": 100, \"line\": \($0)}" }
+            } ?? []).joined(separator: ",")
+            return """
+            {"merchantName": "Costco", "dateISO8601": "", "currency": "USD", "items": [\(itemParts)], "taxMinor": 0, "tipMinor": 0, "discountMinor": 0, "totalMinor": \(totalMinor), "unassignedAmountLines": []}
+            """
+        }
+        let chunk1 = chunkContent(range: 1...12, totalMinor: 0)
+        let chunk3 = chunkContent(range: nil, totalMinor: 2400)
+
+        let lock = NSLock()
+        nonisolated(unsafe) var requestCount = 0
+        StubURLProtocol.requestHandler = { request in
+            let body = StubURLProtocol.bodyString(of: request)
+            lock.lock()
+            requestCount += 1
+            lock.unlock()
+            if body.contains("lines 1 through 12") {
+                return try StubURLProtocol.successResponse(for: request, content: chunk1)
+            }
+            if body.contains("lines 13 through 24") {
+                // 该分片两次尝试都失败，触发本地降级
+                guard let url = request.url,
+                      let response = HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil) else {
+                    throw URLError(.badURL)
+                }
+                return (response, Data())
+            }
+            if body.contains("lines 25 through 26") {
+                return try StubURLProtocol.successResponse(for: request, content: chunk3)
+            }
+            throw URLError(.unsupportedURL)
+        }
+
+        let receipt = try await parser.parse(layout: OCRLayout(lines: lines), currency: .usd)
+
+        XCTAssertEqual(requestCount, 4, "失败分片重试一次：2 个成功分片 + 失败分片 2 次尝试")
+        XCTAssertEqual(receipt.items.count, 24)
+        XCTAssertEqual(receipt.items[0].name, "商品1")
+        XCTAssertEqual(receipt.items[12].name, "ITEM13", "失败分片由本地行尾金额降级解析")
+        XCTAssertEqual(receipt.items[12].amountMinor, 100)
+        XCTAssertEqual(receipt.items[12].sourceLine, "ITEM13 1.00")
+        XCTAssertEqual(receipt.totalMinor, 2400)
+        XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
+    }
+
+    func testParseThrowsWhenEveryChunkFails() async throws {
+        let parser = makeStubbedParser()
+        var lines: [OCRLine] = []
+        for index in 0..<26 {
+            lines.append(OCRLine(text: "ITEM\(index + 1) 1.00", x: 0, y: 1.0 - Double(index) * 0.03, width: 1, height: 0.02))
+        }
+        StubURLProtocol.requestHandler = { request in
+            guard let url = request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil) else {
+                throw URLError(.badURL)
+            }
+            return (response, Data())
+        }
+
+        do {
+            _ = try await parser.parse(layout: OCRLayout(lines: lines), currency: .usd)
+            XCTFail("全部分片失败时应抛错")
+        } catch let error as DeepSeekReceiptParserError {
+            XCTAssertEqual(error, .invalidStatusCode(503))
+        }
+    }
+
     func testParseFallsBackToPlainJSONBodyWhenServerIgnoresStreaming() async throws {
         let parser = makeStubbedParser()
         let content = """
