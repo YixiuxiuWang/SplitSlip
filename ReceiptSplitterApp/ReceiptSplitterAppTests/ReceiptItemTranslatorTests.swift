@@ -25,6 +25,8 @@ final class ReceiptItemTranslatorTests: XCTestCase {
         XCTAssertEqual(body["temperature"] as? Int, 0)
         let responseFormat = try XCTUnwrap(body["response_format"] as? [String: String])
         XCTAssertEqual(responseFormat["type"], "json_object")
+        let thinking = try XCTUnwrap(body["thinking"] as? [String: String])
+        XCTAssertEqual(thinking["type"], "disabled")
 
         let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertEqual(messages.count, 2)

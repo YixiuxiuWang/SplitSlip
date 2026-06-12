@@ -56,6 +56,8 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertEqual(body["temperature"] as? Int, 0)
         XCTAssertEqual(body["max_tokens"] as? Int, 8192)
         XCTAssertEqual(body["stream"] as? Bool, true, "流式接收避免整段生成期间空闲超时")
+        let thinking = try XCTUnwrap(body["thinking"] as? [String: String], "必须显式关闭思考模式")
+        XCTAssertEqual(thinking["type"], "disabled", "v4 默认开思考，推理会吃光 max_tokens 导致正文为空")
 
         let responseFormat = try XCTUnwrap(body["response_format"] as? [String: String])
         XCTAssertEqual(responseFormat["type"], "json_object")
@@ -191,7 +193,8 @@ final class DeepSeekReceiptParserTests: XCTestCase {
 
         let body = try requestBodyJSON(from: request)
         XCTAssertEqual(body["model"] as? String, "deepseek-v4-pro", "修复重试升级到强模型")
-        XCTAssertNil(body["thinking"], "不用思考模式，避免推理 token 拖慢响应")
+        let repairThinking = try XCTUnwrap(body["thinking"] as? [String: String], "必须显式关闭思考模式")
+        XCTAssertEqual(repairThinking["type"], "disabled", "v4 默认开思考，推理会吃光 max_tokens 导致正文为空")
         XCTAssertEqual(body["temperature"] as? Int, 0)
         XCTAssertEqual(body["max_tokens"] as? Int, 8192)
         XCTAssertEqual(body["stream"] as? Bool, true)

@@ -70,6 +70,7 @@ final class DeepSeekReceiptItemTranslator {
             "model": "deepseek-v4-flash",
             "temperature": 0,
             "max_tokens": 4096,
+            "thinking": ["type": "disabled"],
             "response_format": ["type": "json_object"],
             "messages": [
                 ["role": "system", "content": Self.systemPrompt],

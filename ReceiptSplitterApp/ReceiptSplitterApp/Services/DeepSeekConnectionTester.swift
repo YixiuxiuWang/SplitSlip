@@ -61,6 +61,7 @@ final class DeepSeekConnectionTester {
             "model": "deepseek-v4-flash",
             "temperature": 0,
             "max_tokens": 8,
+            "thinking": ["type": "disabled"],
             "messages": [
                 ["role": "user", "content": "Reply with the single word: ok"]
             ]

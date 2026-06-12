@@ -250,11 +250,14 @@ final class DeepSeekReceiptParser: Sendable {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
+        // v4 系列默认开启思考模式；不显式关闭的话，长收据的推理 token 会吃光
+        // max_tokens 预算，导致正文为空（"返回了空结果"）。
         let body: [String: Any] = [
             "model": model,
             "temperature": 0,
             "max_tokens": 8192,
             "stream": true,
+            "thinking": ["type": "disabled"],
             "response_format": ["type": "json_object"],
             "messages": messages
         ]
