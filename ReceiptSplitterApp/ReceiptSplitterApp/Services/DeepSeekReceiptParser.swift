@@ -168,6 +168,14 @@ final class DeepSeekReceiptParser: Sendable {
         )
     }
 
+    /// 模型偶尔给 item 报 0 金额；若它引用的打印行行尾有正金额，则以打印行为准。
+    static func resolvedAmountMinor(_ amountMinor: Int, line: Int?, rows: [String]) -> Int {
+        guard amountMinor == 0, let line, (1...rows.count).contains(line) else { return amountMinor }
+        let extracted = ReceiptReviewViewModel.extractAmount(fromLine: rows[line - 1])
+        guard let rowAmount = extracted.amountMinor, rowAmount > 0 else { return amountMinor }
+        return rowAmount
+    }
+
     private static func isSummaryLikeLine(_ text: String) -> Bool {
         let lowercased = text.lowercased()
         return ["subtotal", "total", "tax", "balance", "change", "cash", "credit", "debit", "visa", "master",
@@ -315,6 +323,7 @@ final class DeepSeekReceiptParser: Sendable {
         var unassignedAmountLines: [String] = []
         var orderedItems: [(line: Int?, order: Int, item: ParsedReceiptItem)] = []
         var keylessItemKeys = Set<String>()
+        var seenLines = Set<Int>()
 
         for (range, payload) in chunks {
             if merchantName.isEmpty {
@@ -332,11 +341,13 @@ final class DeepSeekReceiptParser: Sendable {
             for item in payload.items {
                 if let line = item.line {
                     guard range.contains(line) else { continue }
+                    // 同一打印行只能产生一个 item，重复引用视为模型幻觉
+                    guard seenLines.insert(line).inserted else { continue }
                     let sourceLine = (1...rows.count).contains(line) ? rows[line - 1] : item.name
                     orderedItems.append((line, orderedItems.count, ParsedReceiptItem(
                         name: item.name,
                         quantity: item.quantity,
-                        amountMinor: item.amountMinor,
+                        amountMinor: Self.resolvedAmountMinor(item.amountMinor, line: line, rows: rows),
                         sourceLine: sourceLine
                     )))
                 } else {
@@ -501,7 +512,7 @@ private struct ModelReceiptPayload: Codable, Sendable {
                 return ParsedReceiptItem(
                     name: item.name,
                     quantity: item.quantity,
-                    amountMinor: item.amountMinor,
+                    amountMinor: DeepSeekReceiptParser.resolvedAmountMinor(item.amountMinor, line: item.line, rows: rows),
                     sourceLine: sourceLine
                 )
             },

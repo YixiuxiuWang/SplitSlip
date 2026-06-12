@@ -6,9 +6,10 @@ protocol ReceiptOCRServicing: Sendable {
 }
 
 enum OCRLayoutSorter {
-    private static let rowTolerance = 0.02
-
     static func sorted(_ lines: [OCRLine]) -> [OCRLine] {
+        // 与 OCRRowComposer 一致的自适应行容差：长票行距小，固定 0.02 会把
+        // 相邻打印行并成一行
+        let rowTolerance = OCRRowComposer.adaptiveRowTolerance(for: lines)
         struct IndexedLine {
             let line: OCRLine
             let originalIndex: Int

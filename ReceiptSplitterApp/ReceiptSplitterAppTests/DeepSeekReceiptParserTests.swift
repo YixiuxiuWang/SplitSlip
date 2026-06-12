@@ -278,6 +278,9 @@ final class DeepSeekReceiptParserTests: XCTestCase {
             if let contextLine {
                 itemParts.append("{\"name\": \"越界商品\", \"quantity\": 1, \"amountMinor\": 100, \"line\": \(contextLine)}")
             }
+            if range != nil {
+                itemParts.append("{\"name\": \"重复商品\", \"quantity\": 1, \"amountMinor\": 100, \"line\": \(range!.lowerBound)}")
+            }
             return """
             {"merchantName": "\(merchant)", "dateISO8601": "", "currency": "USD", "items": [\(itemParts.joined(separator: ","))], "taxMinor": 0, "tipMinor": 0, "discountMinor": 0, "totalMinor": \(totalMinor), "unassignedAmountLines": []}
             """
@@ -316,6 +319,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertEqual(receipt.items.last?.name, "商品24")
         XCTAssertEqual(receipt.items.last?.sourceLine, "ITEM24 1.00")
         XCTAssertFalse(receipt.items.contains { $0.name == "越界商品" }, "上下文行的 item 必须被归属分片过滤掉")
+        XCTAssertFalse(receipt.items.contains { $0.name == "重复商品" }, "重复引用同一打印行的 item 必须去重")
         XCTAssertEqual(receipt.merchantName, "Costco Wholesale")
         XCTAssertEqual(receipt.totalMinor, 2400)
         XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
@@ -438,6 +442,24 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertEqual(receipt.items.map(\.name), ["包子"])
         XCTAssertEqual(receipt.totalMinor, 750)
         XCTAssertEqual(receipt.items.map(\.sourceLine), ["包子 7.50"])
+    }
+
+    func testParseFillsZeroItemAmountFromReferencedRow() async throws {
+        let parser = makeStubbedParser()
+        let content = """
+        {"merchantName": "Costco", "dateISO8601": "", "currency": "USD", "items": [
+            {"name": "有机法国豆", "quantity": 1, "amountMinor": 0, "line": 1}
+        ], "taxMinor": 0, "tipMinor": 0, "discountMinor": 0, "totalMinor": 849, "unassignedAmountLines": []}
+        """
+        try StubURLProtocol.stubSingleResponse(content: content)
+
+        let receipt = try await parser.parse(
+            layout: OCRLayout(lines: [OCRLine(text: "939542 ORGFRNCHBEAN 8.49", x: 0, y: 0.8, width: 1, height: 0.05)]),
+            currency: .usd
+        )
+
+        XCTAssertEqual(receipt.items.map(\.amountMinor), [849], "模型报 0 金额时以引用行的行尾金额为准")
+        XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
     }
 
     func testParseToleratesSloppyModelOutput() async throws {
