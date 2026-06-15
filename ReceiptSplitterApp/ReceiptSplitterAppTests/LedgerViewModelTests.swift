@@ -486,6 +486,92 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(weeks[1].end, weeks[2].start)
     }
 
+    func testActiveAndSettledPeoplePartitionByBalanceAndHistory() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let bob = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!, name: "Bob")
+        let carol = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!, name: "Carol")
+        let vm = LedgerViewModel(selfPerson: me, people: [alice, bob, carol], initialBalances: [:])
+
+        // Alice still owes me — open balance, stays active.
+        let r1 = UUID()
+        let item1 = ReceiptItem(id: UUID(), receiptId: r1, name: "X", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        vm.recordReceipt(
+            Self.receipt(id: r1, merchantName: "A", currency: .usd, payerPersonId: me.id, totalMinor: 500),
+            items: [item1],
+            shares: [ItemShare(id: UUID(), receiptItemId: item1.id, personId: alice.id, amountMinor: 500, isManualOverride: false)]
+        )
+
+        // Bob owed me, then settled in full — zero balance but has history, so settled.
+        let r2 = UUID()
+        let item2 = ReceiptItem(id: UUID(), receiptId: r2, name: "Y", quantity: 1, amountMinor: 300, sourceLineReference: nil)
+        vm.recordReceipt(
+            Self.receipt(id: r2, merchantName: "B", currency: .usd, payerPersonId: me.id, totalMinor: 300),
+            items: [item2],
+            shares: [ItemShare(id: UUID(), receiptItemId: item2.id, personId: bob.id, amountMinor: 300, isManualOverride: false)]
+        )
+        _ = vm.recordSettlement(person: bob, currency: .usd, amountMinor: 300)
+
+        // Carol is brand new with no history — stays active rather than hiding.
+        XCTAssertEqual(vm.balances[bob.id]?.usd, 0)
+        XCTAssertEqual(vm.activePeople.map(\.id), [alice.id, carol.id])
+        XCTAssertEqual(vm.settledPeople.map(\.id), [bob.id])
+    }
+
+    func testReceiptBreakdownShowsOtherPersonsItemsWhenIPaid() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let receiptId = UUID()
+        let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Coffee", quantity: 1, amountMinor: 600, sourceLineReference: nil)
+        let cake = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Cake", quantity: 1, amountMinor: 400, sourceLineReference: nil)
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice],
+            initialBalances: [:],
+            receipts: [Self.receipt(id: receiptId, merchantName: "Cafe", currency: .usd, payerPersonId: me.id, totalMinor: 1000)],
+            receiptItems: [coffee, cake],
+            itemShares: [
+                ItemShare(id: UUID(), receiptItemId: coffee.id, personId: me.id, amountMinor: 600, isManualOverride: false),
+                ItemShare(id: UUID(), receiptItemId: cake.id, personId: alice.id, amountMinor: 400, isManualOverride: false)
+            ]
+        )
+
+        let breakdown = try XCTUnwrap(vm.receiptBreakdown(receiptId: receiptId, person: alice))
+
+        XCTAssertEqual(breakdown.owingPersonName, "Alice")
+        XCTAssertEqual(breakdown.netMinor, 400, "Alice owes me for her cake")
+        XCTAssertEqual(breakdown.lineItems.map(\.name), ["Cake"])
+        XCTAssertEqual(breakdown.lineItems.map(\.amountMinor), [400])
+        XCTAssertEqual(breakdown.adjustmentMinor, 0)
+    }
+
+    func testReceiptBreakdownShowsMyOwnItemsWhenOtherPersonPaid() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let receiptId = UUID()
+        let entree = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Entree", quantity: 1, amountMinor: 700, sourceLineReference: nil)
+        let wine = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Wine", quantity: 1, amountMinor: 300, sourceLineReference: nil)
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice],
+            initialBalances: [:],
+            receipts: [Self.receipt(id: receiptId, merchantName: "Dinner", currency: .usd, payerPersonId: alice.id, totalMinor: 1000)],
+            receiptItems: [entree, wine],
+            itemShares: [
+                ItemShare(id: UUID(), receiptItemId: entree.id, personId: me.id, amountMinor: 700, isManualOverride: false),
+                ItemShare(id: UUID(), receiptItemId: wine.id, personId: alice.id, amountMinor: 300, isManualOverride: false)
+            ]
+        )
+
+        let breakdown = try XCTUnwrap(vm.receiptBreakdown(receiptId: receiptId, person: alice))
+
+        XCTAssertEqual(breakdown.owingPersonName, "我")
+        XCTAssertEqual(breakdown.netMinor, -700, "I owe Alice for my entree")
+        XCTAssertEqual(breakdown.lineItems.map(\.name), ["Entree"])
+        XCTAssertEqual(breakdown.lineItems.map(\.amountMinor), [700])
+        XCTAssertEqual(breakdown.adjustmentMinor, 0)
+    }
+
     private static func person(id: UUID, name: String, isSelf: Bool = false) -> Person {
         Person(id: id, name: name, themeColorHex: "#007AFF", isSelf: isSelf, createdAt: Date(timeIntervalSince1970: 1))
     }

@@ -96,7 +96,12 @@ struct PersonDetailView: View {
                 detailsEmptyState
             } else {
                 ForEach(filteredActivities) { activity in
-                    activityRow(activity)
+                    ActivityRowView(
+                        activity: activity,
+                        breakdown: activity.kind == .receipt
+                            ? viewModel.receiptBreakdown(receiptId: activity.id, person: person)
+                            : nil
+                    )
                 }
             }
         }
@@ -104,34 +109,6 @@ struct PersonDetailView: View {
 
     private var filteredActivities: [LedgerActivity] {
         viewModel.activities(for: person).filter { $0.currency == selectedActivityCurrency }
-    }
-
-    private func activityRow(_ activity: LedgerActivity) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(activity.kind == .receipt ? AppTheme.chipTint : AppTheme.surfaceTint)
-                    .frame(width: 42, height: 42)
-                Image(systemName: activity.kind == .receipt ? "doc.text" : "arrow.left.arrow.right")
-                    .foregroundStyle(AppTheme.primary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(activity.title)
-                    .font(.headline)
-                Text("\(activity.subtitle) · \(Self.activityDateFormatter.string(from: activity.date))")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
-            }
-
-            Spacer()
-
-            Text(displayAmount(activity.amountMinor, currency: activity.currency))
-                .font(.headline.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(AppTheme.amountColor(minorUnits: activity.amountMinor))
-        }
-        .appCard(cornerRadius: 18, padding: 16)
     }
 
     private func balanceRow(currency: Currency, amountMinor: Int) -> some View {
@@ -213,7 +190,123 @@ struct PersonDetailView: View {
         rmbMinor != 0
     }
 
-    private static let activityDateFormatter: DateFormatter = {
+}
+
+/// A single row in a person's activity list. Receipt rows with itemized data can
+/// be tapped to expand an inline breakdown of who was assigned what; settlement
+/// rows (and receipts with no items) are static.
+private struct ActivityRowView: View {
+    let activity: LedgerActivity
+    let breakdown: ReceiptBreakdownDisplay?
+    @State private var expanded = false
+
+    private var canExpand: Bool {
+        guard let breakdown else { return false }
+        return !breakdown.lineItems.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard canExpand else { return }
+                    withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+                }
+
+            if expanded, let breakdown {
+                breakdownDetail(breakdown)
+            }
+        }
+        .appCard(cornerRadius: 18, padding: 16)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(activity.kind == .receipt ? AppTheme.chipTint : AppTheme.surfaceTint)
+                    .frame(width: 42, height: 42)
+                Image(systemName: activity.kind == .receipt ? "doc.text" : "arrow.left.arrow.right")
+                    .foregroundStyle(AppTheme.primary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(activity.title)
+                    .font(.headline)
+                Text("\(activity.subtitle) · \(Self.dateFormatter.string(from: activity.date))")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(displayAmount(activity.amountMinor, currency: activity.currency))
+                    .font(.headline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(AppTheme.amountColor(minorUnits: activity.amountMinor))
+                if canExpand {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.quiet)
+                }
+            }
+        }
+    }
+
+    private func breakdownDetail(_ breakdown: ReceiptBreakdownDisplay) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+                .overlay(AppTheme.line)
+                .padding(.vertical, 10)
+
+            Text("\(breakdown.owingPersonName) 在这单分得")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppTheme.muted)
+
+            ForEach(breakdown.lineItems, id: \.itemId) { line in
+                HStack(spacing: 10) {
+                    Text(line.name)
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.ink)
+                    Spacer()
+                    Text(Money(minorUnits: line.amountMinor, currency: breakdown.currency).displayString)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(AppTheme.ink)
+                }
+            }
+
+            if breakdown.adjustmentMinor != 0 {
+                HStack(spacing: 10) {
+                    Text("税 / 小费 / 折扣分摊")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.muted)
+                    Spacer()
+                    Text(Money(minorUnits: breakdown.adjustmentMinor, currency: breakdown.currency).displayString)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(AppTheme.muted)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
+        let display = Money(minorUnits: abs(amountMinor), currency: currency).displayString
+        switch amountMinor {
+        case let amount where amount > 0:
+            return "+\(display)"
+        case let amount where amount < 0:
+            return "-\(display)"
+        default:
+            return display
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "zh_Hans_US")

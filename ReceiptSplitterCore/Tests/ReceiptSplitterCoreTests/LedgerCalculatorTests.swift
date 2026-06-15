@@ -246,6 +246,89 @@ final class LedgerCalculatorTests: XCTestCase {
 
         XCTAssertEqual(totals, [.usd: 1000, .rmb: 2000])
     }
+
+    func testResponsibilityBreakdownReconcilesItemsAndAdjustmentWithBalance() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 1050, taxMinor: 100, discountMinor: 50)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 500, isManualOverride: false)
+        ]
+
+        let breakdown = LedgerCalculator.responsibilityBreakdown(
+            personId: alice.id,
+            receipt: receipt,
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice]
+        )
+
+        XCTAssertEqual(breakdown.lineItems, [ResponsibilityLineItem(itemId: item.id, name: "Lunch", amountMinor: 500)])
+        XCTAssertEqual(breakdown.adjustmentMinor, 25, "Alice's prorated half of the +100 tax / -50 discount")
+        XCTAssertEqual(breakdown.totalMinor, 525)
+
+        let netMinor = LedgerCalculator.receiptBalances(
+            receipts: [receipt],
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice],
+            selfPersonId: me.id
+        ).first { $0.personId == alice.id }?.netMinor
+        XCTAssertEqual(breakdown.totalMinor, netMinor, "Breakdown total reconciles with the ledger net amount")
+    }
+
+    func testResponsibilityBreakdownExcludesAdjustmentPlaceholderItems() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 1100, taxMinor: 100)
+        let lunch = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let taxItem = ReceiptItem(id: UUID(), receiptId: receiptId, name: "税费", quantity: 1, amountMinor: 100, sourceLineReference: "taxMinor")
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: lunch.id, personId: me.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: lunch.id, personId: alice.id, amountMinor: 500, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: taxItem.id, personId: alice.id, amountMinor: 100, isManualOverride: false)
+        ]
+
+        let breakdown = LedgerCalculator.responsibilityBreakdown(
+            personId: alice.id,
+            receipt: receipt,
+            receiptItems: [lunch, taxItem],
+            itemShares: shares,
+            people: [me, alice]
+        )
+
+        XCTAssertEqual(breakdown.lineItems.map(\.name), ["Lunch"], "The tax placeholder item is not listed as a product line")
+        XCTAssertEqual(breakdown.adjustmentMinor, 50, "Tax shows up as a single prorated adjustment line, not a product")
+        XCTAssertEqual(breakdown.totalMinor, 550)
+    }
+
+    func testResponsibilityBreakdownForSelfWhenOtherPersonPaid() {
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: alice.id, rawTotalMinor: 1000)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Dinner", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 400, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 600, isManualOverride: false)
+        ]
+
+        let breakdown = LedgerCalculator.responsibilityBreakdown(
+            personId: me.id,
+            receipt: receipt,
+            receiptItems: [item],
+            itemShares: shares,
+            people: [me, alice]
+        )
+
+        XCTAssertEqual(breakdown.lineItems, [ResponsibilityLineItem(itemId: item.id, name: "Dinner", amountMinor: 400)])
+        XCTAssertEqual(breakdown.adjustmentMinor, 0)
+        XCTAssertEqual(breakdown.totalMinor, 400, "Matches the magnitude I owe Alice when she paid")
+    }
 }
 
 private enum TestFactory {

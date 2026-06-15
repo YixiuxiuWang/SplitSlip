@@ -12,6 +12,41 @@ public struct PersonCurrencyBalance: Equatable, Sendable {
     }
 }
 
+public struct ResponsibilityLineItem: Equatable, Sendable {
+    public let itemId: UUID
+    public let name: String
+    public let amountMinor: Int
+
+    public init(itemId: UUID, name: String, amountMinor: Int) {
+        self.itemId = itemId
+        self.name = name
+        self.amountMinor = amountMinor
+    }
+}
+
+/// One person's share of a single receipt, broken down into the items they were
+/// assigned plus their prorated cut of tax/tip/discount. `totalMinor` equals the
+/// magnitude this receipt contributes to that person's balance in `receiptBalances`.
+public struct ReceiptResponsibilityBreakdown: Equatable, Sendable {
+    public let personId: UUID
+    public let lineItems: [ResponsibilityLineItem]
+    public let adjustmentMinor: Int
+
+    public init(personId: UUID, lineItems: [ResponsibilityLineItem], adjustmentMinor: Int) {
+        self.personId = personId
+        self.lineItems = lineItems
+        self.adjustmentMinor = adjustmentMinor
+    }
+
+    public var itemsSubtotalMinor: Int {
+        lineItems.reduce(0) { $0 + $1.amountMinor }
+    }
+
+    public var totalMinor: Int {
+        itemsSubtotalMinor + adjustmentMinor
+    }
+}
+
 public enum LedgerCalculator {
     public static func responsibilities(
         for receipt: Receipt,
@@ -129,6 +164,46 @@ public enum LedgerCalculator {
         }
 
         return sortedBalances(from: balances)
+    }
+
+    /// Itemized breakdown of what `personId` owes for a single receipt: each item
+    /// they were assigned, plus a single `adjustmentMinor` line for their prorated
+    /// share of tax/tip/discount. The sum matches that person's responsibility for
+    /// the receipt, so it reconciles with the net amount shown in the ledger.
+    public static func responsibilityBreakdown(
+        personId: UUID,
+        receipt: Receipt,
+        receiptItems: [ReceiptItem],
+        itemShares: [ItemShare],
+        people: [Person]
+    ) -> ReceiptResponsibilityBreakdown {
+        let itemsForReceipt = receiptItems.filter { $0.receiptId == receipt.id }
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
+        let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+
+        var lineItems: [ResponsibilityLineItem] = []
+        for item in itemsForReceipt where !isReceiptAdjustmentItem(item) {
+            let shareMinor = sharesByItemId[item.id, default: []]
+                .filter { $0.personId == personId }
+                .reduce(0) { $0 + $1.amountMinor }
+            guard shareMinor != 0 else { continue }
+            lineItems.append(ResponsibilityLineItem(itemId: item.id, name: item.name, amountMinor: shareMinor))
+        }
+
+        let baseResponsibilities = itemResponsibilities(receiptItems: itemsForReceipt, sharesByItemId: sharesByItemId)
+        let responsibilities = responsibilitiesByApplyingReceiptAdjustments(
+            to: baseResponsibilities,
+            receipt: receipt,
+            peopleById: peopleById
+        )
+        let totalMinor = responsibilities[personId] ?? 0
+        let itemsSubtotalMinor = lineItems.reduce(0) { $0 + $1.amountMinor }
+
+        return ReceiptResponsibilityBreakdown(
+            personId: personId,
+            lineItems: lineItems,
+            adjustmentMinor: totalMinor - itemsSubtotalMinor
+        )
     }
 
     private static func itemResponsibilities(

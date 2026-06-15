@@ -63,6 +63,17 @@ struct LedgerActivity: Identifiable, Equatable, Sendable {
     let date: Date
 }
 
+/// Expanded view of a single receipt activity: the items the owing side was
+/// assigned, plus a single prorated tax/tip/discount line. `netMinor` carries the
+/// sign shown on the row (positive = they owe me, negative = I owe them).
+struct ReceiptBreakdownDisplay: Equatable, Sendable {
+    let owingPersonName: String
+    let lineItems: [ResponsibilityLineItem]
+    let adjustmentMinor: Int
+    let currency: Currency
+    let netMinor: Int
+}
+
 @Observable
 final class LedgerViewModel {
     private static let themeColorPalette = AppTheme.personColorPalette
@@ -362,6 +373,56 @@ final class LedgerViewModel {
             }
             return lhs.id.uuidString < rhs.id.uuidString
         }
+    }
+
+    /// Per-item breakdown of one receipt for a person, for expanding an activity
+    /// row. Returns `nil` when the receipt no longer exists or the person has no
+    /// stake in it. The breakdown reflects whoever owes on this receipt: when I
+    /// paid it's the other person's items, when they paid it's mine.
+    func receiptBreakdown(receiptId: UUID, person: Person) -> ReceiptBreakdownDisplay? {
+        guard let receipt = receipts.first(where: { $0.id == receiptId }),
+              let activity = receiptActivity(for: receipt, person: person) else { return nil }
+
+        let netMinor = activity.amountMinor
+        let owingPersonId = netMinor > 0 ? person.id : selfPerson.id
+        let breakdown = LedgerCalculator.responsibilityBreakdown(
+            personId: owingPersonId,
+            receipt: receipt,
+            receiptItems: receiptItems,
+            itemShares: itemShares,
+            people: [selfPerson] + people
+        )
+
+        return ReceiptBreakdownDisplay(
+            owingPersonName: owingPersonId == selfPerson.id ? selfPerson.name : person.name,
+            lineItems: breakdown.lineItems,
+            adjustmentMinor: breakdown.adjustmentMinor,
+            currency: receipt.currency,
+            netMinor: netMinor
+        )
+    }
+
+    /// People to show in the main list: anyone with an open balance, plus anyone
+    /// brand new who has no ledger history yet (so a just-added member stays put
+    /// instead of hiding in the settled group).
+    var activePeople: [Person] {
+        people.filter { person in
+            let totals = balances[person.id] ?? .zero
+            return totals.usd != 0 || totals.rmb != 0 || !hasLedgerHistory(person)
+        }
+    }
+
+    /// People whose balance has been fully settled to zero but who have a history
+    /// of receipts or settlements — collapsed into the "已结清" group.
+    var settledPeople: [Person] {
+        people.filter { person in
+            let totals = balances[person.id] ?? .zero
+            return totals.usd == 0 && totals.rmb == 0 && hasLedgerHistory(person)
+        }
+    }
+
+    private func hasLedgerHistory(_ person: Person) -> Bool {
+        !activities(for: person).isEmpty
     }
 
     private func recalculateBalances() {

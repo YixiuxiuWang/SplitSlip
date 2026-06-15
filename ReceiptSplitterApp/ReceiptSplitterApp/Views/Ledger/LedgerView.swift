@@ -8,6 +8,7 @@ struct LedgerView: View {
     @State private var exportedLedgerFile: LedgerExportFile?
     @State private var exportErrorMessage: String?
     @State private var isExporting = false
+    @State private var showSettled = false
 
     var body: some View {
         NavigationStack {
@@ -142,26 +143,89 @@ struct LedgerView: View {
             .frame(maxWidth: .infinity)
             .appCard(cornerRadius: 24, padding: 24)
         } else {
-            peopleList
+            VStack(spacing: 14) {
+                peopleList
+                settledSection
+            }
         }
     }
 
     private var peopleList: some View {
-        LazyVStack(spacing: 14) {
-            ForEach(viewModel.people) { person in
-                NavigationLink {
-                    PersonDetailView(person: person, viewModel: viewModel)
-                } label: {
-                    PersonBalanceCard(
-                        person: person,
-                        usdMinor: viewModel.balances[person.id]?.usd ?? 0,
-                        rmbMinor: viewModel.balances[person.id]?.rmb ?? 0,
-                        selectedCurrency: selectedCurrency
-                    )
+        let activePeople = viewModel.activePeople
+        return LazyVStack(spacing: 14) {
+            if activePeople.isEmpty {
+                allSettledHint
+            } else {
+                ForEach(activePeople) { person in
+                    personLink(person)
                 }
-                .buttonStyle(.plain)
             }
         }
+    }
+
+    @ViewBuilder
+    private var settledSection: some View {
+        if !viewModel.settledPeople.isEmpty {
+            settledGroup(viewModel.settledPeople)
+        }
+    }
+
+    private func settledGroup(_ settledPeople: [Person]) -> some View {
+        LazyVStack(spacing: 14) {
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { showSettled.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(AppTheme.primary)
+                    Text("已结清")
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.ink)
+                    Text("\(settledPeople.count)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.muted)
+                        .monospacedDigit()
+                    Spacer()
+                    Image(systemName: showSettled ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.quiet)
+                }
+                .appCard(cornerRadius: 18, padding: 16)
+            }
+            .buttonStyle(.plain)
+
+            if showSettled {
+                ForEach(settledPeople) { person in
+                    personLink(person)
+                }
+            }
+        }
+    }
+
+    private func personLink(_ person: Person) -> some View {
+        NavigationLink {
+            PersonDetailView(person: person, viewModel: viewModel)
+        } label: {
+            PersonBalanceCard(
+                person: person,
+                usdMinor: viewModel.balances[person.id]?.usd ?? 0,
+                rmbMinor: viewModel.balances[person.id]?.rmb ?? 0,
+                selectedCurrency: selectedCurrency
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var allSettledHint: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "checkmark.circle")
+                .foregroundStyle(AppTheme.primary)
+            Text("目前没有未结清的账")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.muted)
+            Spacer()
+        }
+        .appCard(cornerRadius: 20, padding: 16)
     }
 
     private var recentSection: some View {
