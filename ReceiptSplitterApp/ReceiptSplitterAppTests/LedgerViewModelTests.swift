@@ -309,6 +309,27 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(activities.map(\.currency), [.usd, .usd])
     }
 
+    func testRenamingPayerRefreshesCachedActivitySubtitles() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let vm = LedgerViewModel(selfPerson: me, people: [alice], initialBalances: [:])
+        let receiptId = UUID()
+        // Alice paid and I owe her, so the receipt lands on Alice's activity feed
+        // with her name in the subtitle.
+        let entree = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Entree", quantity: 1, amountMinor: 700, sourceLineReference: nil)
+        vm.recordReceipt(
+            Self.receipt(id: receiptId, merchantName: "Dinner", currency: .usd, payerPersonId: alice.id, totalMinor: 700),
+            items: [entree],
+            shares: [ItemShare(id: UUID(), receiptItemId: entree.id, personId: me.id, amountMinor: 700, isManualOverride: false)]
+        )
+
+        XCTAssertEqual(vm.activities(for: alice).first?.subtitle, "Alice 付款")
+
+        XCTAssertTrue(vm.updatePerson(id: alice.id, name: "Alicia", themeColorHex: "#AF52DE"))
+
+        XCTAssertEqual(vm.activities(for: alice).first?.subtitle, "Alicia 付款", "改名后缓存的活动副标题应刷新")
+    }
+
     func testRestoringLegacySnapshotDoesNotDoubleCountReceiptBalances() {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")

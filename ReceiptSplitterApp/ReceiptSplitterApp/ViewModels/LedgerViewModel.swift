@@ -86,6 +86,11 @@ final class LedgerViewModel {
     private(set) var itemShares: [ItemShare]
     private var balanceBasis: [UUID: CurrencyBalanceTotals]
     private(set) var balances: [UUID: CurrencyBalanceTotals]
+    // Each person's sorted activity feed, rebuilt whenever the underlying
+    // receipts/settlements/people change. Caching it keeps `activities(for:)`,
+    // `activePeople` and `settledPeople` O(1)/O(people) per read instead of
+    // recomputing receipt balances for every person on every view refresh.
+    private var activitiesByPersonId: [UUID: [LedgerActivity]] = [:]
     private let storage: LedgerStateStoring?
 
     init(
@@ -159,6 +164,7 @@ final class LedgerViewModel {
         people.append(person)
         balanceBasis[person.id] = .zero
         balances[person.id] = .zero
+        rebuildActivityCache()
         saveSnapshot()
         return person
     }
@@ -171,6 +177,7 @@ final class LedgerViewModel {
 
         people[index].name = trimmedName
         people[index].themeColorHex = themeColorHex
+        rebuildActivityCache()
         saveSnapshot()
         return true
     }
@@ -365,14 +372,7 @@ final class LedgerViewModel {
     }()
 
     func activities(for person: Person) -> [LedgerActivity] {
-        let receiptActivities = receipts.compactMap { receiptActivity(for: $0, person: person) }
-        let settlementActivities = settlements.compactMap { settlementActivity(for: $0, person: person) }
-        return (receiptActivities + settlementActivities).sorted { lhs, rhs in
-            if lhs.date != rhs.date {
-                return lhs.date > rhs.date
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
-        }
+        activitiesByPersonId[person.id] ?? []
     }
 
     /// Per-item breakdown of one receipt for a person, for expanding an activity
@@ -422,7 +422,7 @@ final class LedgerViewModel {
     }
 
     private func hasLedgerHistory(_ person: Person) -> Bool {
-        !activities(for: person).isEmpty
+        !(activitiesByPersonId[person.id]?.isEmpty ?? true)
     }
 
     private func recalculateBalances() {
@@ -456,6 +456,68 @@ final class LedgerViewModel {
             nextBalances[balance.personId] = totals
         }
         balances = nextBalances
+        rebuildActivityCache()
+    }
+
+    /// Recomputes every person's sorted activity feed in one pass. Receipt
+    /// balances are evaluated once per receipt (not once per person), then fanned
+    /// out to each owing person, so cost is O(receipts) instead of
+    /// O(people × receipts). Must be called after any change to receipts,
+    /// settlements, or people (including name edits, which feed activity subtitles).
+    private func rebuildActivityCache() {
+        let allPeople = [selfPerson] + people
+        let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+
+        var byPersonId: [UUID: [LedgerActivity]] = Dictionary(
+            uniqueKeysWithValues: people.map { ($0.id, [LedgerActivity]()) }
+        )
+
+        for receipt in receipts {
+            let receiptItemsForReceipt = itemsByReceiptId[receipt.id, default: []]
+            let itemIds = Set(receiptItemsForReceipt.map(\.id))
+            let sharesForReceipt = itemShares.filter { itemIds.contains($0.receiptItemId) }
+            let receiptBalances = LedgerCalculator.receiptBalances(
+                receipts: [receipt],
+                receiptItems: receiptItemsForReceipt,
+                itemShares: sharesForReceipt,
+                people: allPeople,
+                selfPersonId: selfPerson.id
+            )
+            let subtitle = receiptPayerDescription(for: receipt)
+            for balance in receiptBalances where balance.personId != selfPerson.id && balance.netMinor != 0 {
+                guard byPersonId[balance.personId] != nil else { continue }
+                byPersonId[balance.personId]?.append(
+                    LedgerActivity(
+                        id: receipt.id,
+                        kind: .receipt,
+                        title: receipt.merchantName,
+                        subtitle: subtitle,
+                        currency: receipt.currency,
+                        amountMinor: balance.netMinor,
+                        date: receipt.date
+                    )
+                )
+            }
+        }
+
+        for settlement in settlements {
+            let otherPersonId = settlement.fromPersonId == selfPerson.id ? settlement.toPersonId : settlement.fromPersonId
+            guard let person = peopleById[otherPersonId],
+                  let activity = settlementActivity(for: settlement, person: person) else { continue }
+            byPersonId[person.id]?.append(activity)
+        }
+
+        for personId in byPersonId.keys {
+            byPersonId[personId]?.sort { lhs, rhs in
+                if lhs.date != rhs.date {
+                    return lhs.date > rhs.date
+                }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        }
+
+        activitiesByPersonId = byPersonId
     }
 
     private func replaceReceiptGraph(receiptId: UUID, items: [ReceiptItem], shares: [ItemShare]) {
