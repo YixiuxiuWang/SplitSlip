@@ -627,6 +627,12 @@ final class LedgerViewModel {
         Self.themeColorPalette[people.count % Self.themeColorPalette.count]
     }
 
+    /// Forces any debounced snapshot write to complete now. Call when the app is
+    /// about to be backgrounded so a pending change is never lost.
+    func flushPendingSave() {
+        storage?.flush()
+    }
+
     private func saveSnapshot() {
         storage?.saveSnapshot(
             LedgerSnapshot(

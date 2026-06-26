@@ -11,52 +11,67 @@ final class CoreModelMapperTests: XCTestCase {
         XCTAssertEqual(core.themeColorHex, "#FF3B30")
     }
 
-    func testSwiftDataLedgerStateStorePersistsSnapshot() throws {
+    func testSwiftDataLedgerStateStorePersistsSnapshotAfterFlush() throws {
         let container = try Self.inMemoryContainer()
-        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: nil)
+        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: nil)
         let snapshot = Self.snapshot(merchantName: "Cafe")
 
         store.saveSnapshot(snapshot)
+        store.flush()
 
         let restored = try XCTUnwrap(store.loadSnapshot())
         XCTAssertEqual(restored.receipts.map(\.merchantName), ["Cafe"])
         XCTAssertEqual(restored.people.map(\.name), ["Alice"])
     }
 
-    func testSwiftDataLedgerStateStoreMigratesFromFallbackWhenRecordIsMissing() throws {
+    func testSwiftDataLedgerStateStoreCoalescesRapidSavesAndPersistsLatest() throws {
         let container = try Self.inMemoryContainer()
-        let fallback = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Fallback Cafe"))
-        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: fallback)
+        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: nil)
+
+        store.saveSnapshot(Self.snapshot(merchantName: "First"))
+        store.saveSnapshot(Self.snapshot(merchantName: "Second"))
+        store.saveSnapshot(Self.snapshot(merchantName: "Third"))
+        store.flush()
+
+        XCTAssertEqual(store.loadSnapshot()?.receipts.map(\.merchantName), ["Third"], "debounce 合并连续保存，落盘的是最新快照")
+    }
+
+    func testSwiftDataLedgerStateStoreMigratesFromLegacyStoreWhenRecordIsMissing() throws {
+        let container = try Self.inMemoryContainer()
+        let legacy = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Legacy Cafe"))
+        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: legacy)
 
         let firstLoad = try XCTUnwrap(store.loadSnapshot())
-        let secondStore = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: nil)
+        let secondStore = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: nil)
         let secondLoad = try XCTUnwrap(secondStore.loadSnapshot())
 
-        XCTAssertEqual(firstLoad.receipts.map(\.merchantName), ["Fallback Cafe"])
-        XCTAssertEqual(secondLoad.receipts.map(\.merchantName), ["Fallback Cafe"])
+        XCTAssertEqual(firstLoad.receipts.map(\.merchantName), ["Legacy Cafe"])
+        XCTAssertEqual(secondLoad.receipts.map(\.merchantName), ["Legacy Cafe"], "迁移后快照应已落入 SwiftData")
     }
 
-    func testSwiftDataLedgerStateStoreAlsoSavesSnapshotToFallback() throws {
+    func testSwiftDataLedgerStateStoreDoesNotWriteBackToMigrationStore() throws {
         let container = try Self.inMemoryContainer()
-        let fallback = RecordingFallbackLedgerStateStore(snapshot: nil)
-        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: fallback)
-        let snapshot = Self.snapshot(merchantName: "Backed Up Cafe")
+        let legacy = RecordingFallbackLedgerStateStore(snapshot: nil)
+        let store = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: legacy)
+        let snapshot = Self.snapshot(merchantName: "SwiftData Only Cafe")
 
         store.saveSnapshot(snapshot)
+        store.flush()
 
-        XCTAssertEqual(fallback.savedSnapshot?.receipts.map(\.merchantName), ["Backed Up Cafe"])
+        XCTAssertNil(legacy.savedSnapshot, "正常保存不应再回写 UserDefaults 迁移源（去掉双写）")
+        XCTAssertEqual(store.loadSnapshot()?.receipts.map(\.merchantName), ["SwiftData Only Cafe"])
     }
 
-    func testSwiftDataLedgerStateStoreRecoversFromFallbackWhenStoredRecordCannotDecode() throws {
+    func testSwiftDataLedgerStateStoreRecoversFromLegacyStoreWhenStoredRecordCannotDecode() throws {
         let container = try Self.inMemoryContainer()
         let context = ModelContext(container)
         context.insert(LedgerSnapshotRecord(key: "receipt-splitter.ledger.snapshot", data: Data("not-json".utf8)))
         try context.save()
-        let fallback = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Recovered Cafe"))
-        let store = SwiftDataLedgerStateStore(modelContext: context, fallbackStore: fallback)
+        let legacy = RecordingFallbackLedgerStateStore(snapshot: Self.snapshot(merchantName: "Recovered Cafe"))
+        let store = SwiftDataLedgerStateStore(modelContext: context, migratingFrom: legacy)
 
         let restored = try XCTUnwrap(store.loadSnapshot())
-        let secondStore = SwiftDataLedgerStateStore(modelContext: ModelContext(container), fallbackStore: nil)
+        let secondStore = SwiftDataLedgerStateStore(modelContext: ModelContext(container), migratingFrom: nil)
         let restoredFromSwiftData = try XCTUnwrap(secondStore.loadSnapshot())
 
         XCTAssertEqual(restored.receipts.map(\.merchantName), ["Recovered Cafe"])

@@ -8,6 +8,7 @@ private enum RootTab {
 }
 
 struct RootTabView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: RootTab
     @State private var ledgerViewModel: LedgerViewModel
     @State private var settingsViewModel: SettingsViewModel
@@ -36,5 +37,11 @@ struct RootTabView: View {
                 .tag(RootTab.settings)
         }
         .tint(AppTheme.primary)
+        .onChange(of: scenePhase) { _, newPhase in
+            // Persist any debounced ledger change before the app is suspended.
+            if newPhase != .active {
+                ledgerViewModel.flushPendingSave()
+            }
+        }
     }
 }
