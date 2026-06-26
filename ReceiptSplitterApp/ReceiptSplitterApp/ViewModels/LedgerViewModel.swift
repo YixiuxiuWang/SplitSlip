@@ -78,7 +78,7 @@ struct ReceiptBreakdownDisplay: Equatable, Sendable {
 final class LedgerViewModel {
     private static let themeColorPalette = AppTheme.personColorPalette
 
-    let selfPerson: Person
+    private(set) var selfPerson: Person
     var people: [Person]
     private(set) var settlements: [Settlement]
     private(set) var receipts: [Receipt]
@@ -633,17 +633,37 @@ final class LedgerViewModel {
         storage?.flush()
     }
 
-    private func saveSnapshot() {
-        storage?.saveSnapshot(
-            LedgerSnapshot(
-                selfPerson: selfPerson,
-                people: people,
-                balanceBasis: balanceBasis,
-                settlements: settlements,
-                receipts: receipts,
-                receiptItems: receiptItems,
-                itemShares: itemShares
-            )
+    /// The full ledger as a serializable snapshot — used both for persistence and
+    /// for the manual export/import backup.
+    var currentSnapshot: LedgerSnapshot {
+        LedgerSnapshot(
+            selfPerson: selfPerson,
+            people: people,
+            balanceBasis: balanceBasis,
+            settlements: settlements,
+            receipts: receipts,
+            receiptItems: receiptItems,
+            itemShares: itemShares
         )
+    }
+
+    /// Replaces the entire ledger with an imported backup snapshot, applying the
+    /// same legacy-balance migration as a fresh launch from disk, then persists.
+    /// This wholesale overwrite is irreversible — callers must confirm first.
+    func replaceLedger(with snapshot: LedgerSnapshot) {
+        let migratedBalanceBasis = Self.migratedBalanceBasis(from: snapshot)
+        selfPerson = snapshot.selfPerson
+        people = snapshot.people
+        balanceBasis = migratedBalanceBasis
+        settlements = snapshot.settlements
+        receipts = snapshot.receipts
+        receiptItems = snapshot.receiptItems
+        itemShares = snapshot.itemShares
+        recalculateBalances()
+        saveSnapshot()
+    }
+
+    private func saveSnapshot() {
+        storage?.saveSnapshot(currentSnapshot)
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import ReceiptSplitterCore
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @State var viewModel: SettingsViewModel
@@ -9,6 +10,11 @@ struct SettingsView: View {
     @State private var saveSuccessCount = 0
     @State private var editingPerson: Person?
     @State private var showAddPerson = false
+    @State private var exportedBackupFile: LedgerBackupFile?
+    @State private var pendingImportSnapshot: LedgerSnapshot?
+    @State private var showBackupImporter = false
+    @State private var backupErrorMessage: String?
+    @State private var backupFeedback: String?
     @FocusState private var apiKeyFieldFocused: Bool
     @ScaledMetric(relativeTo: .body) private var currencyPickerWidth: CGFloat = 150
 
@@ -37,6 +43,7 @@ struct SettingsView: View {
                     apiSection
                     preferencesSection
                     membersSection
+                    dataBackupSection
                     aboutFooter
                 }
                 .padding(24)
@@ -53,6 +60,23 @@ struct SettingsView: View {
                 AddPersonSheet { name, themeColorHex in
                     ledgerViewModel?.addPerson(name: name, themeColorHex: themeColorHex) != nil
                 }
+            }
+            .sheet(item: $exportedBackupFile) { file in
+                ActivityShareSheet(activityItems: [file.url])
+            }
+            .fileImporter(isPresented: $showBackupImporter, allowedContentTypes: [.json]) { result in
+                handleImportResult(result)
+            }
+            .alert("覆盖导入账本", isPresented: importConfirmBinding) {
+                Button("覆盖导入", role: .destructive) { confirmImport() }
+                Button("取消", role: .cancel) { pendingImportSnapshot = nil }
+            } message: {
+                Text("导入会用备份内容覆盖当前全部账本数据，且无法撤销。")
+            }
+            .alert("操作失败", isPresented: backupErrorBinding) {
+                Button("好", role: .cancel) { backupErrorMessage = nil }
+            } message: {
+                Text(backupErrorMessage ?? "请稍后再试")
             }
         }
     }
@@ -316,6 +340,125 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - 数据备份
+
+    @ViewBuilder
+    private var dataBackupSection: some View {
+        if ledgerViewModel != nil {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    sectionIcon("externaldrive")
+                    Text("数据备份")
+                        .font(.title3.weight(.bold))
+                }
+
+                Text("把整本账导出为 JSON 文件，可存到「文件」或隔空投送。没有 iCloud，建议定期手动备份；导入会用备份覆盖当前账本。")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    Button {
+                        exportBackup()
+                    } label: {
+                        Label("导出账本", systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(AppTheme.primary)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        backupFeedback = nil
+                        showBackupImporter = true
+                    } label: {
+                        Label("导入账本", systemImage: "square.and.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(AppTheme.chipTint)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let backupFeedback {
+                    Label(backupFeedback, systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(AppTheme.primary)
+                        .transition(.opacity)
+                }
+            }
+            .appCard(cornerRadius: 24, padding: 20)
+        }
+    }
+
+    private var importConfirmBinding: Binding<Bool> {
+        Binding(
+            get: { pendingImportSnapshot != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingImportSnapshot = nil
+                }
+            }
+        )
+    }
+
+    private var backupErrorBinding: Binding<Bool> {
+        Binding(
+            get: { backupErrorMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    backupErrorMessage = nil
+                }
+            }
+        )
+    }
+
+    private func exportBackup() {
+        guard let ledgerViewModel else { return }
+        backupFeedback = nil
+        do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LedgerBackups", isDirectory: true)
+            let url = try LedgerBackup.writeBackup(snapshot: ledgerViewModel.currentSnapshot, to: directory)
+            exportedBackupFile = LedgerBackupFile(url: url)
+        } catch {
+            backupErrorMessage = "无法生成备份文件，请稍后再试"
+        }
+    }
+
+    private func handleImportResult(_ result: Result<URL, Error>) {
+        switch result {
+        case let .success(url):
+            let needsStop = url.startAccessingSecurityScopedResource()
+            defer { if needsStop { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                pendingImportSnapshot = try LedgerBackup.decodeSnapshot(from: data)
+            } catch let error as LedgerBackupError {
+                backupErrorMessage = error.errorDescription
+            } catch {
+                backupErrorMessage = "无法读取该备份文件，请确认文件未损坏"
+            }
+        case .failure:
+            backupErrorMessage = "未能打开所选文件"
+        }
+    }
+
+    private func confirmImport() {
+        guard let snapshot = pendingImportSnapshot else { return }
+        ledgerViewModel?.replaceLedger(with: snapshot)
+        pendingImportSnapshot = nil
+        withAnimation(.easeInOut(duration: 0.2)) {
+            backupFeedback = "已从备份恢复账本"
+        }
+        saveSuccessCount += 1
+    }
+
     // MARK: - 关于
 
     private var aboutFooter: some View {
@@ -356,6 +499,11 @@ struct SettingsView: View {
         }
         return ledgerViewModel.selfPerson.id
     }
+}
+
+private struct LedgerBackupFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 private struct EditPersonSheet: View {

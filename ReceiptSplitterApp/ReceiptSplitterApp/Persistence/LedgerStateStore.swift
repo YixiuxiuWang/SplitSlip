@@ -13,6 +13,80 @@ struct LedgerSnapshot: Codable, Equatable {
     var itemShares: [ItemShare]
 }
 
+/// Versioned envelope around a full `LedgerSnapshot` for manual file backups.
+/// The app has no iCloud/account sync, so this is the only way to move a ledger
+/// between devices or recover after a reinstall. Unknown keys are ignored on
+/// decode, and the `format`/`version` fields let future readers adapt.
+struct LedgerBackupEnvelope: Codable {
+    static let currentFormat = "receipt-splitter.ledger.backup"
+    static let currentVersion = 1
+
+    var format: String
+    var version: Int
+    var exportedAt: Date
+    var snapshot: LedgerSnapshot
+}
+
+enum LedgerBackupError: LocalizedError {
+    case unrecognizedFormat
+
+    var errorDescription: String? {
+        switch self {
+        case .unrecognizedFormat:
+            "这不是有效的账本备份文件"
+        }
+    }
+}
+
+/// Encodes/decodes the full ledger to a JSON backup file. Dates use the default
+/// (numeric) coding so a backup round-trips byte-for-byte with the persisted
+/// snapshot — backups are machine artifacts, not meant to be hand-edited.
+enum LedgerBackup {
+    static func makeBackupData(from snapshot: LedgerSnapshot, exportedAt: Date = .now) throws -> Data {
+        let envelope = LedgerBackupEnvelope(
+            format: LedgerBackupEnvelope.currentFormat,
+            version: LedgerBackupEnvelope.currentVersion,
+            exportedAt: exportedAt,
+            snapshot: snapshot
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(envelope)
+    }
+
+    static func decodeSnapshot(from data: Data) throws -> LedgerSnapshot {
+        let envelope: LedgerBackupEnvelope
+        do {
+            envelope = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: data)
+        } catch {
+            // Not a backup envelope at all (foreign or corrupted file).
+            throw LedgerBackupError.unrecognizedFormat
+        }
+        guard envelope.format == LedgerBackupEnvelope.currentFormat else {
+            throw LedgerBackupError.unrecognizedFormat
+        }
+        return envelope.snapshot
+    }
+
+    static func writeBackup(
+        snapshot: LedgerSnapshot,
+        to directory: URL = FileManager.default.temporaryDirectory,
+        exportedAt: Date = .now
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(fileName(for: exportedAt))
+        try makeBackupData(from: snapshot, exportedAt: exportedAt).write(to: url, options: [.atomic])
+        return url
+    }
+
+    private static func fileName(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmm"
+        return "记账备份-\(formatter.string(from: date)).json"
+    }
+}
+
 protocol LedgerStateStoring {
     func loadSnapshot() -> LedgerSnapshot?
     func saveSnapshot(_ snapshot: LedgerSnapshot)

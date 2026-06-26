@@ -593,6 +593,38 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(breakdown.adjustmentMinor, 0)
     }
 
+    func testLedgerBackupExportImportRoundTripPreservesLedger() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let original = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:])
+        let alice = try XCTUnwrap(original.addPerson(name: "Alice", createdAt: Date(timeIntervalSince1970: 1)))
+        let receiptId = UUID()
+        let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Coffee", quantity: 1, amountMinor: 600, sourceLineReference: nil)
+        original.recordReceipt(
+            Self.receipt(id: receiptId, merchantName: "Cafe", currency: .usd, payerPersonId: me.id, totalMinor: 600),
+            items: [coffee],
+            shares: [ItemShare(id: UUID(), receiptItemId: coffee.id, personId: alice.id, amountMinor: 600, isManualOverride: false)]
+        )
+        _ = original.recordSettlement(person: alice, currency: .usd, amountMinor: 200, date: Date(timeIntervalSince1970: 200))
+
+        // Export → file bytes → decode → import into a fresh ledger.
+        let data = try LedgerBackup.makeBackupData(from: original.currentSnapshot)
+        let decoded = try LedgerBackup.decodeSnapshot(from: data)
+        let restored = LedgerViewModel(people: [], initialBalances: [:])
+        restored.replaceLedger(with: decoded)
+
+        XCTAssertEqual(restored.currentSnapshot, original.currentSnapshot, "导出再导入后整本账应完全一致")
+        XCTAssertEqual(restored.balances[alice.id]?.usd, original.balances[alice.id]?.usd)
+        XCTAssertEqual(restored.activities(for: alice).map(\.kind), [.settlement, .receipt], "导入后派生缓存也应重建")
+    }
+
+    func testLedgerBackupRejectsForeignJSON() {
+        let foreignJSON = Data(#"{"hello":"world"}"#.utf8)
+
+        XCTAssertThrowsError(try LedgerBackup.decodeSnapshot(from: foreignJSON)) { error in
+            XCTAssertTrue(error is LedgerBackupError, "非备份文件应抛出 LedgerBackupError")
+        }
+    }
+
     private static func person(id: UUID, name: String, isSelf: Bool = false) -> Person {
         Person(id: id, name: name, themeColorHex: "#007AFF", isSelf: isSelf, createdAt: Date(timeIntervalSince1970: 1))
     }
