@@ -98,6 +98,11 @@ final class LedgerViewModel {
     // `activePeople` and `settledPeople` O(1)/O(people) per read instead of
     // recomputing receipt balances for every person on every view refresh.
     private var activitiesByPersonId: [UUID: [LedgerActivity]] = [:]
+    // My (self) responsibility in minor units per receipt, cached so the stats
+    // screen — which reads it across the summary, 6 trend periods, merchant and
+    // category cards on every refresh — doesn't recompute responsibilities for
+    // every receipt each time. Rebuilt with the other derived caches.
+    private var selfSpendByReceiptId: [UUID: Int] = [:]
     private let storage: LedgerStateStoring?
 
     init(
@@ -398,12 +403,7 @@ final class LedgerViewModel {
     }
 
     private func mySpend(for receipt: Receipt) -> Int {
-        LedgerCalculator.responsibilities(
-            for: receipt,
-            receiptItems: receiptItems,
-            itemShares: itemShares,
-            people: [selfPerson] + people
-        )[selfPerson.id] ?? 0
+        selfSpendByReceiptId[receipt.id] ?? 0
     }
 
     private static func interval(_ interval: DateInterval, contains date: Date) -> Bool {
@@ -411,15 +411,19 @@ final class LedgerViewModel {
     }
 
     func mySpendTotals(in interval: DateInterval) -> CurrencyBalanceTotals {
-        let totals = LedgerCalculator.personSpendTotals(
-            personId: selfPerson.id,
-            receipts: receipts,
-            receiptItems: receiptItems,
-            itemShares: itemShares,
-            people: [selfPerson] + people,
-            in: interval
-        )
-        return CurrencyBalanceTotals(usd: totals[.usd] ?? 0, rmb: totals[.rmb] ?? 0)
+        var usd = 0
+        var rmb = 0
+        for receipt in receipts where Self.interval(interval, contains: receipt.date) {
+            let spend = selfSpendByReceiptId[receipt.id] ?? 0
+            guard spend != 0 else { continue }
+            switch receipt.currency {
+            case .usd:
+                usd += spend
+            case .rmb:
+                rmb += spend
+            }
+        }
+        return CurrencyBalanceTotals(usd: usd, rmb: rmb)
     }
 
     static func naturalWeekInterval(containing date: Date) -> DateInterval {
@@ -526,6 +530,30 @@ final class LedgerViewModel {
         }
         balances = nextBalances
         rebuildActivityCache()
+        rebuildStatsCache()
+    }
+
+    /// Precomputes my responsibility per receipt once, so spend/stats reads are
+    /// cheap dictionary lookups instead of per-receipt responsibility math.
+    private func rebuildStatsCache() {
+        let allPeople = [selfPerson] + people
+        let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        var byReceiptId: [UUID: Int] = [:]
+        for receipt in receipts {
+            let receiptItemsForReceipt = itemsByReceiptId[receipt.id, default: []]
+            let itemIds = Set(receiptItemsForReceipt.map(\.id))
+            let sharesForReceipt = itemShares.filter { itemIds.contains($0.receiptItemId) }
+            let selfSpend = LedgerCalculator.responsibilities(
+                for: receipt,
+                receiptItems: receiptItemsForReceipt,
+                itemShares: sharesForReceipt,
+                people: allPeople
+            )[selfPerson.id] ?? 0
+            if selfSpend != 0 {
+                byReceiptId[receipt.id] = selfSpend
+            }
+        }
+        selfSpendByReceiptId = byReceiptId
     }
 
     /// Recomputes every person's sorted activity feed in one pass. Receipt

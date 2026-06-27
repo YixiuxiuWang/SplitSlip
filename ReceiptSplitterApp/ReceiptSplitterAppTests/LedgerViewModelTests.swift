@@ -474,6 +474,29 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(interval.end, formatter.date(from: "2026-07-01T00:00:00Z"))
     }
 
+    func testSpendStatsCacheRefreshesWhenReceiptsChange() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let vm = LedgerViewModel(selfPerson: me, people: [alice], initialBalances: [:])
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 200))
+
+        XCTAssertEqual(vm.mySpendMinor(in: interval, currency: .usd), 0)
+
+        let receiptId = UUID()
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 600, sourceLineReference: nil)
+        vm.recordReceipt(
+            Self.receipt(id: receiptId, merchantName: "Cafe", currency: .usd, payerPersonId: me.id, totalMinor: 600),
+            items: [item],
+            shares: [ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 600, isManualOverride: false)]
+        )
+
+        XCTAssertEqual(vm.mySpendMinor(in: interval, currency: .usd), 600, "记账后统计缓存应刷新")
+        XCTAssertEqual(vm.merchantSpends(in: interval, currency: .usd).first?.amountMinor, 600)
+
+        XCTAssertTrue(vm.deleteReceipt(id: receiptId))
+        XCTAssertEqual(vm.mySpendMinor(in: interval, currency: .usd), 0, "删除账单后统计缓存应清零")
+    }
+
     func testMerchantSpendsAggregateMyShareAndSortDescending() {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
