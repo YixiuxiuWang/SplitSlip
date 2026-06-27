@@ -559,6 +559,30 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(weeks[1].end, weeks[2].start)
     }
 
+    func testReceiptsMatchingFiltersByMerchantAndCurrencyNewestFirst() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        func receipt(_ name: String, _ currency: Currency, day: TimeInterval) -> Receipt {
+            Receipt(
+                id: UUID(), merchantName: name, date: Date(timeIntervalSince1970: day), currency: currency,
+                payerPersonId: me.id, source: .manual, rawTotalMinor: 100, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+                rawOCRLayout: nil, createdAt: Date(timeIntervalSince1970: day), updatedAt: Date(timeIntervalSince1970: day)
+            )
+        }
+        let costcoUSD = receipt("Costco", .usd, day: 100)
+        let ranchUSD = receipt("99 Ranch", .usd, day: 300)
+        let costcoRMB = receipt("Costco", .rmb, day: 200)
+        let vm = LedgerViewModel(
+            selfPerson: me, people: [], initialBalances: [:],
+            receipts: [costcoUSD, ranchUSD, costcoRMB], receiptItems: [], itemShares: []
+        )
+
+        XCTAssertEqual(vm.receipts(matching: "", currency: nil).map(\.id), [ranchUSD.id, costcoRMB.id, costcoUSD.id], "全部按日期倒序")
+        XCTAssertEqual(vm.receipts(matching: "costco", currency: nil).map(\.id), [costcoRMB.id, costcoUSD.id], "商家搜索大小写不敏感")
+        XCTAssertEqual(vm.receipts(matching: "", currency: .usd).map(\.id), [ranchUSD.id, costcoUSD.id], "按币种筛选")
+        XCTAssertEqual(vm.receipts(matching: "RANCH", currency: .usd).map(\.id), [ranchUSD.id])
+        XCTAssertTrue(vm.receipts(matching: "nope", currency: nil).isEmpty)
+    }
+
     func testActiveAndSettledPeoplePartitionByBalanceAndHistory() {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
