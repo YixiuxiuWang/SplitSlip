@@ -1,5 +1,6 @@
 import SwiftUI
 import ReceiptSplitterCore
+import UIKit
 
 struct ReceiptReviewView: View {
     @State var viewModel: ReceiptReviewViewModel
@@ -66,8 +67,15 @@ struct ReceiptReviewView: View {
             .padding(.bottom, 96)
         }
         .appScreenBackground()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("校对小票")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { dismissKeyboard() }
+            }
+        }
         .navigationDestination(isPresented: $showSplit) {
             if existingReceipt == nil {
                 ParticipantSelectionView(
@@ -347,6 +355,10 @@ struct ReceiptReviewView: View {
             .foregroundStyle(.white)
             .clipShape(Capsule())
             .disabled(!viewModel.isValid)
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private var people: [Person] {

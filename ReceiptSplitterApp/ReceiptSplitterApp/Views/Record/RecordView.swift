@@ -140,21 +140,54 @@ struct RecordView: View {
     @ViewBuilder
     private var statusContent: some View {
         if viewModel.isProcessing {
-            HStack(spacing: 10) {
-                ProgressView()
-                    .tint(AppTheme.primary)
-                Text(viewModel.processingStatusText ?? "识别中")
-                    .font(.subheadline.weight(.medium))
-                    .contentTransition(.opacity)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            processingCard
         } else if let errorMessage = viewModel.errorMessage {
             Text(errorMessage)
                 .font(.footnote)
                 .foregroundStyle(AppTheme.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var processingCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(AppTheme.primary)
+                Text(viewModel.processingStatusText ?? "处理中…")
+                    .font(.subheadline.weight(.semibold))
+                    .contentTransition(.opacity)
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                ForEach(RecordViewModel.ProcessingStage.allCases, id: \.self) { stage in
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(stageReached(stage) ? AppTheme.primary : AppTheme.line)
+                            .frame(height: 4)
+                        Text(stageTitle(stage))
+                            .font(.caption2)
+                            .foregroundStyle(stageReached(stage) ? AppTheme.primary : AppTheme.quiet)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .appCard(cornerRadius: 20, padding: 16)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func stageReached(_ stage: RecordViewModel.ProcessingStage) -> Bool {
+        guard let current = viewModel.processingStage else { return false }
+        return stage.rawValue <= current.rawValue
+    }
+
+    private func stageTitle(_ stage: RecordViewModel.ProcessingStage) -> String {
+        switch stage {
+        case .ocr: "识别"
+        case .parsing: "解析"
+        case .translating: "翻译"
         }
     }
 

@@ -8,9 +8,16 @@ typealias ReceiptItemNamesTranslating = (String, ParsedReceipt) async -> ParsedR
 @MainActor
 @Observable
 final class RecordViewModel {
+    enum ProcessingStage: Int, CaseIterable, Sendable {
+        case ocr
+        case parsing
+        case translating
+    }
+
     var selectedCurrency: Currency
     var isProcessing = false
     private(set) var processingStatusText: String?
+    private(set) var processingStage: ProcessingStage?
     var parsedReceipt: ParsedReceipt?
     var errorMessage: String?
     private(set) var pendingOCRLayout: OCRLayout?
@@ -51,12 +58,14 @@ final class RecordViewModel {
         let backgroundKeeper = BackgroundTaskKeeper(name: "receipt-parse")
         isProcessing = true
         processingStatusText = "正在识别小票文字…"
+        processingStage = .ocr
         errorMessage = nil
         parsedReceipt = nil
         pendingOCRLayout = nil
         defer {
             isProcessing = false
             processingStatusText = nil
+            processingStage = nil
             backgroundKeeper.end()
         }
 
@@ -80,6 +89,7 @@ final class RecordViewModel {
         defer {
             isProcessing = false
             processingStatusText = nil
+            processingStage = nil
             backgroundKeeper.end()
         }
 
@@ -109,8 +119,10 @@ final class RecordViewModel {
 
         do {
             processingStatusText = "正在解析项目和金额…"
+            processingStage = .parsing
             let receipt = try await deepSeekReceiptParser(apiKey, layout, selectedCurrency)
             processingStatusText = "正在翻译商品名…"
+            processingStage = .translating
             parsedReceipt = await receiptItemNamesTranslator(apiKey, receipt)
             pendingOCRLayout = nil
         } catch {
