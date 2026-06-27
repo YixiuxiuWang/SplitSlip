@@ -3,6 +3,41 @@ import XCTest
 import ReceiptSplitterCore
 
 final class LedgerViewModelTests: XCTestCase {
+    func testDeletePersonRemovesUnreferencedMember() throws {
+        let store = InMemoryLedgerStateStore()
+        let vm = LedgerViewModel(people: [], initialBalances: [:], storage: store)
+        let carol = try XCTUnwrap(vm.addPerson(name: "Carol"))
+
+        XCTAssertTrue(vm.canDeletePerson(id: carol.id))
+        XCTAssertTrue(vm.deletePerson(id: carol.id))
+        XCTAssertTrue(vm.people.isEmpty)
+        XCTAssertNil(vm.balances[carol.id])
+        XCTAssertEqual(store.savedSnapshot?.people.count, 0)
+    }
+
+    func testDeletePersonRejectedWhenReferencedByReceiptOrSettlement() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let vm = LedgerViewModel(selfPerson: me, people: [alice], initialBalances: [:])
+        let receiptId = UUID()
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "X", quantity: 1, amountMinor: 500, sourceLineReference: nil)
+        vm.recordReceipt(
+            Self.receipt(id: receiptId, merchantName: "A", currency: .usd, payerPersonId: me.id, totalMinor: 500),
+            items: [item],
+            shares: [ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 500, isManualOverride: false)]
+        )
+
+        // Alice now owes on a receipt — she can't be deleted.
+        XCTAssertFalse(vm.canDeletePerson(id: alice.id))
+        XCTAssertFalse(vm.deletePerson(id: alice.id))
+        XCTAssertEqual(vm.people.map(\.id), [alice.id])
+
+        // Even after settling to zero balance, the history still references her.
+        _ = vm.recordSettlement(person: alice, currency: .usd, amountMinor: 500)
+        XCTAssertEqual(vm.balances[alice.id]?.usd, 0)
+        XCTAssertFalse(vm.canDeletePerson(id: alice.id), "有历史引用的成员即使余额归零也不能删")
+    }
+
     func testRecordSettlementForPositiveBalanceCreatesIncomingPaymentAndReducesBalance() {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")

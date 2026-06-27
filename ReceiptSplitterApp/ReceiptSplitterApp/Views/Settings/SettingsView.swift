@@ -52,9 +52,16 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.success, trigger: saveSuccessCount)
             .sheet(item: $editingPerson) { person in
-                EditPersonSheet(person: person) { name, themeColorHex in
-                    ledgerViewModel?.updatePerson(id: person.id, name: name, themeColorHex: themeColorHex) ?? false
-                }
+                EditPersonSheet(
+                    person: person,
+                    canDelete: ledgerViewModel?.canDeletePerson(id: person.id) ?? false,
+                    onSave: { name, themeColorHex in
+                        ledgerViewModel?.updatePerson(id: person.id, name: name, themeColorHex: themeColorHex) ?? false
+                    },
+                    onDelete: {
+                        ledgerViewModel?.deletePerson(id: person.id) ?? false
+                    }
+                )
             }
             .sheet(isPresented: $showAddPerson) {
                 AddPersonSheet { name, themeColorHex in
@@ -509,14 +516,24 @@ private struct LedgerBackupFile: Identifiable {
 private struct EditPersonSheet: View {
     @Environment(\.dismiss) private var dismiss
     let person: Person
+    let canDelete: Bool
     let onSave: (String, String) -> Bool
+    let onDelete: () -> Bool
 
     @State private var name: String
     @State private var selectedColorHex: String
+    @State private var showDeleteConfirm = false
 
-    init(person: Person, onSave: @escaping (String, String) -> Bool) {
+    init(
+        person: Person,
+        canDelete: Bool,
+        onSave: @escaping (String, String) -> Bool,
+        onDelete: @escaping () -> Bool
+    ) {
         self.person = person
+        self.canDelete = canDelete
         self.onSave = onSave
+        self.onDelete = onDelete
         _name = State(initialValue: person.name)
         _selectedColorHex = State(initialValue: person.themeColorHex)
     }
@@ -559,6 +576,20 @@ private struct EditPersonSheet: View {
                     }
                     .padding(.vertical, 4)
                 }
+
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Text("删除成员")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(!canDelete)
+                } footer: {
+                    if !canDelete {
+                        Text("该成员已有账单或结清记录，无法删除")
+                    }
+                }
             }
             .navigationTitle("编辑成员")
             .navigationBarTitleDisplayMode(.inline)
@@ -577,6 +608,14 @@ private struct EditPersonSheet: View {
                     }
                     .disabled(!canSave)
                 }
+            }
+            .confirmationDialog("删除成员？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    if onDelete() { dismiss() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("仅删除这个成员本身，不影响任何账单。")
             }
         }
     }

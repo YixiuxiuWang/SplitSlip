@@ -182,6 +182,28 @@ final class LedgerViewModel {
         return true
     }
 
+    /// Whether a member can be safely removed: only when nothing in the ledger
+    /// references them (no receipt they paid, no item share, no settlement). This
+    /// limits deletion to mistakenly-added members and never orphans history.
+    func canDeletePerson(id personId: UUID) -> Bool {
+        guard people.contains(where: { $0.id == personId }) else { return false }
+        let isReferenced = receipts.contains { $0.payerPersonId == personId }
+            || itemShares.contains { $0.personId == personId }
+            || settlements.contains { $0.fromPersonId == personId || $0.toPersonId == personId }
+        return !isReferenced
+    }
+
+    @discardableResult
+    func deletePerson(id personId: UUID) -> Bool {
+        guard canDeletePerson(id: personId) else { return false }
+        people.removeAll { $0.id == personId }
+        balanceBasis[personId] = nil
+        balances[personId] = nil
+        rebuildActivityCache()
+        saveSnapshot()
+        return true
+    }
+
     @discardableResult
     func recordSettlement(person: Person, currency: Currency, amountMinor: Int, date: Date = .now) -> Settlement? {
         let currentBalanceMinor = balances[person.id]?.amount(for: currency) ?? 0
