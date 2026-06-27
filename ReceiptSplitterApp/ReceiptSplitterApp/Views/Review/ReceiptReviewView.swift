@@ -143,7 +143,7 @@ struct ReceiptReviewView: View {
                     set: { viewModel.parsedReceipt.category = $0 }
                 )) {
                     ForEach(ReceiptCategory.allCases, id: \.self) { category in
-                        Text("\(category.emoji) \(category.displayName)").tag(category)
+                        Label(category.displayName, systemImage: category.symbolName).tag(category)
                     }
                 }
                 .pickerStyle(.menu)

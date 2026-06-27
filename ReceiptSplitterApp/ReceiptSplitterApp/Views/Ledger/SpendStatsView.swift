@@ -244,7 +244,13 @@ struct SpendStatsView: View {
                 ForEach(categories) { entry in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("\(entry.category.emoji) \(entry.category.displayName)")
+                            Image(systemName: entry.category.symbolName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.primary)
+                                .frame(width: 24, height: 24)
+                                .background(AppTheme.chipTint)
+                                .clipShape(Circle())
+                            Text(entry.category.displayName)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                             Spacer()

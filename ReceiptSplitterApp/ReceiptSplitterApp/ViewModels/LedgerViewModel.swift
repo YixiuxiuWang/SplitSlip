@@ -847,15 +847,17 @@ extension ReceiptCategory {
         }
     }
 
-    var emoji: String {
+    /// SF Symbol for the category — a crisp, themeable vector glyph instead of an
+    /// emoji, adapting to tint, dark mode and Dynamic Type for free.
+    var symbolName: String {
         switch self {
-        case .dining: "🍽️"
-        case .groceries: "🛒"
-        case .transport: "🚗"
-        case .entertainment: "🎬"
-        case .home: "🏠"
-        case .health: "💊"
-        case .other: "🧾"
+        case .dining: "fork.knife"
+        case .groceries: "cart.fill"
+        case .transport: "car.fill"
+        case .entertainment: "film.fill"
+        case .home: "house.fill"
+        case .health: "cross.case.fill"
+        case .other: "tag.fill"
         }
     }
 
