@@ -55,7 +55,8 @@ final class ReceiptReviewViewModel {
             tipMinor: receipt.tipMinor,
             discountMinor: receipt.discountMinor,
             totalMinor: receipt.rawTotalMinor,
-            unassignedAmountLines: []
+            unassignedAmountLines: [],
+            category: receipt.category
         )
         self.itemRowIDs = items.map { _ in UUID() }
     }

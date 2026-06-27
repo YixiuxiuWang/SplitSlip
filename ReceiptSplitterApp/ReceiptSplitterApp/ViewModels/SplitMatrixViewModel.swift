@@ -40,7 +40,8 @@ final class SplitMatrixViewModel {
             discountMinor: parsedReceipt.discountMinor,
             rawOCRLayout: nil,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            category: parsedReceipt.category
         )
 
         self.receipt = receipt
@@ -87,7 +88,8 @@ final class SplitMatrixViewModel {
             discountMinor: parsedReceipt.discountMinor,
             rawOCRLayout: existingReceipt.rawOCRLayout,
             createdAt: existingReceipt.createdAt,
-            updatedAt: now
+            updatedAt: now,
+            category: parsedReceipt.category
         )
         let receiptItems = parsedReceipt.items.enumerated().map { index, item in
             ReceiptItem(

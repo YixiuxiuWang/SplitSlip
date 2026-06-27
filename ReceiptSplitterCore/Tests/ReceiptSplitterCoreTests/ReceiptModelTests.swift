@@ -22,4 +22,32 @@ final class ReceiptModelTests: XCTestCase {
         XCTAssertEqual(receipt.currency, .usd)
         XCTAssertEqual(receipt.payerPersonId, me.id)
     }
+
+    func testReceiptDecodesWithoutCategoryAsNilAndRoundTripsWithCategory() throws {
+        // A receipt JSON encoded before categories existed has no "category" key.
+        let legacyJSON = Data("""
+        {
+            "id": "00000000-0000-0000-0000-0000000000AA",
+            "merchantName": "Costco",
+            "date": 1000,
+            "currency": "USD",
+            "payerPersonId": "00000000-0000-0000-0000-0000000000BB",
+            "source": "manual",
+            "rawTotalMinor": 500,
+            "taxMinor": 0,
+            "tipMinor": 0,
+            "discountMinor": 0,
+            "createdAt": 1000,
+            "updatedAt": 1000
+        }
+        """.utf8)
+
+        let decoded = try JSONDecoder().decode(Receipt.self, from: legacyJSON)
+        XCTAssertNil(decoded.category, "缺少 category 的旧数据应解码为 nil")
+
+        var withCategory = decoded
+        withCategory.category = .dining
+        let reDecoded = try JSONDecoder().decode(Receipt.self, from: JSONEncoder().encode(withCategory))
+        XCTAssertEqual(reDecoded.category, .dining)
+    }
 }

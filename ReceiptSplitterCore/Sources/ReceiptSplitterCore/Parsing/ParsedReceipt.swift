@@ -10,8 +10,9 @@ public struct ParsedReceipt: Codable, Equatable, Sendable {
     public var discountMinor: Int
     public var totalMinor: Int
     public var unassignedAmountLines: [String]
+    public var category: ReceiptCategory?
 
-    public init(merchantName: String, dateISO8601: String, currency: Currency, items: [ParsedReceiptItem], taxMinor: Int, tipMinor: Int, discountMinor: Int, totalMinor: Int, unassignedAmountLines: [String]) {
+    public init(merchantName: String, dateISO8601: String, currency: Currency, items: [ParsedReceiptItem], taxMinor: Int, tipMinor: Int, discountMinor: Int, totalMinor: Int, unassignedAmountLines: [String], category: ReceiptCategory? = nil) {
         self.merchantName = merchantName
         self.dateISO8601 = dateISO8601
         self.currency = currency
@@ -21,6 +22,7 @@ public struct ParsedReceipt: Codable, Equatable, Sendable {
         self.discountMinor = discountMinor
         self.totalMinor = totalMinor
         self.unassignedAmountLines = unassignedAmountLines
+        self.category = category
     }
 }
 

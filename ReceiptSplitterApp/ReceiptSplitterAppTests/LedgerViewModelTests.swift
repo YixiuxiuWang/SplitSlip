@@ -515,6 +515,37 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(stats.averageMinor, 550)
     }
 
+    func testCategorySpendsAggregateMyShareByCategoryDefaultingToOther() {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        func receipt(_ id: UUID, _ name: String, category: ReceiptCategory?, total: Int) -> Receipt {
+            Receipt(
+                id: id, merchantName: name, date: Date(timeIntervalSince1970: 100), currency: .usd,
+                payerPersonId: me.id, source: .manual, rawTotalMinor: total, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+                rawOCRLayout: nil, createdAt: Date(timeIntervalSince1970: 100), updatedAt: Date(timeIntervalSince1970: 100),
+                category: category
+            )
+        }
+        let diningId = UUID(), groceriesId = UUID(), uncategorizedId = UUID()
+        let receipts = [
+            receipt(diningId, "Restaurant", category: .dining, total: 300),
+            receipt(groceriesId, "Costco", category: .groceries, total: 1000),
+            receipt(uncategorizedId, "Corner Store", category: nil, total: 200)
+        ]
+        let items = [
+            ReceiptItem(id: UUID(), receiptId: diningId, name: "面", quantity: 1, amountMinor: 300, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: groceriesId, name: "牛奶", quantity: 1, amountMinor: 1000, sourceLineReference: nil),
+            ReceiptItem(id: UUID(), receiptId: uncategorizedId, name: "水", quantity: 1, amountMinor: 200, sourceLineReference: nil)
+        ]
+        let shares = items.map { ItemShare(id: UUID(), receiptItemId: $0.id, personId: me.id, amountMinor: $0.amountMinor, isManualOverride: false) }
+        let vm = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:], receipts: receipts, receiptItems: items, itemShares: shares)
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 200))
+
+        let spends = vm.categorySpends(in: interval, currency: .usd)
+
+        XCTAssertEqual(spends.map(\.category), [.groceries, .dining, .other], "按金额倒序，未分类归为 其他")
+        XCTAssertEqual(spends.map(\.amountMinor), [1000, 300, 200])
+    }
+
     func testTopItemSpendsCountOnlyMyShares() {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")

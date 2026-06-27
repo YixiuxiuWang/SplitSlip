@@ -44,8 +44,9 @@ public struct Receipt: Codable, Identifiable, Hashable, Sendable {
     public var rawOCRLayout: OCRLayout?
     public var createdAt: Date
     public var updatedAt: Date
+    public var category: ReceiptCategory?
 
-    public init(id: UUID, merchantName: String, date: Date, currency: Currency, payerPersonId: UUID, source: ReceiptSource, rawTotalMinor: Int, taxMinor: Int, tipMinor: Int, discountMinor: Int, rawOCRLayout: OCRLayout?, createdAt: Date, updatedAt: Date) {
+    public init(id: UUID, merchantName: String, date: Date, currency: Currency, payerPersonId: UUID, source: ReceiptSource, rawTotalMinor: Int, taxMinor: Int, tipMinor: Int, discountMinor: Int, rawOCRLayout: OCRLayout?, createdAt: Date, updatedAt: Date, category: ReceiptCategory? = nil) {
         self.id = id
         self.merchantName = merchantName
         self.date = date
@@ -59,6 +60,7 @@ public struct Receipt: Codable, Identifiable, Hashable, Sendable {
         self.rawOCRLayout = rawOCRLayout
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.category = category
     }
 }
 

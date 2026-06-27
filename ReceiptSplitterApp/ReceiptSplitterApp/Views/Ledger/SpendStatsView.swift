@@ -40,6 +40,7 @@ struct SpendStatsView: View {
                     header
                     summaryCard
                     trendCard
+                    categoryCard
                     merchantCard
                     itemsCard
                 }
@@ -167,6 +168,42 @@ struct SpendStatsView: View {
             .frame(height: trendBarMaxHeight + 44, alignment: .bottom)
         }
         .appCard(cornerRadius: 24, padding: 22)
+    }
+
+    @ViewBuilder
+    private var categoryCard: some View {
+        let categories = viewModel.categorySpends(in: currentInterval, currency: selectedCurrency)
+        if !categories.isEmpty {
+            let maxAmount = max(categories.first?.amountMinor ?? 0, 1)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("分类排行")
+                    .font(.title3.weight(.bold))
+                ForEach(categories) { entry in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("\(entry.category.emoji) \(entry.category.displayName)")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(Money(minorUnits: entry.amountMinor, currency: selectedCurrency).displayString)
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        GeometryReader { proxy in
+                            Capsule()
+                                .fill(AppTheme.chipTint)
+                                .overlay(alignment: .leading) {
+                                    Capsule()
+                                        .fill(AppTheme.primary.opacity(0.8))
+                                        .frame(width: proxy.size.width * CGFloat(entry.amountMinor) / CGFloat(maxAmount))
+                                }
+                        }
+                        .frame(height: 6)
+                    }
+                }
+            }
+            .appCard(cornerRadius: 24, padding: 22)
+        }
     }
 
     @ViewBuilder

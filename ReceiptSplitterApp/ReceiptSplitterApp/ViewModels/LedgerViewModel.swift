@@ -48,6 +48,13 @@ struct ItemSpend: Identifiable, Equatable, Sendable {
     var id: String { name }
 }
 
+struct CategorySpend: Identifiable, Equatable, Sendable {
+    let category: ReceiptCategory
+    let amountMinor: Int
+
+    var id: String { category.rawValue }
+}
+
 struct LedgerActivity: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case receipt
@@ -267,6 +274,20 @@ final class LedgerViewModel {
         return true
     }
 
+    /// All receipts matching a merchant-name query and an optional currency,
+    /// sorted newest first (by receipt date, then insertion). Powers the
+    /// searchable "所有账单" list.
+    func receipts(matching query: String, currency: Currency?) -> [Receipt] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return receipts
+            .filter { currency == nil || $0.currency == currency }
+            .filter { trimmed.isEmpty || $0.merchantName.localizedCaseInsensitiveContains(trimmed) }
+            .sorted { lhs, rhs in
+                if lhs.date != rhs.date { return lhs.date > rhs.date }
+                return lhs.createdAt > rhs.createdAt
+            }
+    }
+
     var thisWeekSpend: CurrencyBalanceTotals {
         mySpendTotals(in: Self.naturalWeekInterval(containing: .now))
     }
@@ -334,6 +355,23 @@ final class LedgerViewModel {
             }
             .prefix(limit)
             .map { $0 }
+    }
+
+    /// My spend grouped by receipt category within an interval/currency, biggest
+    /// first. Receipts with no category count as `.other`.
+    func categorySpends(in interval: DateInterval, currency: Currency) -> [CategorySpend] {
+        var totals: [ReceiptCategory: Int] = [:]
+        for receipt in receipts where receipt.currency == currency && Self.interval(interval, contains: receipt.date) {
+            let spendMinor = mySpend(for: receipt)
+            guard spendMinor > 0 else { continue }
+            totals[receipt.category ?? .other, default: 0] += spendMinor
+        }
+        return totals
+            .map { CategorySpend(category: $0.key, amountMinor: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.amountMinor != rhs.amountMinor { return lhs.amountMinor > rhs.amountMinor }
+                return lhs.category.sortOrder < rhs.category.sortOrder
+            }
     }
 
     static func recentNaturalWeeks(count: Int, containing date: Date = .now) -> [DateInterval] {
@@ -696,5 +734,36 @@ final class LedgerViewModel {
 
     private func saveSnapshot() {
         storage?.saveSnapshot(currentSnapshot)
+    }
+}
+
+extension ReceiptCategory {
+    var displayName: String {
+        switch self {
+        case .dining: "餐饮"
+        case .groceries: "生鲜日用"
+        case .transport: "交通"
+        case .entertainment: "娱乐"
+        case .home: "居家"
+        case .health: "医疗"
+        case .other: "其他"
+        }
+    }
+
+    var emoji: String {
+        switch self {
+        case .dining: "🍽️"
+        case .groceries: "🛒"
+        case .transport: "🚗"
+        case .entertainment: "🎬"
+        case .home: "🏠"
+        case .health: "💊"
+        case .other: "🧾"
+        }
+    }
+
+    /// Stable display order (matches declaration order), used to break ties.
+    var sortOrder: Int {
+        Self.allCases.firstIndex(of: self) ?? Self.allCases.count
     }
 }

@@ -126,6 +126,22 @@ struct ReceiptReviewView: View {
                 .tint(AppTheme.primary)
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                Text("分类")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.muted)
+                Picker("分类", selection: Binding(
+                    get: { viewModel.parsedReceipt.category ?? .other },
+                    set: { viewModel.parsedReceipt.category = $0 }
+                )) {
+                    ForEach(ReceiptCategory.allCases, id: \.self) { category in
+                        Text("\(category.emoji) \(category.displayName)").tag(category)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(AppTheme.primary)
+            }
+
             Divider()
                 .overlay(AppTheme.line)
 
