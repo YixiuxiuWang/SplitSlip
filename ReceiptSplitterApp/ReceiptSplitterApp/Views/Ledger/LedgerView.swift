@@ -230,8 +230,24 @@ struct LedgerView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("最近账单")
-                .font(.title3.weight(.bold))
+            HStack {
+                Text("最近账单")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                if !viewModel.receipts.isEmpty {
+                    NavigationLink {
+                        AllReceiptsView(viewModel: viewModel)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("全部 \(viewModel.receipts.count)")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.primary)
+                    }
+                }
+            }
 
             if viewModel.receipts.isEmpty {
                 HStack(spacing: 14) {
@@ -248,39 +264,49 @@ struct LedgerView: View {
                 }
                 .appCard(cornerRadius: 20, padding: 16)
             } else {
-                ForEach(Array(viewModel.receipts.prefix(6))) { receipt in
+                ForEach(viewModel.receipts(matching: "", currency: nil).prefix(6).map { $0 }) { receipt in
                     NavigationLink {
                         ReceiptDetailView(receipt: receipt, viewModel: viewModel)
                     } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                Circle()
-                                    .fill(AppTheme.chipTint)
-                                    .frame(width: 42, height: 42)
-                                Image(systemName: "doc.text")
-                                    .foregroundStyle(AppTheme.primary)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(receipt.merchantName)
-                                    .font(.headline)
-                                Text(Self.receiptDateFormatter.string(from: receipt.date))
-                                    .font(.subheadline)
-                                    .foregroundStyle(AppTheme.muted)
-                            }
-                            Spacer()
-                            Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
-                                .font(.headline.weight(.semibold))
-                                .monospacedDigit()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(AppTheme.quiet)
-                        }
-                        .appCard(cornerRadius: 20, padding: 16)
+                        ReceiptRowLabel(receipt: receipt)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
+    }
+}
+
+/// Shared row for a receipt in the recent list and the searchable all-receipts
+/// list: merchant, receipt date (UTC, matching the printed date), and total.
+private struct ReceiptRowLabel: View {
+    let receipt: Receipt
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(AppTheme.chipTint)
+                    .frame(width: 42, height: 42)
+                Image(systemName: "doc.text")
+                    .foregroundStyle(AppTheme.primary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(receipt.merchantName)
+                    .font(.headline)
+                Text(Self.receiptDateFormatter.string(from: receipt.date))
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+            }
+            Spacer()
+            Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.quiet)
+        }
+        .appCard(cornerRadius: 20, padding: 16)
     }
 
     // 收据日期按 UTC 午夜存储，展示也用 UTC，保证显示日期与小票上印的一致
@@ -293,6 +319,74 @@ struct LedgerView: View {
         formatter.timeStyle = .none
         return formatter
     }()
+}
+
+/// Searchable, currency-filterable list of every receipt, newest first.
+private struct AllReceiptsView: View {
+    let viewModel: LedgerViewModel
+    @State private var searchText = ""
+    @State private var currencyFilter: CurrencyFilter = .all
+
+    private enum CurrencyFilter: Hashable, CaseIterable {
+        case all, usd, rmb
+
+        var title: String {
+            switch self {
+            case .all: "全部"
+            case .usd: "USD"
+            case .rmb: "RMB"
+            }
+        }
+
+        var currency: Currency? {
+            switch self {
+            case .all: nil
+            case .usd: .usd
+            case .rmb: .rmb
+            }
+        }
+    }
+
+    private var filteredReceipts: [Receipt] {
+        viewModel.receipts(matching: searchText, currency: currencyFilter.currency)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                Picker("币种", selection: $currencyFilter) {
+                    ForEach(CurrencyFilter.allCases, id: \.self) { filter in
+                        Text(filter.title).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                if filteredReceipts.isEmpty {
+                    ContentUnavailableView(
+                        "没有匹配的账单",
+                        systemImage: "doc.text.magnifyingglass",
+                        description: Text("换个商家名或币种再试试")
+                    )
+                    .padding(.top, 40)
+                } else {
+                    ForEach(filteredReceipts) { receipt in
+                        NavigationLink {
+                            ReceiptDetailView(receipt: receipt, viewModel: viewModel)
+                        } label: {
+                            ReceiptRowLabel(receipt: receipt)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .appScreenBackground()
+        .navigationTitle("所有账单")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: "搜索商家")
+    }
 }
 
 private struct LedgerExportFile: Identifiable {
