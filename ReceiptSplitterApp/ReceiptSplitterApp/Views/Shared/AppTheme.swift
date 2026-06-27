@@ -120,34 +120,64 @@ struct AppScreenBackground: ViewModifier {
     }
 }
 
-/// Two soft, low-opacity wave bands across the top of every screen for gentle
-/// layered depth under the white content cards. Purely decorative.
+/// Soft, low-opacity theme-color wave bands framing the top and bottom of every
+/// screen, each offset in phase so they weave together. Smaller bands top and
+/// bottom keep the middle calm. Purely decorative depth under the content cards.
 struct AppBackground: View {
+    private struct Wave {
+        let color: Color
+        let baseline: CGFloat
+        let amplitude: CGFloat
+        let phase: CGFloat
+        let opacity: Double
+    }
+
+    // Drawn back-to-front: earlier entries sit behind later ones.
+    private let topWaves: [Wave] = [
+        Wave(color: Color(hex: AppTheme.benHex), baseline: 0.20, amplitude: 0.034, phase: 0.80, opacity: 0.13),
+        Wave(color: Color(hex: AppTheme.alexHex), baseline: 0.155, amplitude: 0.038, phase: 0.20, opacity: 0.14),
+        Wave(color: Color(hex: AppTheme.selfHex), baseline: 0.11, amplitude: 0.040, phase: 0.60, opacity: 0.15)
+    ]
+    private let bottomWaves: [Wave] = [
+        Wave(color: Color(hex: AppTheme.warmHex), baseline: 0.17, amplitude: 0.034, phase: 0.30, opacity: 0.12),
+        Wave(color: Color(hex: AppTheme.miaHex), baseline: 0.12, amplitude: 0.038, phase: 0.70, opacity: 0.13)
+    ]
+
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             AppTheme.background
-            TopWaveBand(baselineRatio: 0.16, amplitudeRatio: 0.028, phase: 0.0)
-                .fill(Color(hex: AppTheme.alexHex).opacity(0.14))
-            TopWaveBand(baselineRatio: 0.115, amplitudeRatio: 0.032, phase: 0.55)
-                .fill(AppTheme.primary.opacity(0.17))
+            ForEach(0..<topWaves.count, id: \.self) { index in
+                let wave = topWaves[index]
+                WaveBand(edge: .top, baselineRatio: wave.baseline, amplitudeRatio: wave.amplitude, phase: wave.phase)
+                    .fill(wave.color.opacity(wave.opacity))
+            }
+            ForEach(0..<bottomWaves.count, id: \.self) { index in
+                let wave = bottomWaves[index]
+                WaveBand(edge: .bottom, baselineRatio: wave.baseline, amplitudeRatio: wave.amplitude, phase: wave.phase)
+                    .fill(wave.color.opacity(wave.opacity))
+            }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 }
 
-/// A band filling from the top edge down to a single gentle sine curve.
-private struct TopWaveBand: Shape {
+/// A band filling from one edge (top or bottom) to a single gentle sine curve.
+private struct WaveBand: Shape {
+    enum Edge { case top, bottom }
+
+    var edge: Edge
     var baselineRatio: CGFloat
     var amplitudeRatio: CGFloat
     var phase: CGFloat
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let baseline = rect.height * baselineRatio
         let amplitude = rect.height * amplitudeRatio
         let steps = 48
-        path.move(to: CGPoint(x: 0, y: 0))
+        let baseline = edge == .top ? rect.height * baselineRatio : rect.height * (1 - baselineRatio)
+        let edgeY: CGFloat = edge == .top ? 0 : rect.height
+        path.move(to: CGPoint(x: 0, y: edgeY))
         path.addLine(to: CGPoint(x: 0, y: baseline))
         for step in 0...steps {
             let t = CGFloat(step) / CGFloat(steps)
@@ -155,7 +185,7 @@ private struct TopWaveBand: Shape {
             let y = baseline + sin((t + phase) * 2 * .pi) * amplitude
             path.addLine(to: CGPoint(x: x, y: y))
         }
-        path.addLine(to: CGPoint(x: rect.width, y: 0))
+        path.addLine(to: CGPoint(x: rect.width, y: edgeY))
         path.closeSubpath()
         return path
     }
