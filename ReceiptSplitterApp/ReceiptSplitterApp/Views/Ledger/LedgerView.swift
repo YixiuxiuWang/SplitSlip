@@ -15,6 +15,7 @@ struct LedgerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     header
+                    settlementCTA
                     peopleSection
                     recentSection
                 }
@@ -108,6 +109,38 @@ struct LedgerView: View {
             exportedLedgerFile = LedgerExportFile(url: url)
         } catch {
             exportErrorMessage = "无法生成 Excel 文件，请稍后再试"
+        }
+    }
+
+    @ViewBuilder
+    private var settlementCTA: some View {
+        if !viewModel.outstandingPeople.isEmpty {
+            NavigationLink {
+                SettlementOverviewView(viewModel: viewModel)
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.chipTint)
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "arrow.left.arrow.right")
+                            .foregroundStyle(AppTheme.primary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("结算总览")
+                            .font(.headline)
+                        Text("\(viewModel.outstandingPeople.count) 人待结清")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.quiet)
+                }
+                .appCard(cornerRadius: 20, padding: 16)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -386,6 +419,129 @@ private struct AllReceiptsView: View {
         .navigationTitle("所有账单")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "搜索商家")
+    }
+}
+
+/// One-screen summary of every outstanding balance with a batch "全部结清".
+private struct SettlementOverviewView: View {
+    let viewModel: LedgerViewModel
+    @State private var showSettleAllConfirm = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if viewModel.outstandingPeople.isEmpty {
+                    ContentUnavailableView(
+                        "没有待结清",
+                        systemImage: "checkmark.seal",
+                        description: Text("所有人的账都已结清")
+                    )
+                    .padding(.top, 60)
+                } else {
+                    totalsCard
+                    ForEach(viewModel.outstandingPeople) { person in
+                        NavigationLink {
+                            PersonDetailView(person: person, viewModel: viewModel)
+                        } label: {
+                            outstandingRow(person)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    settleAllButton
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .appScreenBackground()
+        .navigationTitle("结算总览")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("全部结清？", isPresented: $showSettleAllConfirm, titleVisibility: .visible) {
+            Button("全部结清", role: .destructive) {
+                withAnimation(.snappy(duration: 0.3)) { _ = viewModel.settleAllBalances() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会为每个人每个币种各记一笔全额结清，余额清零。")
+        }
+    }
+
+    private var totalsCard: some View {
+        VStack(spacing: 12) {
+            ForEach(Currency.allCases, id: \.self) { currency in
+                let totals = viewModel.outstandingTotal(for: currency)
+                if totals.theyOweMe != 0 || totals.iOwe != 0 {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(currency.rawValue)
+                            .font(.subheadline.weight(.bold))
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 3) {
+                            if totals.theyOweMe != 0 {
+                                Text("欠我 \(Money(minorUnits: totals.theyOweMe, currency: currency).displayString)")
+                                    .foregroundStyle(AppTheme.primary)
+                            }
+                            if totals.iOwe != 0 {
+                                Text("我欠 \(Money(minorUnits: totals.iOwe, currency: currency).displayString)")
+                                    .foregroundStyle(AppTheme.negative)
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .appCard(cornerRadius: 24, padding: 18)
+    }
+
+    private func outstandingRow(_ person: Person) -> some View {
+        let totals = viewModel.balances[person.id] ?? .zero
+        return HStack(spacing: 14) {
+            Circle()
+                .fill(Color(hex: person.themeColorHex))
+                .frame(width: 46, height: 46)
+                .overlay {
+                    Text(String(person.name.prefix(1)))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+            Text(person.name)
+                .font(.headline)
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                if totals.usd != 0 { signedAmount(totals.usd, currency: .usd) }
+                if totals.rmb != 0 { signedAmount(totals.rmb, currency: .rmb) }
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.quiet)
+        }
+        .appCard(cornerRadius: 20, padding: 16)
+    }
+
+    private func signedAmount(_ minorUnits: Int, currency: Currency) -> some View {
+        let money = Money(minorUnits: abs(minorUnits), currency: currency).displayString
+        let prefix = minorUnits > 0 ? "+" : (minorUnits < 0 ? "-" : "")
+        return Text("\(currency.rawValue) \(prefix)\(money)")
+            .font(.subheadline.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(AppTheme.amountColor(minorUnits: minorUnits))
+    }
+
+    private var settleAllButton: some View {
+        Button {
+            showSettleAllConfirm = true
+        } label: {
+            Label("全部结清", systemImage: "checkmark.circle.fill")
+                .font(.headline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(AppTheme.primary)
+                .foregroundStyle(.white)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
     }
 }
 

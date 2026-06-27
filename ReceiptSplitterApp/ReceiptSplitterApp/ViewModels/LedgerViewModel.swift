@@ -248,6 +248,75 @@ final class LedgerViewModel {
         return true
     }
 
+    /// People who still have a nonzero balance in either currency, largest
+    /// combined magnitude first — the working set of the settlement overview.
+    var outstandingPeople: [Person] {
+        people
+            .filter { person in
+                let totals = balances[person.id] ?? .zero
+                return totals.usd != 0 || totals.rmb != 0
+            }
+            .sorted { lhs, rhs in
+                let lhsMagnitude = combinedMagnitude(for: lhs)
+                let rhsMagnitude = combinedMagnitude(for: rhs)
+                if lhsMagnitude != rhsMagnitude { return lhsMagnitude > rhsMagnitude }
+                return lhs.createdAt < rhs.createdAt
+            }
+    }
+
+    /// Totals across everyone for one currency: how much is owed to me and how
+    /// much I owe, for the overview headline.
+    func outstandingTotal(for currency: Currency) -> (theyOweMe: Int, iOwe: Int) {
+        var theyOweMe = 0
+        var iOwe = 0
+        for person in people {
+            let amount = balances[person.id]?.amount(for: currency) ?? 0
+            if amount > 0 {
+                theyOweMe += amount
+            } else if amount < 0 {
+                iOwe += SettlementViewModel.absoluteMinorUnits(amount)
+            }
+        }
+        return (theyOweMe, iOwe)
+    }
+
+    /// Records a full settlement for every person/currency with a nonzero
+    /// balance in one batch (single recalculation + save), zeroing all balances.
+    /// Returns the number of settlements created.
+    @discardableResult
+    func settleAllBalances() -> Int {
+        var created = 0
+        for person in people {
+            let totals = balances[person.id] ?? .zero
+            for currency in Currency.allCases {
+                let amount = totals.amount(for: currency)
+                guard amount != 0 else { continue }
+                settlements.append(
+                    Settlement(
+                        id: UUID(),
+                        fromPersonId: amount > 0 ? person.id : selfPerson.id,
+                        toPersonId: amount > 0 ? selfPerson.id : person.id,
+                        currency: currency,
+                        amountMinor: SettlementViewModel.absoluteMinorUnits(amount),
+                        date: .now,
+                        note: nil,
+                        createdAt: .now
+                    )
+                )
+                created += 1
+            }
+        }
+        guard created > 0 else { return 0 }
+        recalculateBalances()
+        saveSnapshot()
+        return created
+    }
+
+    private func combinedMagnitude(for person: Person) -> Int {
+        let totals = balances[person.id] ?? .zero
+        return SettlementViewModel.absoluteMinorUnits(totals.usd) + SettlementViewModel.absoluteMinorUnits(totals.rmb)
+    }
+
     func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
         receipts.append(receipt)
         receiptItems.append(contentsOf: items)

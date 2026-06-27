@@ -72,6 +72,51 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(vm.balances[bob.id]?.usd, -700)
     }
 
+    func testSettleAllBalancesZeroesEveryoneInOneBatch() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let bob = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!, name: "Bob")
+        let carol = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!, name: "Carol")
+        let store = InMemoryLedgerStateStore()
+        let vm = LedgerViewModel(
+            selfPerson: me,
+            people: [alice, bob, carol],
+            initialBalances: [
+                alice.id: .init(usd: 1200, rmb: 0),
+                bob.id: .init(usd: -500, rmb: 0),
+                carol.id: .init(usd: 0, rmb: 300)
+            ],
+            storage: store
+        )
+
+        // Outstanding sorted by magnitude: Alice 1200, Bob 500, Carol 300.
+        XCTAssertEqual(vm.outstandingPeople.map(\.id), [alice.id, bob.id, carol.id])
+
+        let created = vm.settleAllBalances()
+
+        XCTAssertEqual(created, 3, "三笔非零余额各记一笔结清")
+        XCTAssertEqual(vm.balances[alice.id], .zero)
+        XCTAssertEqual(vm.balances[bob.id], .zero)
+        XCTAssertEqual(vm.balances[carol.id], .zero)
+        XCTAssertTrue(vm.outstandingPeople.isEmpty)
+        XCTAssertEqual(store.savedSnapshot?.settlements.count, 3)
+        // Direction: Alice owed me -> she pays me; Bob I owed -> I pay him.
+        let aliceSettlement = try XCTUnwrap(vm.settlements.first { $0.currency == .usd && $0.amountMinor == 1200 })
+        XCTAssertEqual(aliceSettlement.fromPersonId, alice.id)
+        XCTAssertEqual(aliceSettlement.toPersonId, me.id)
+        let bobSettlement = try XCTUnwrap(vm.settlements.first { $0.currency == .usd && $0.amountMinor == 500 })
+        XCTAssertEqual(bobSettlement.fromPersonId, me.id)
+        XCTAssertEqual(bobSettlement.toPersonId, bob.id)
+    }
+
+    func testSettleAllBalancesWithNothingOutstandingDoesNothing() {
+        let store = InMemoryLedgerStateStore()
+        let vm = LedgerViewModel(people: [], initialBalances: [:], storage: store)
+
+        XCTAssertEqual(vm.settleAllBalances(), 0)
+        XCTAssertNil(store.savedSnapshot, "无待结清时不应写入")
+    }
+
     func testDeleteSettlementRestoresBalanceAndPersists() throws {
         let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
         let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
