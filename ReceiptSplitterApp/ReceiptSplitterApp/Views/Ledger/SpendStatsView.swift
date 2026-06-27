@@ -39,12 +39,16 @@ struct SpendStatsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     header
-                    summaryCard
-                    budgetCard
-                    trendCard
-                    categoryCard
-                    merchantCard
-                    itemsCard
+                    if viewModel.receipts.isEmpty {
+                        emptyState
+                    } else {
+                        summaryCard
+                        budgetCard
+                        trendCard
+                        categoryCard
+                        merchantCard
+                        itemsCard
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 20)
@@ -75,6 +79,15 @@ struct SpendStatsView: View {
                 .frame(width: 110)
             }
         }
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView(
+            "还没有花费数据",
+            systemImage: "chart.pie",
+            description: Text("记几笔账后，这里会显示花费、趋势和排行")
+        )
+        .padding(.top, 40)
     }
 
     private var summaryCard: some View {

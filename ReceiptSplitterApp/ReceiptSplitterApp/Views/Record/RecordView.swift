@@ -14,6 +14,7 @@ struct RecordView: View {
     @State private var showCamera = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingSource: ReceiptSource = .photo
+    @State private var apiKeyConfigured = true
 
     init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, onReceiptSaved: @escaping () -> Void) {
         self.ledgerViewModel = ledgerViewModel
@@ -53,7 +54,11 @@ struct RecordView: View {
                     }
 
                     statusContent
-                    draftEntry
+                    if showsOnboarding {
+                        onboardingCard
+                    } else {
+                        draftEntry
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 20)
@@ -61,6 +66,9 @@ struct RecordView: View {
             }
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                apiKeyConfigured = ((try? KeychainAPIKeyStore().loadAPIKey()) ?? nil)?.isEmpty == false
+            }
             .navigationDestination(isPresented: $showManualEntry) {
                 ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: handleReceiptSaved)
             }
@@ -188,6 +196,62 @@ struct RecordView: View {
         case .ocr: "识别"
         case .parsing: "解析"
         case .translating: "翻译"
+        }
+    }
+
+    /// First-run only: no receipts yet and nothing in flight.
+    private var showsOnboarding: Bool {
+        ledgerViewModel.receipts.isEmpty
+            && viewModel.parsedReceipt == nil
+            && !viewModel.isProcessing
+            && !viewModel.canRetryParse
+    }
+
+    private var onboardingCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("三步开始记账")
+                .font(.headline)
+            onboardingStep(
+                index: 1,
+                text: "在「设置」填入 DeepSeek API Key（拍照解析需要）",
+                done: apiKeyConfigured
+            )
+            onboardingStep(
+                index: 2,
+                text: "拍照、上传或手动，记下第一张小票",
+                done: false
+            )
+            onboardingStep(
+                index: 3,
+                text: "选参与人，按项目自动分账",
+                done: false
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCard(cornerRadius: 22, padding: 18)
+    }
+
+    private func onboardingStep(index: Int, text: String, done: Bool) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(done ? AppTheme.primary : AppTheme.chipTint)
+                    .frame(width: 26, height: 26)
+                if done {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                } else {
+                    Text("\(index)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.primary)
+                }
+            }
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
     }
 
