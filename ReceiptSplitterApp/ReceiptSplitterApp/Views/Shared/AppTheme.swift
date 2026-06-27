@@ -115,8 +115,49 @@ struct AppCardModifier: ViewModifier {
 struct AppScreenBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(AppTheme.background.ignoresSafeArea())
+            .background(AppBackground())
             .foregroundStyle(AppTheme.ink)
+    }
+}
+
+/// Two soft, low-opacity wave bands across the top of every screen for gentle
+/// layered depth under the white content cards. Purely decorative.
+struct AppBackground: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            AppTheme.background
+            TopWaveBand(baselineRatio: 0.16, amplitudeRatio: 0.028, phase: 0.0)
+                .fill(Color(hex: AppTheme.alexHex).opacity(0.14))
+            TopWaveBand(baselineRatio: 0.115, amplitudeRatio: 0.032, phase: 0.55)
+                .fill(AppTheme.primary.opacity(0.17))
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+/// A band filling from the top edge down to a single gentle sine curve.
+private struct TopWaveBand: Shape {
+    var baselineRatio: CGFloat
+    var amplitudeRatio: CGFloat
+    var phase: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let baseline = rect.height * baselineRatio
+        let amplitude = rect.height * amplitudeRatio
+        let steps = 48
+        path.move(to: CGPoint(x: 0, y: 0))
+        path.addLine(to: CGPoint(x: 0, y: baseline))
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            let x = rect.width * t
+            let y = baseline + sin((t + phase) * 2 * .pi) * amplitude
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        path.addLine(to: CGPoint(x: rect.width, y: 0))
+        path.closeSubpath()
+        return path
     }
 }
 
