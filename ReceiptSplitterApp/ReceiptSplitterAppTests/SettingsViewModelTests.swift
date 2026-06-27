@@ -123,6 +123,38 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertNil(settingsStore.storedDefaultPayerId)
     }
 
+    func testMonthlyBudgetLoadsAndPersistsPerCurrency() {
+        let settingsStore = InMemoryAppSettingsStore(budgets: [.usd: 50000])
+        let vm = SettingsViewModel(apiKeyStore: InMemoryAPIKeyStore(), settingsStore: settingsStore)
+
+        XCTAssertEqual(vm.monthlyBudgetMinor(for: .usd), 50000)
+        XCTAssertNil(vm.monthlyBudgetMinor(for: .rmb))
+
+        vm.updateMonthlyBudget(120000, for: .rmb)
+        XCTAssertEqual(vm.monthlyBudgetMinor(for: .rmb), 120000)
+        XCTAssertEqual(settingsStore.storedBudgets[.rmb], 120000)
+
+        vm.updateMonthlyBudget(nil, for: .usd)
+        XCTAssertNil(vm.monthlyBudgetMinor(for: .usd))
+        XCTAssertNil(settingsStore.storedBudgets[.usd])
+    }
+
+    func testUserDefaultsStorePersistsAndClearsMonthlyBudget() {
+        let suiteName = "settings-budget-tests-\(UUID().uuidString)"
+        let userDefaults = UserDefaults(suiteName: suiteName)!
+        defer { userDefaults.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsAppSettingsStore(userDefaults: userDefaults)
+
+        XCTAssertNil(store.loadMonthlyBudgetMinor(for: .usd))
+
+        store.saveMonthlyBudgetMinor(50000, for: .usd)
+        XCTAssertEqual(store.loadMonthlyBudgetMinor(for: .usd), 50000)
+        XCTAssertNil(store.loadMonthlyBudgetMinor(for: .rmb), "币种间相互独立")
+
+        store.saveMonthlyBudgetMinor(0, for: .usd)
+        XCTAssertNil(store.loadMonthlyBudgetMinor(for: .usd), "0 视为清除预算")
+    }
+
     func testUserDefaultsStorePersistsAndClearsDefaultPayerId() {
         let suiteName = "settings-tests-\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName)!
@@ -150,10 +182,12 @@ private final class InMemoryAppSettingsStore: AppSettingsStoring {
     private var storedDefaultCurrency: Currency
     private(set) var savedDefaultCurrency: Currency?
     private(set) var storedDefaultPayerId: UUID?
+    private(set) var storedBudgets: [Currency: Int]
 
-    init(defaultCurrency: Currency = .usd, defaultPayerId: UUID? = nil) {
+    init(defaultCurrency: Currency = .usd, defaultPayerId: UUID? = nil, budgets: [Currency: Int] = [:]) {
         self.storedDefaultCurrency = defaultCurrency
         self.storedDefaultPayerId = defaultPayerId
+        self.storedBudgets = budgets
     }
 
     func loadDefaultCurrency() -> Currency {
@@ -171,6 +205,18 @@ private final class InMemoryAppSettingsStore: AppSettingsStoring {
 
     func saveDefaultPayerId(_ personId: UUID?) {
         storedDefaultPayerId = personId
+    }
+
+    func loadMonthlyBudgetMinor(for currency: Currency) -> Int? {
+        storedBudgets[currency]
+    }
+
+    func saveMonthlyBudgetMinor(_ minorUnits: Int?, for currency: Currency) {
+        if let minorUnits, minorUnits > 0 {
+            storedBudgets[currency] = minorUnits
+        } else {
+            storedBudgets[currency] = nil
+        }
     }
 }
 

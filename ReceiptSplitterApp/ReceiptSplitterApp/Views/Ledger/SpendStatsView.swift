@@ -3,6 +3,7 @@ import ReceiptSplitterCore
 
 struct SpendStatsView: View {
     let viewModel: LedgerViewModel
+    let settingsViewModel: SettingsViewModel
     @State private var selectedCurrency: Currency = .usd
     @State private var period: StatsPeriod = .week
     @ScaledMetric(relativeTo: .caption) private var trendBarMaxHeight: CGFloat = 96
@@ -39,6 +40,7 @@ struct SpendStatsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     summaryCard
+                    budgetCard
                     trendCard
                     categoryCard
                     merchantCard
@@ -168,6 +170,52 @@ struct SpendStatsView: View {
             .frame(height: trendBarMaxHeight + 44, alignment: .bottom)
         }
         .appCard(cornerRadius: 24, padding: 22)
+    }
+
+    @ViewBuilder
+    private var budgetCard: some View {
+        if period == .month,
+           let budgetMinor = settingsViewModel.monthlyBudgetMinor(for: selectedCurrency),
+           budgetMinor > 0 {
+            let spent = currentSpendMinor
+            let ratio = min(Double(spent) / Double(budgetMinor), 1)
+            let over = spent > budgetMinor
+            let remaining = budgetMinor - spent
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("本月预算")
+                        .font(.title3.weight(.bold))
+                    Spacer()
+                    Text(Money(minorUnits: budgetMinor, currency: selectedCurrency).displayString)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.muted)
+                        .monospacedDigit()
+                }
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(AppTheme.chipTint)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(over ? AppTheme.negative : AppTheme.primary)
+                                .frame(width: proxy.size.width * ratio)
+                        }
+                }
+                .frame(height: 8)
+                HStack {
+                    Text("已用 \(Money(minorUnits: spent, currency: selectedCurrency).displayString)")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.muted)
+                    Spacer()
+                    Text(over
+                         ? "超支 \(Money(minorUnits: spent - budgetMinor, currency: selectedCurrency).displayString)"
+                         : "结余 \(Money(minorUnits: remaining, currency: selectedCurrency).displayString)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(over ? AppTheme.negative : AppTheme.primary)
+                        .monospacedDigit()
+                }
+            }
+            .appCard(cornerRadius: 24, padding: 22)
+        }
     }
 
     @ViewBuilder

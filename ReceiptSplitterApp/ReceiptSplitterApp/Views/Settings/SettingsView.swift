@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var showBackupImporter = false
     @State private var backupErrorMessage: String?
     @State private var backupFeedback: String?
+    @State private var budgetTexts: [String: String] = [:]
     @FocusState private var apiKeyFieldFocused: Bool
     @ScaledMetric(relativeTo: .body) private var currencyPickerWidth: CGFloat = 150
 
@@ -42,6 +43,7 @@ struct SettingsView: View {
 
                     apiSection
                     preferencesSection
+                    budgetSection
                     membersSection
                     dataBackupSection
                     aboutFooter
@@ -50,6 +52,7 @@ struct SettingsView: View {
             }
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear { syncBudgetTexts() }
             .sensoryFeedback(.success, trigger: saveSuccessCount)
             .sheet(item: $editingPerson) { person in
                 EditPersonSheet(
@@ -344,6 +347,69 @@ struct SettingsView: View {
                 }
             }
             .appCard(cornerRadius: 24, padding: 20)
+        }
+    }
+
+    // MARK: - 月度预算
+
+    private var budgetSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                sectionIcon("target")
+                Text("月度预算")
+                    .font(.title3.weight(.bold))
+            }
+
+            Text("为每种货币设置每月花费目标，统计页「月」视图会显示进度。留空表示不限。")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 0) {
+                ForEach(Array(Currency.allCases.enumerated()), id: \.element) { index, currency in
+                    HStack {
+                        Text(currency.rawValue)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        TextField("不限", text: Binding(
+                            get: { budgetTexts[currency.rawValue] ?? "" },
+                            set: { newValue in
+                                budgetTexts[currency.rawValue] = newValue
+                                commitBudget(newValue, for: currency)
+                            }
+                        ))
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 120)
+                    }
+                    .padding(.vertical, 12)
+
+                    if index < Currency.allCases.count - 1 {
+                        Divider().overlay(AppTheme.lineSoft)
+                    }
+                }
+            }
+        }
+        .appCard(cornerRadius: 24, padding: 20)
+    }
+
+    private func syncBudgetTexts() {
+        for currency in Currency.allCases where budgetTexts[currency.rawValue] == nil {
+            if let minor = viewModel.monthlyBudgetMinor(for: currency) {
+                budgetTexts[currency.rawValue] = String(format: "%.2f", Double(minor) / 100)
+            } else {
+                budgetTexts[currency.rawValue] = ""
+            }
+        }
+    }
+
+    private func commitBudget(_ text: String, for currency: Currency) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
+        if trimmed.isEmpty {
+            viewModel.updateMonthlyBudget(nil, for: currency)
+        } else if let value = Double(trimmed), value >= 0 {
+            viewModel.updateMonthlyBudget(Int((value * 100).rounded()), for: currency)
         }
     }
 
