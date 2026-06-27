@@ -50,6 +50,17 @@ enum AppTheme {
     }
 }
 
+/// Signed money presentation shared across balance and activity rows so the
+/// "+/-" convention stays identical everywhere: "+12.00" / "-12.00" / "0.00".
+enum AmountFormatter {
+    static func signed(_ minorUnits: Int, currency: Currency) -> String {
+        let magnitude = Money(minorUnits: abs(minorUnits), currency: currency).displayString
+        if minorUnits > 0 { return "+\(magnitude)" }
+        if minorUnits < 0 { return "-\(magnitude)" }
+        return magnitude
+    }
+}
+
 struct CurrencySegmentedControl: View {
     @Binding var selection: Currency
     @ScaledMetric(relativeTo: .caption) private var segmentWidth: CGFloat = 54

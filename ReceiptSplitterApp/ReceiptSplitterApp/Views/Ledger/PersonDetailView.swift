@@ -165,15 +165,7 @@ struct PersonDetailView: View {
     }
 
     private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
-        let display = Money(minorUnits: abs(amountMinor), currency: currency).displayString
-        switch amountMinor {
-        case let amount where amount > 0:
-            return "+\(display)"
-        case let amount where amount < 0:
-            return "-\(display)"
-        default:
-            return display
-        }
+        AmountFormatter.signed(amountMinor, currency: currency)
     }
 
     private func startSettlement() {
@@ -330,15 +322,7 @@ private struct ActivityRowView: View {
     }
 
     private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
-        let display = Money(minorUnits: abs(amountMinor), currency: currency).displayString
-        switch amountMinor {
-        case let amount where amount > 0:
-            return "+\(display)"
-        case let amount where amount < 0:
-            return "-\(display)"
-        default:
-            return display
-        }
+        AmountFormatter.signed(amountMinor, currency: currency)
     }
 
     private static let dateFormatter: DateFormatter = {

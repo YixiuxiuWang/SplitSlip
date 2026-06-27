@@ -520,9 +520,7 @@ private struct SettlementOverviewView: View {
     }
 
     private func signedAmount(_ minorUnits: Int, currency: Currency) -> some View {
-        let money = Money(minorUnits: abs(minorUnits), currency: currency).displayString
-        let prefix = minorUnits > 0 ? "+" : (minorUnits < 0 ? "-" : "")
-        return Text("\(currency.rawValue) \(prefix)\(money)")
+        Text("\(currency.rawValue) \(AmountFormatter.signed(minorUnits, currency: currency))")
             .font(.subheadline.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(AppTheme.amountColor(minorUnits: minorUnits))

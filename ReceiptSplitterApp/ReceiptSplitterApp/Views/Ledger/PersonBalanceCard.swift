@@ -45,15 +45,7 @@ struct PersonBalanceCard: View {
     }
 
     private var displayAmount: String {
-        let money = Money(minorUnits: abs(selectedAmount), currency: selectedCurrency).displayString
-        switch selectedAmount {
-        case let amount where amount > 0:
-            return "+\(money)"
-        case let amount where amount < 0:
-            return "-\(money)"
-        default:
-            return money
-        }
+        AmountFormatter.signed(selectedAmount, currency: selectedCurrency)
     }
 
     private var balanceDescription: String {

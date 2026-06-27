@@ -115,6 +115,7 @@ struct SpendStatsView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.muted)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
             }
         }
@@ -166,6 +167,7 @@ struct SpendStatsView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(isCurrent ? AppTheme.ink : AppTheme.quiet)
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Capsule()
