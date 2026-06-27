@@ -227,6 +227,15 @@ final class LedgerViewModel {
         return settlement
     }
 
+    @discardableResult
+    func deleteSettlement(id settlementId: UUID) -> Bool {
+        guard settlements.contains(where: { $0.id == settlementId }) else { return false }
+        settlements.removeAll { $0.id == settlementId }
+        recalculateBalances()
+        saveSnapshot()
+        return true
+    }
+
     func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
         receipts.append(receipt)
         receiptItems.append(contentsOf: items)

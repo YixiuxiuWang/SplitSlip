@@ -8,6 +8,7 @@ struct PersonDetailView: View {
     @State private var showCurrencySelection = false
     @State private var selectedActivityCurrency: Currency = .usd
     @State private var selectedSettlementCurrency: Currency = .usd
+    @State private var pendingDeleteSettlementId: UUID?
 
     var body: some View {
         ScrollView {
@@ -51,6 +52,26 @@ struct PersonDetailView: View {
                 }
             )
         }
+        .confirmationDialog("删除这条结清记录？", isPresented: settlementDeleteBinding, titleVisibility: .visible) {
+            Button("删除结清", role: .destructive) {
+                if let id = pendingDeleteSettlementId {
+                    withAnimation(.snappy(duration: 0.3)) { _ = viewModel.deleteSettlement(id: id) }
+                }
+                pendingDeleteSettlementId = nil
+            }
+            Button("取消", role: .cancel) { pendingDeleteSettlementId = nil }
+        } message: {
+            Text("删除后这笔结清会撤销，余额相应恢复。")
+        }
+    }
+
+    private var settlementDeleteBinding: Binding<Bool> {
+        Binding(
+            get: { pendingDeleteSettlementId != nil },
+            set: { isPresented in
+                if !isPresented { pendingDeleteSettlementId = nil }
+            }
+        )
     }
 
     private var personHeader: some View {
@@ -100,6 +121,9 @@ struct PersonDetailView: View {
                         activity: activity,
                         breakdown: activity.kind == .receipt
                             ? viewModel.receiptBreakdown(receiptId: activity.id, person: person)
+                            : nil,
+                        onDelete: activity.kind == .settlement
+                            ? { pendingDeleteSettlementId = activity.id }
                             : nil
                     )
                 }
@@ -198,6 +222,7 @@ struct PersonDetailView: View {
 private struct ActivityRowView: View {
     let activity: LedgerActivity
     let breakdown: ReceiptBreakdownDisplay?
+    var onDelete: (() -> Void)?
     @State private var expanded = false
 
     private var canExpand: Bool {
@@ -206,7 +231,7 @@ private struct ActivityRowView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let card = VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -219,6 +244,16 @@ private struct ActivityRowView: View {
             }
         }
         .appCard(cornerRadius: 18, padding: 16)
+
+        if let onDelete {
+            card.contextMenu {
+                Button(role: .destructive, action: onDelete) {
+                    Label("删除结清记录", systemImage: "trash")
+                }
+            }
+        } else {
+            card
+        }
     }
 
     private var headerRow: some View {

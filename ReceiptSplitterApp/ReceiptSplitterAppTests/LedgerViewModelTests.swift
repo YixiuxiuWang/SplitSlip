@@ -72,6 +72,23 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(vm.balances[bob.id]?.usd, -700)
     }
 
+    func testDeleteSettlementRestoresBalanceAndPersists() throws {
+        let me = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "我", isSelf: true)
+        let alice = Self.person(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "Alice")
+        let store = InMemoryLedgerStateStore()
+        let vm = LedgerViewModel(selfPerson: me, people: [alice], initialBalances: [alice.id: .init(usd: 1200, rmb: 0)], storage: store)
+        let settlement = try XCTUnwrap(vm.recordSettlement(person: alice, currency: .usd, amountMinor: 500))
+        XCTAssertEqual(vm.balances[alice.id]?.usd, 700)
+
+        let didDelete = vm.deleteSettlement(id: settlement.id)
+
+        XCTAssertTrue(didDelete)
+        XCTAssertTrue(vm.settlements.isEmpty)
+        XCTAssertEqual(vm.balances[alice.id]?.usd, 1200, "删除结清后余额恢复")
+        XCTAssertEqual(store.savedSnapshot?.settlements, [])
+        XCTAssertFalse(vm.deleteSettlement(id: UUID()), "删除不存在的结清返回 false")
+    }
+
     func testAddPersonTrimsNameAndStartsWithZeroBalances() throws {
         let vm = LedgerViewModel(people: [], initialBalances: [:])
 
