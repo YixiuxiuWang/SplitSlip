@@ -7,13 +7,14 @@
 - SwiftUI iPhone 应用，数据全部保存在本机，无账号、无 iCloud。
 - USD 与 RMB 两套账本独立计算，互不抵消。
 - 本机 Vision OCR 识别后同行碎块自动拼合，DeepSeek 负责结构化解析。
-- 校对页可修正商家、日期、项目、税费、小费、优惠与总额，未归类金额行可转为项目或忽略。
+- 校对页可修正商家、日期、分类、项目、税费、小费、优惠与总额，未归类金额行可转为项目或忽略。
 - 解析失败时保留 OCR 结果，可在录入页直接重试；错误提示区分 key 失效、额度、限流、超时等原因。
 - 分账前先选参与人（默认仅自己），项目级分账矩阵支持均分、自定义金额与列级增删成员。
 - 税费、小费、优惠按项目责任比例分摊，舍入差额有确定归属规则。
-- 支持全额与部分结清，账单与结清历史按人按币种查看，账本可导出 Excel。
-- 统计页：自然周/自然月的我的花费、环比、近 6 期趋势、商家与常买商品排行（按小票消费日期）。
-- 设置页支持默认货币、默认付款人、成员管理与 DeepSeek 连通测试。
+- 支持全额与部分结清，可删除结清以撤销误操作；账单与结清历史按人按币种查看，账本可导出 Excel。
+- 全部账单有独立列表，可按商家搜索、按币种筛选，点进可编辑内容/分账或删除。
+- 统计页：自然周/自然月的我的花费、环比、近 6 期趋势，商家 / 常买商品 / 分类排行（按小票消费日期），月视图显示月度预算进度。
+- 设置页支持默认货币、默认付款人、月度预算、成员管理（增改删）、完整账本 JSON 导出/导入备份与 DeepSeek 连通测试。
 
 ## DeepSeek 解析管线
 
@@ -41,10 +42,10 @@ xcodebuild -project ReceiptSplitterApp/ReceiptSplitterApp.xcodeproj \
   -scheme ReceiptSplitterApp \
   -destination 'generic/platform=iOS Simulator' build
 
-# App 单元测试
+# App 单元测试（设备名需带 OS 以消歧义，否则可能空跑；也可用 'id=<模拟器 UDID>'）
 xcodebuild -project ReceiptSplitterApp/ReceiptSplitterApp.xcodeproj \
   -scheme ReceiptSplitterApp \
-  -destination 'platform=iOS Simulator,name=iPhone 16 Pro,OS=18.5' test
+  -destination 'platform=iOS Simulator,name=iPhone 15 Pro,OS=17.5' test
 ```
 
 ## 使用前提
