@@ -24,6 +24,173 @@ enum LedgerExcelExporter {
         return fileURL
     }
 
+    // MARK: - Per-person export
+
+    /// A single member's outstanding ledger: what they owe me (or I owe them),
+    /// broken down per receipt and per item, plus settlements between us.
+    static func makePersonWorkbookData(from viewModel: LedgerViewModel, person: Person) throws -> Data {
+        let entries = personReceiptEntries(from: viewModel, person: person)
+        let sheets = [
+            personSummarySheet(from: viewModel, person: person, entryCount: entries.count),
+            personReceiptSheet(from: viewModel, person: person, entries: entries),
+            personItemSheet(person: person, entries: entries),
+            personSettlementSheet(from: viewModel, person: person)
+        ]
+        return XLSXWorkbookBuilder(sheets: sheets).data()
+    }
+
+    static func writePersonWorkbook(
+        from viewModel: LedgerViewModel,
+        person: Person,
+        to directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+        let fileURL = directory.appendingPathComponent(personExportFileName(for: person))
+        let data = try makePersonWorkbookData(from: viewModel, person: person)
+        try data.write(to: fileURL, options: [.atomic])
+        return fileURL
+    }
+
+    private static func personReceiptEntries(
+        from viewModel: LedgerViewModel,
+        person: Person
+    ) -> [(receipt: Receipt, breakdown: ReceiptBreakdownDisplay)] {
+        viewModel.receipts
+            .sorted(by: receiptSort)
+            .compactMap { receipt in
+                guard let breakdown = viewModel.receiptBreakdown(receiptId: receipt.id, person: person) else { return nil }
+                return (receipt, breakdown)
+            }
+    }
+
+    private static func personSummarySheet(from viewModel: LedgerViewModel, person: Person, entryCount: Int) -> XLSXSheet {
+        let totals = viewModel.balances[person.id] ?? .zero
+        let settlementCount = viewModel.settlements.filter { involves(person, $0, selfId: viewModel.selfPerson.id) }.count
+        let rows: [[XLSXCell]] = [
+            [.text("项目"), .text("金额")],
+            [.text("成员"), .text(person.name)],
+            [.text("USD 未结（正=对方欠我，负=我欠对方）"), .money(totals.usd)],
+            [.text("RMB 未结（正=对方欠我，负=我欠对方）"), .money(totals.rmb)],
+            [.text("涉及账单笔数"), .text("\(entryCount)")],
+            [.text("结清记录笔数"), .text("\(settlementCount)")]
+        ]
+        return XLSXSheet(name: "汇总", rows: rows, columnWidths: [34, 14])
+    }
+
+    private static func personReceiptSheet(
+        from viewModel: LedgerViewModel,
+        person: Person,
+        entries: [(receipt: Receipt, breakdown: ReceiptBreakdownDisplay)]
+    ) -> XLSXSheet {
+        let peopleById = peopleById(in: viewModel)
+        var rows: [[XLSXCell]] = [[
+            .text("日期"),
+            .text("商家"),
+            .text("币种"),
+            .text("付款人"),
+            .text("商品小计"),
+            .text("税费/小费/折扣分摊"),
+            .text("本单净额"),
+            .text("方向")
+        ]]
+
+        for entry in entries {
+            let itemsSubtotal = entry.breakdown.lineItems.reduce(0) { $0 + $1.amountMinor }
+            rows.append([
+                .text(dateFormatter.string(from: entry.receipt.date)),
+                .text(entry.receipt.merchantName),
+                .text(entry.receipt.currency.rawValue),
+                .text(peopleById[entry.receipt.payerPersonId]?.name ?? "未知"),
+                .money(itemsSubtotal),
+                .money(entry.breakdown.adjustmentMinor),
+                .money(entry.breakdown.netMinor),
+                .text(direction(for: entry.breakdown.netMinor, person: person))
+            ])
+        }
+
+        return XLSXSheet(name: "账单", rows: rows, columnWidths: [13, 22, 9, 14, 12, 18, 12, 14])
+    }
+
+    private static func personItemSheet(
+        person: Person,
+        entries: [(receipt: Receipt, breakdown: ReceiptBreakdownDisplay)]
+    ) -> XLSXSheet {
+        var rows: [[XLSXCell]] = [[
+            .text("日期"),
+            .text("商家"),
+            .text("项目"),
+            .text("金额"),
+            .text("币种")
+        ]]
+
+        for entry in entries {
+            for line in entry.breakdown.lineItems {
+                rows.append([
+                    .text(dateFormatter.string(from: entry.receipt.date)),
+                    .text(entry.receipt.merchantName),
+                    .text(line.name),
+                    .money(line.amountMinor),
+                    .text(entry.receipt.currency.rawValue)
+                ])
+            }
+            if entry.breakdown.adjustmentMinor != 0 {
+                rows.append([
+                    .text(dateFormatter.string(from: entry.receipt.date)),
+                    .text(entry.receipt.merchantName),
+                    .text("税费/小费/折扣分摊"),
+                    .money(entry.breakdown.adjustmentMinor),
+                    .text(entry.receipt.currency.rawValue)
+                ])
+            }
+        }
+
+        return XLSXSheet(name: "项目明细", rows: rows, columnWidths: [13, 22, 26, 12, 9])
+    }
+
+    private static func personSettlementSheet(from viewModel: LedgerViewModel, person: Person) -> XLSXSheet {
+        let selfId = viewModel.selfPerson.id
+        var rows: [[XLSXCell]] = [[
+            .text("日期"),
+            .text("方向"),
+            .text("金额"),
+            .text("币种"),
+            .text("备注")
+        ]]
+
+        for settlement in viewModel.settlements.sorted(by: { $0.date < $1.date }) where involves(person, settlement, selfId: selfId) {
+            let direction = settlement.fromPersonId == person.id ? "\(person.name) 支付" : "我 支付"
+            rows.append([
+                .text(dateFormatter.string(from: settlement.date)),
+                .text(direction),
+                .money(settlement.amountMinor),
+                .text(settlement.currency.rawValue),
+                .text(settlement.note ?? "")
+            ])
+        }
+
+        return XLSXSheet(name: "结清记录", rows: rows, columnWidths: [13, 16, 12, 9, 22])
+    }
+
+    private static func involves(_ person: Person, _ settlement: Settlement, selfId: UUID) -> Bool {
+        (settlement.fromPersonId == person.id && settlement.toPersonId == selfId)
+            || (settlement.fromPersonId == selfId && settlement.toPersonId == person.id)
+    }
+
+    private static func direction(for netMinor: Int, person: Person) -> String {
+        if netMinor > 0 { return "\(person.name) 欠我" }
+        if netMinor < 0 { return "我欠 \(person.name)" }
+        return "—"
+    }
+
+    private static func personExportFileName(for person: Person) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let safeName = person.name.replacingOccurrences(of: "/", with: "-")
+        return "SplitSlip-\(safeName)-\(formatter.string(from: .now)).xlsx"
+    }
+
     private static func receiptSummarySheet(from viewModel: LedgerViewModel) -> XLSXSheet {
         let peopleById = peopleById(in: viewModel)
         var rows: [[XLSXCell]] = [[

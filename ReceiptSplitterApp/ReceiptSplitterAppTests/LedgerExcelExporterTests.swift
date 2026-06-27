@@ -90,6 +90,52 @@ final class LedgerExcelExporterTests: XCTestCase {
         assertContains("11.00", in: data)
     }
 
+    func testPersonWorkbookContainsOnlyThatPersonsOwingDetail() throws {
+        let selfPerson = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: date(year: 2026, month: 1, day: 1)
+        )
+        let alex = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+            name: "Alex", themeColorHex: "#5C96B1", isSelf: false, createdAt: date(year: 2026, month: 1, day: 2)
+        )
+        let bob = Person(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
+            name: "Bob", themeColorHex: "#D88090", isSelf: false, createdAt: date(year: 2026, month: 1, day: 3)
+        )
+        let receiptId = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
+        let alexItemId = UUID(uuidString: "00000000-0000-0000-0000-000000000201")!
+        let bobItemId = UUID(uuidString: "00000000-0000-0000-0000-000000000202")!
+        let receipt = Receipt(
+            id: receiptId, merchantName: "Hotpot", date: date(year: 2026, month: 5, day: 5), currency: .usd,
+            payerPersonId: selfPerson.id, source: .manual, rawTotalMinor: 3000, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+            rawOCRLayout: nil, createdAt: date(year: 2026, month: 5, day: 5), updatedAt: date(year: 2026, month: 5, day: 5)
+        )
+        let alexItem = ReceiptItem(id: alexItemId, receiptId: receiptId, name: "牛肉卷", quantity: 1, amountMinor: 2000, sourceLineReference: nil)
+        let bobItem = ReceiptItem(id: bobItemId, receiptId: receiptId, name: "虾滑", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let viewModel = LedgerViewModel(
+            selfPerson: selfPerson, people: [alex, bob], initialBalances: [:],
+            receipts: [receipt], receiptItems: [alexItem, bobItem],
+            itemShares: [
+                ItemShare(id: UUID(), receiptItemId: alexItemId, personId: alex.id, amountMinor: 2000, isManualOverride: false),
+                ItemShare(id: UUID(), receiptItemId: bobItemId, personId: bob.id, amountMinor: 1000, isManualOverride: false)
+            ]
+        )
+
+        let data = try LedgerExcelExporter.makePersonWorkbookData(from: viewModel, person: alex)
+
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        assertContains("汇总", in: data)
+        assertContains("账单", in: data)
+        assertContains("项目明细", in: data)
+        assertContains("Hotpot", in: data)
+        assertContains("牛肉卷", in: data)
+        assertContains("Alex 欠我", in: data)
+        assertContains("20.00", in: data)
+        let haystack = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(haystack.contains("虾滑"), "Bob 的项目不应出现在 Alex 的导出里")
+    }
+
     func testWritesWorkbookToXlsxFile() throws {
         let person = Person(
             id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,

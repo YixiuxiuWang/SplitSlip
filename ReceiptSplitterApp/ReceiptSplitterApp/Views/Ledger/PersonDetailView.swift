@@ -9,6 +9,8 @@ struct PersonDetailView: View {
     @State private var selectedActivityCurrency: Currency = .usd
     @State private var selectedSettlementCurrency: Currency = .usd
     @State private var pendingDeleteSettlementId: UUID?
+    @State private var exportedFile: PersonExportFile?
+    @State private var exportErrorMessage: String?
 
     var body: some View {
         ScrollView {
@@ -23,10 +25,19 @@ struct PersonDetailView: View {
         .navigationTitle(person.name)
         .sensoryFeedback(.success, trigger: viewModel.settlements.count)
         .toolbar {
-            Button("结清") {
-                startSettlement()
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    exportPerson()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("导出该成员账单")
+
+                Button("结清") {
+                    startSettlement()
+                }
+                .disabled(usdMinor == 0 && rmbMinor == 0)
             }
-            .disabled(usdMinor == 0 && rmbMinor == 0)
         }
         .confirmationDialog("选择结清币种", isPresented: $showCurrencySelection, titleVisibility: .visible) {
             if usdMinor != 0 {
@@ -63,6 +74,33 @@ struct PersonDetailView: View {
         } message: {
             Text("删除后这笔结清会撤销，余额相应恢复。")
         }
+        .sheet(item: $exportedFile) { file in
+            ActivityShareSheet(activityItems: [file.url])
+        }
+        .alert("导出失败", isPresented: exportErrorBinding) {
+            Button("好", role: .cancel) { exportErrorMessage = nil }
+        } message: {
+            Text(exportErrorMessage ?? "无法生成 Excel 文件")
+        }
+    }
+
+    private func exportPerson() {
+        do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SplitSlipExports", isDirectory: true)
+            let url = try LedgerExcelExporter.writePersonWorkbook(from: viewModel, person: person, to: directory)
+            exportedFile = PersonExportFile(url: url)
+        } catch {
+            exportErrorMessage = "无法生成 \(person.name) 的账单，请稍后再试"
+        }
+    }
+
+    private var exportErrorBinding: Binding<Bool> {
+        Binding(
+            get: { exportErrorMessage != nil },
+            set: { isPresented in
+                if !isPresented { exportErrorMessage = nil }
+            }
+        )
     }
 
     private var settlementDeleteBinding: Binding<Bool> {
@@ -206,6 +244,11 @@ struct PersonDetailView: View {
         rmbMinor != 0
     }
 
+}
+
+private struct PersonExportFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 /// A single row in a person's activity list. Receipt rows with itemized data can
