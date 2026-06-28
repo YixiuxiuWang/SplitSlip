@@ -97,6 +97,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Do not put informational savings summaries"))
         XCTAssertTrue(prompt.contains("retail/list-price savings"))
         XCTAssertTrue(prompt.contains("PROMOTION is a section label"))
+        XCTAssertTrue(prompt.contains("never copy it into taxMinor"), "明确告诉模型 SUBTOTAL/小计 不是税费")
         XCTAssertTrue(prompt.contains("Shipping & Handling"))
         XCTAssertTrue(prompt.contains("Free Shipping"))
         XCTAssertTrue(prompt.contains("Total before tax"))
