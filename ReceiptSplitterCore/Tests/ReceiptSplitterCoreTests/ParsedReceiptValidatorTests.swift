@@ -22,6 +22,41 @@ final class ParsedReceiptValidatorTests: XCTestCase {
         XCTAssertEqual(ParsedReceiptValidator.validate(parsed), [.totalMismatch(expectedMinor: 550, actualMinor: 600)])
     }
 
+    func testTotalWithinRoundingToleranceIsAccepted() {
+        // items + tax = 272.73 vs printed total 272.63 — off by 10 cents (OCR noise).
+        let parsed = ParsedReceipt(
+            merchantName: "COSTCO",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Groceries", quantity: 1, amountMinor: 26008, sourceLine: "")],
+            taxMinor: 1265,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 27263,
+            unassignedAmountLines: []
+        )
+        XCTAssertEqual(ParsedReceiptValidator.validate(parsed), [], "10 分以内的残差当作对平")
+    }
+
+    func testTotalBeyondToleranceIsStillFlagged() {
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Thing", quantity: 1, amountMinor: 1000, sourceLine: "")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 1011,
+            unassignedAmountLines: []
+        )
+        XCTAssertEqual(
+            ParsedReceiptValidator.validate(parsed),
+            [.totalMismatch(expectedMinor: 1000, actualMinor: 1011)],
+            "超过容差仍要报错"
+        )
+    }
+
     func testParserReportsNegativeSummaryAmounts() {
         let parsed = ParsedReceipt(
             merchantName: "Store",
