@@ -2,6 +2,61 @@ import XCTest
 @testable import ReceiptSplitterCore
 
 final class ParsedReceiptNormalizerTests: XCTestCase {
+    func testImplausiblyLargeTaxIsRecoveredAsTotalMinusSubtotal() {
+        // Costco-style misread: the printed SUBTOTAL (259.98) landed in taxMinor.
+        let parsed = ParsedReceipt(
+            merchantName: "COSTCO",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Groceries", quantity: 1, amountMinor: 25013, sourceLine: "")],
+            taxMinor: 25998,
+            tipMinor: 2916,
+            discountMinor: 2560,
+            totalMinor: 27263,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed)
+
+        XCTAssertEqual(normalized.taxMinor, 1265, "税费应从误读的小计恢复为 总额 - 小计 = 12.65")
+    }
+
+    func testPlausibleTaxIsLeftUnchanged() {
+        let parsed = ParsedReceipt(
+            merchantName: "Cafe",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Lunch", quantity: 1, amountMinor: 10000, sourceLine: "")],
+            taxMinor: 800,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 10800,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed)
+
+        XCTAssertEqual(normalized.taxMinor, 800, "正常税率不应被改动")
+    }
+
+    func testImplausibleTaxZeroedWhenNoPlausibleRecovery() {
+        let parsed = ParsedReceipt(
+            merchantName: "Shop",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Thing", quantity: 1, amountMinor: 5000, sourceLine: "")],
+            taxMinor: 15000,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 27263,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed)
+
+        XCTAssertEqual(normalized.taxMinor, 0, "无法安全恢复时把离谱税费清零")
+    }
+
     func testAppliesCollegeStudentOffUnassignedLineWhenItResolvesTotalMismatch() {
         let parsed = ParsedReceipt(
             merchantName: "Campus Cafe",

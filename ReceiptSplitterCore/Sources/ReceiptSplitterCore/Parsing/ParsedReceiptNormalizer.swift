@@ -3,6 +3,7 @@ import Foundation
 public enum ParsedReceiptNormalizer {
     public static func applyReceiptLevelDiscountCandidates(_ receipt: ParsedReceipt) -> ParsedReceipt {
         var normalized = receipt
+        normalized = correctingImplausiblyLargeTax(normalized)
         normalized = removingOffsetFeeDiscountPairIfItResolvesTotalMismatch(normalized)
         normalized = removingOffsettingFeeLinesIfTotalMatches(normalized)
         normalized = applyingAmountCandidatesIfNeeded(normalized)
@@ -64,6 +65,28 @@ public enum ParsedReceiptNormalizer {
         }
 
         return bestReceipt ?? receipt
+    }
+
+    /// Guards against the model copying a printed SUBTOTAL line into taxMinor: a
+    /// real sales tax is never more than ~30% of the total. When a broken receipt
+    /// has an implausibly large tax, the value is almost certainly the subtotal,
+    /// so the real tax is `total - subtotal`; apply that when it lands in a sane
+    /// tax range, otherwise drop the bogus value to 0 (and let the validator flag
+    /// the remaining mismatch for review).
+    private static func correctingImplausiblyLargeTax(_ receipt: ParsedReceipt) -> ParsedReceipt {
+        guard receipt.totalMinor > 0, receipt.taxMinor > 0, !totalMatches(receipt) else { return receipt }
+        // taxMinor > 30% of total.
+        guard receipt.taxMinor * 10 > receipt.totalMinor * 3 else { return receipt }
+
+        var normalized = receipt
+        let recoveredTax = receipt.totalMinor - receipt.taxMinor
+        // Accept the recovered tax only when it is a plausible rate (≤ 20% of total).
+        if recoveredTax >= 0, recoveredTax * 5 <= receipt.totalMinor {
+            normalized.taxMinor = recoveredTax
+        } else {
+            normalized.taxMinor = 0
+        }
+        return normalized
     }
 
     private static func removingOffsetFeeDiscountPairIfItResolvesTotalMismatch(_ receipt: ParsedReceipt) -> ParsedReceipt {
