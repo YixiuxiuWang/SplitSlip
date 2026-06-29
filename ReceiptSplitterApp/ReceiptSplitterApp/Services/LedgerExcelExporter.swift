@@ -33,7 +33,7 @@ enum LedgerExcelExporter {
         let sheets = [
             personSummarySheet(from: viewModel, person: person, entryCount: entries.count),
             personReceiptSheet(from: viewModel, person: person, entries: entries),
-            personItemSheet(person: person, entries: entries),
+            personItemSheet(from: viewModel, person: person, entries: entries),
             personSettlementSheet(from: viewModel, person: person)
         ]
         return XLSXWorkbookBuilder(sheets: sheets).data()
@@ -111,26 +111,44 @@ enum LedgerExcelExporter {
         return XLSXSheet(name: "账单", rows: rows, columnWidths: [13, 22, 9, 14, 12, 18, 12, 14])
     }
 
+    /// Per-merchant breakdown of what this person owes: every item with its full
+    /// price alongside this person's share, a subtotal per receipt, and a grand
+    /// total per currency (USD/RMB are independent ledgers, so they never combine).
     private static func personItemSheet(
+        from viewModel: LedgerViewModel,
         person: Person,
         entries: [(receipt: Receipt, breakdown: ReceiptBreakdownDisplay)]
     ) -> XLSXSheet {
+        var fullPriceByItemId: [UUID: Int] = [:]
+        for item in viewModel.receiptItems {
+            fullPriceByItemId[item.id] = item.amountMinor
+        }
+
         var rows: [[XLSXCell]] = [[
             .text("日期"),
             .text("商家"),
             .text("项目"),
-            .text("金额"),
+            .text("原价"),
+            .text("\(person.name) 分摊"),
             .text("币种")
         ]]
 
+        // Running total of this person's responsibility per currency, emitted as a
+        // 总计 row per currency at the end (in first-seen order).
+        var totalByCurrency: [Currency: Int] = [:]
+        var currencyOrder: [Currency] = []
+
         for entry in entries {
+            let currencyCode = entry.receipt.currency.rawValue
             for line in entry.breakdown.lineItems {
+                let priceCell: XLSXCell = fullPriceByItemId[line.itemId].map { .money($0) } ?? .text("—")
                 rows.append([
                     .text(dateFormatter.string(from: entry.receipt.date)),
                     .text(entry.receipt.merchantName),
                     .text(line.name),
+                    priceCell,
                     .money(line.amountMinor),
-                    .text(entry.receipt.currency.rawValue)
+                    .text(currencyCode)
                 ])
             }
             if entry.breakdown.adjustmentMinor != 0 {
@@ -138,13 +156,40 @@ enum LedgerExcelExporter {
                     .text(dateFormatter.string(from: entry.receipt.date)),
                     .text(entry.receipt.merchantName),
                     .text("税费/小费/折扣分摊"),
+                    .text("—"),
                     .money(entry.breakdown.adjustmentMinor),
-                    .text(entry.receipt.currency.rawValue)
+                    .text(currencyCode)
                 ])
             }
+            // Per-merchant (per-receipt) subtotal of what this person owes for the trip.
+            rows.append([
+                .text(""),
+                .text("\(entry.receipt.merchantName) 小计"),
+                .text(""),
+                .text(""),
+                .money(entry.breakdown.netMinor),
+                .text(currencyCode)
+            ])
+
+            if totalByCurrency[entry.receipt.currency] == nil {
+                currencyOrder.append(entry.receipt.currency)
+            }
+            totalByCurrency[entry.receipt.currency, default: 0] += entry.breakdown.netMinor
         }
 
-        return XLSXSheet(name: "项目明细", rows: rows, columnWidths: [13, 22, 26, 12, 9])
+        // Grand total per currency (matches the 汇总 sheet's 未结 when no settlements exist).
+        for currency in currencyOrder {
+            rows.append([
+                .text(""),
+                .text("总计 · \(currency.rawValue)"),
+                .text(""),
+                .text(""),
+                .money(totalByCurrency[currency] ?? 0),
+                .text(currency.rawValue)
+            ])
+        }
+
+        return XLSXSheet(name: "项目明细", rows: rows, columnWidths: [13, 22, 26, 12, 14, 9])
     }
 
     private static func personSettlementSheet(from viewModel: LedgerViewModel, person: Person) -> XLSXSheet {
