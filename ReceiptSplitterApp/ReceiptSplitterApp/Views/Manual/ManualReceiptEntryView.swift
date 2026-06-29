@@ -70,12 +70,17 @@ struct ManualReceiptEntryView: View {
         .background(AppTheme.background)
         .tint(AppTheme.primary)
         .navigationDestination(isPresented: $showReview) {
-            if let receiptForReview {
+            if let receipt = receiptForReview {
                 ReceiptReviewView(
-                    viewModel: ReceiptReviewViewModel(parsedReceipt: receiptForReview),
+                    viewModel: ReceiptReviewViewModel(parsedReceipt: receipt),
                     ledgerViewModel: ledgerViewModel,
                     source: .manual,
-                    onReceiptSaved: onReceiptSaved
+                    onReceiptSaved: {
+                        viewModel.reset()
+                        receiptForReview = nil
+                        showReview = false
+                        onReceiptSaved()
+                    }
                 )
             }
         }

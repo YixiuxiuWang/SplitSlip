@@ -66,6 +66,20 @@ final class ManualReceiptEntryViewModel {
         )
     }
 
+    /// Clears every entry field so the next manual receipt starts blank. The
+    /// view's @State view model can survive the push/pop cycle of the nested
+    /// navigation, so without an explicit reset the previous receipt's items
+    /// linger and never reconcile against a fresh total. Currency is kept for
+    /// convenient back-to-back entries.
+    func reset() {
+        merchantName = ""
+        totalText = ""
+        itemName = ""
+        itemAmountText = ""
+        items = []
+        errorMessage = nil
+    }
+
     func displayString(for item: ParsedReceiptItem) -> String {
         Money(minorUnits: item.amountMinor, currency: currency).displayString
     }

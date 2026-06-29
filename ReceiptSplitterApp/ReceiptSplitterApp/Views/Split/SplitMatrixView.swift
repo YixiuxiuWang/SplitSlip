@@ -299,9 +299,15 @@ struct SplitMatrixView: View {
     }
 
     private func columnDragGesture(for person: Person) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+        DragGesture(minimumDistance: 18, coordinateSpace: .local)
             .onChanged { value in
-                guard abs(value.translation.height) >= abs(value.translation.width) else { return }
+                // Only an intentional vertical drag batch-selects: the vertical
+                // travel must be sizable and clearly dominant over horizontal.
+                // Otherwise it's a sideways swipe to browse people — let the
+                // scroll view have it, so glancing across no longer flips cells.
+                let horizontal = abs(value.translation.width)
+                let vertical = abs(value.translation.height)
+                guard vertical >= 18, vertical > horizontal * 1.5 else { return }
                 updateDragSelection(for: person, locationY: value.location.y)
             }
             .onEnded { _ in
