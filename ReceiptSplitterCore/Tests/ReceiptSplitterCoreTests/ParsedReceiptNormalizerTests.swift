@@ -2,6 +2,30 @@ import XCTest
 @testable import ReceiptSplitterCore
 
 final class ParsedReceiptNormalizerTests: XCTestCase {
+    func testCostcoInstantSavingsSummaryNotDoubleCountedInDiscount() {
+        // Per-line instant savings already counted (15.60) AND the model also added
+        // the "INSTANT SAVINGS 15.60" summary → discount doubled to 31.20.
+        let parsed = ParsedReceipt(
+            merchantName: "COSTCO",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Groceries", quantity: 1, amountMinor: 27318, sourceLine: "")],
+            taxMinor: 1265,
+            tipMinor: 240,
+            discountMinor: 3120,
+            totalMinor: 27263,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(
+            parsed,
+            ocrTextLines: ["INSTANT SAVINGS 15.60"]
+        )
+
+        XCTAssertEqual(normalized.discountMinor, 1560, "INSTANT SAVINGS 汇总不应被重复计入优惠")
+        XCTAssertEqual(ParsedReceiptValidator.validate(normalized), [], "去重后应对平")
+    }
+
     func testImplausiblyLargeTaxIsRecoveredAsTotalMinusSubtotal() {
         // Costco-style misread: the printed SUBTOTAL (259.98) landed in taxMinor.
         let parsed = ParsedReceipt(

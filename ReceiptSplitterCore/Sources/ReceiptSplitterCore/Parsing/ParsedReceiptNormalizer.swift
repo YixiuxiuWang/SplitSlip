@@ -335,7 +335,11 @@ public enum ParsedReceiptNormalizer {
             "you saved",
             "you save",
             "total saved",
-            "member savings"
+            "member savings",
+            // Costco prints "INSTANT SAVINGS <total>" as a summary of the per-line
+            // "X.XX-" instant savings, which are already counted individually.
+            // Treat the summary as informational so it isn't double-counted.
+            "instant savings"
         ].contains { text.contains($0) }
     }
 
