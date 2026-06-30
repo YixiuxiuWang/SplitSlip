@@ -57,6 +57,8 @@
 		B1B2C3D4E5F6000000000236 /* ReceiptItemTranslatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */; };
 		B1B2C3D4E5F6000000000237 /* DeepSeekConnectionTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */; };
 		B1B2C3D4E5F6000000000238 /* SpendStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000138 /* SpendStatsView.swift */; };
+		B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */; };
+		F0D358306FCA44D4C3A5FCC2 /* Pods_ReceiptSplitterApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +72,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.debug.xcconfig"; sourceTree = "<group>"; };
+		3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.release.xcconfig"; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptSplitterApp.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000102 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000103 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
@@ -120,6 +125,7 @@
 		A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptItemTranslatorTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekConnectionTester.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000138 /* SpendStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpendStatsView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MLKitReceiptOCRService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -128,6 +134,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1B2C3D4E5F6000000000210 /* ReceiptSplitterCore in Frameworks */,
+				F0D358306FCA44D4C3A5FCC2 /* Pods_ReceiptSplitterApp.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -142,12 +149,32 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1594A2B41FF291BD2C0827CE /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */,
+				9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
+		9151E79FD6DA95216E5A0BC3 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		A1B2C3D4E5F6000000000002 = {
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000004 /* ReceiptSplitterApp */,
 				A1B2C3D4E5F600000000000A /* ReceiptSplitterAppTests */,
 				A1B2C3D4E5F6000000000003 /* Products */,
+				1594A2B41FF291BD2C0827CE /* Pods */,
+				9151E79FD6DA95216E5A0BC3 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -293,6 +320,7 @@
 				A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */,
 				A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */,
+				A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */,
 				A1B2C3D4E5F600000000012B /* PhotoImportService.swift */,
 				A1B2C3D4E5F6000000000132 /* LedgerExcelExporter.swift */,
@@ -325,9 +353,12 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = E1B2C3D4E5F6000000000513 /* Build configuration list for PBXNativeTarget "ReceiptSplitterApp" */;
 			buildPhases = (
+				70C576FCB6E9BD366FFB7A5F /* [CP] Check Pods Manifest.lock */,
 				D1B2C3D4E5F6000000000401 /* Sources */,
 				D1B2C3D4E5F6000000000402 /* Frameworks */,
 				D1B2C3D4E5F6000000000403 /* Resources */,
+				7E5A7F772E8C4EE9BFC4B5FA /* [CP] Embed Pods Frameworks */,
+				EBA436555B010DC41B880A29 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -391,7 +422,7 @@
 			mainGroup = A1B2C3D4E5F6000000000002;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				F1B2C3D4E5F6000000000601 /* XCLocalSwiftPackageReference "../ReceiptSplitterCore" */,
+				F1B2C3D4E5F6000000000601 /* XCLocalSwiftPackageReference "ReceiptSplitterCore" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A1B2C3D4E5F6000000000003 /* Products */;
@@ -422,6 +453,65 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		70C576FCB6E9BD366FFB7A5F /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-ReceiptSplitterApp-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		7E5A7F772E8C4EE9BFC4B5FA /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		EBA436555B010DC41B880A29 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		D1B2C3D4E5F6000000000401 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -445,6 +535,7 @@
 				B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */,
 				B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */,
+				B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021F /* DeepSeekReceiptParser.swift in Sources */,
 				B1B2C3D4E5F6000000000232 /* LedgerExcelExporter.swift in Sources */,
 				B1B2C3D4E5F6000000000235 /* ReceiptItemTranslator.swift in Sources */,
@@ -532,7 +623,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -594,7 +685,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -616,9 +707,10 @@
 		};
 		E1B2C3D4E5F6000000000511 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
@@ -639,11 +731,13 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -652,9 +746,10 @@
 		};
 		E1B2C3D4E5F6000000000512 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
@@ -675,11 +770,13 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -769,7 +866,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		F1B2C3D4E5F6000000000601 /* XCLocalSwiftPackageReference "../ReceiptSplitterCore" */ = {
+		F1B2C3D4E5F6000000000601 /* XCLocalSwiftPackageReference "ReceiptSplitterCore" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../ReceiptSplitterCore;
 		};

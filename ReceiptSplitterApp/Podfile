@@ -1,0 +1,9 @@
+platform :ios, '17.0'
+
+target 'ReceiptSplitterApp' do
+  use_frameworks!
+
+  # Official ML Kit on-device text recognition (Latin). Bundles the model that
+  # the SwiftPM wrapper was missing — fixes the "Invalid model path" crash.
+  pod 'GoogleMLKit/TextRecognition'
+end

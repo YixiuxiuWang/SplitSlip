@@ -21,6 +21,10 @@ final class RecordViewModel {
     var parsedReceipt: ParsedReceipt?
     var errorMessage: String?
     private(set) var pendingOCRLayout: OCRLayout?
+    /// Last recognized layout, kept alive past a successful parse so the review
+    /// screen can export the raw OCR for debugging (pendingOCRLayout is cleared
+    /// once parsing succeeds). Reset on a new capture / after a receipt is saved.
+    private(set) var lastOCRLayout: OCRLayout?
 
     var canRetryParse: Bool {
         pendingOCRLayout != nil && parsedReceipt == nil && !isProcessing
@@ -33,7 +37,7 @@ final class RecordViewModel {
 
     init(
         selectedCurrency: Currency = UserDefaultsAppSettingsStore().loadDefaultCurrency(),
-        ocrService: ReceiptOCRServicing = VisionReceiptOCRService(),
+        ocrService: ReceiptOCRServicing = MLKitReceiptOCRService(),
         apiKeyStore: APIKeyStoring = KeychainAPIKeyStore(),
         deepSeekReceiptParser: @escaping DeepSeekReceiptParsing = { apiKey, layout, currency in
             try await DeepSeekReceiptParser(apiKey: apiKey).parse(layout: layout, currency: currency)
@@ -62,6 +66,7 @@ final class RecordViewModel {
         errorMessage = nil
         parsedReceipt = nil
         pendingOCRLayout = nil
+        lastOCRLayout = nil
         defer {
             isProcessing = false
             processingStatusText = nil
@@ -78,6 +83,7 @@ final class RecordViewModel {
         }
 
         pendingOCRLayout = layout
+        lastOCRLayout = layout
         await parse(layout: layout)
     }
 
@@ -101,6 +107,7 @@ final class RecordViewModel {
         parsedReceipt = nil
         errorMessage = nil
         pendingOCRLayout = nil
+        lastOCRLayout = nil
     }
 
     private func parse(layout: OCRLayout) async {
