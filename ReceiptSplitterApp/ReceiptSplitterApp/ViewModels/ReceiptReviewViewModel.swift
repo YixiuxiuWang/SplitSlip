@@ -94,6 +94,31 @@ final class ReceiptReviewViewModel {
         return nil
     }
 
+    var hasTotalMismatch: Bool {
+        validationIssues.contains { if case .totalMismatch = $0 { return true } else { return false } }
+    }
+
+    /// 合计与总额对不上时，金额为 0 的项目几乎都是 OCR 把价格整列/某格漏识了
+    /// （票面有数字、Vision 没读出来），分账前需要先补全。平账时不打扰。
+    func isItemAmountSuspect(at index: Int) -> Bool {
+        guard hasTotalMismatch, parsedReceipt.items.indices.contains(index) else { return false }
+        return parsedReceipt.items[index].amountMinor == 0
+    }
+
+    private var suspiciousItemCount: Int {
+        guard hasTotalMismatch else { return 0 }
+        return parsedReceipt.items.filter { $0.amountMinor == 0 }.count
+    }
+
+    /// 对账没过时的下一步提示——把"差多少"变成"该去改哪"。
+    var reconciliationHint: String? {
+        guard hasTotalMismatch else { return nil }
+        if suspiciousItemCount > 0 {
+            return "⚠️ 高亮项金额为 0，可能是漏识，请补全；并核对其余项目金额，使合计与总额一致后再分账。"
+        }
+        return "项目金额合计与总额对不上，请逐项核对金额（OCR 可能把某个数字读错），一致后才能继续分账。"
+    }
+
     func amountText(for minorUnits: Int) -> String {
         let absoluteMinorUnits = abs(minorUnits)
         let major = absoluteMinorUnits / 100
