@@ -615,7 +615,8 @@ private struct ReceiptDetailView: View {
                     source: receipt.source,
                     existingReceipt: receipt,
                     existingItems: receiptItems,
-                    existingShares: sharesForReceipt
+                    existingShares: sharesForReceipt,
+                    debugOCRLayout: receipt.rawOCRLayout
                 ) {
                     showEditReceipt = false
                 }

@@ -1,34 +1,61 @@
 import Foundation
 
 public enum OCRRowComposer {
-    /// 同行判定：两个文本框竖直区间的重叠 ≥ 较矮者高度的 45%。
-    /// 相比固定 y 容差，这对"长票行距小"（防相邻行合并）和"纸面卷曲导致
-    /// 同行盒子上下错位"（防同行被拆）都更稳。
     private static let rowOverlapRatio = 0.45
+    private static let minimumSlopeSampleWidth = 0.04
+    private static let minimumSlopeMagnitude = 0.002
+    private static let maximumSlopeMagnitude = 0.08
+    private static let localSlopeRadius = 0.03
+    private static let localSlopeSampleLimit = 7
+    private static let minimumLocalSlopeSamples = 3
+    private static let projectionReferenceX = 0.5
+    private static let maximumSlantInflationRatio = 0.65
 
-    /// 把 OCR 碎块按视觉行分组（行内按 x 从左到右）。行的竖直范围随成员
-    /// 加入取交集收缩，避免倾斜时链式吞并相邻行。
+    private struct VerticalRange {
+        let low: Double
+        let high: Double
+    }
+
+    private struct SlopeSample {
+        let centerY: Double
+        let slope: Double
+        let index: Int
+    }
+
+    private struct IndexedLine {
+        let line: OCRLine
+        let index: Int
+        let range: VerticalRange
+    }
+
     public static func groupedRows(from lines: [OCRLine]) -> [[OCRLine]] {
-        struct Indexed {
-            let line: OCRLine
-            let index: Int
+        let slopeSamples = lines.enumerated().compactMap { entry -> SlopeSample? in
+            let (index, line) = entry
+            guard line.width >= minimumSlopeSampleWidth, isReliableSlope(line.slope) else {
+                return nil
+            }
+            return SlopeSample(
+                centerY: line.y + line.height / 2,
+                slope: line.slope,
+                index: index
+            )
         }
 
-        let ordered = lines.enumerated()
-            .map { Indexed(line: $0.element, index: $0.offset) }
-            .sorted { lhs, rhs in
-                let lhsTop = lhs.line.y + lhs.line.height
-                let rhsTop = rhs.line.y + rhs.line.height
-                if lhsTop != rhsTop { return lhsTop > rhsTop }
-                if lhs.line.x != rhs.line.x { return lhs.line.x < rhs.line.x }
-                return lhs.index < rhs.index
-            }
+        let ranges = lines.map { groupingRange(for: $0, slopeSamples: slopeSamples) }
+        let ordered = lines.enumerated().map { entry -> IndexedLine in
+            let (index, line) = entry
+            return IndexedLine(line: line, index: index, range: ranges[index])
+        }.sorted { lhs, rhs in
+            if lhs.range.high != rhs.range.high { return lhs.range.high > rhs.range.high }
+            if lhs.line.x != rhs.line.x { return lhs.line.x < rhs.line.x }
+            return lhs.index < rhs.index
+        }
 
-        var rows: [[Indexed]] = []
-        var rowRanges: [(low: Double, high: Double)] = []
+        var rows: [[IndexedLine]] = []
+        var rowRanges: [VerticalRange] = []
         for entry in ordered {
-            let lineLow = entry.line.y
-            let lineHigh = entry.line.y + entry.line.height
+            let lineLow = entry.range.low
+            let lineHigh = entry.range.high
             if let rowIndex = rowRanges.indices.last {
                 let range = rowRanges[rowIndex]
                 let overlap = min(range.high, lineHigh) - max(range.low, lineLow)
@@ -38,12 +65,15 @@ public enum OCRRowComposer {
                     : overlap >= 0 && lineLow == range.low
                 if sameRow {
                     rows[rowIndex].append(entry)
-                    rowRanges[rowIndex] = (max(range.low, lineLow), min(range.high, lineHigh))
+                    rowRanges[rowIndex] = VerticalRange(
+                        low: max(range.low, lineLow),
+                        high: min(range.high, lineHigh)
+                    )
                     continue
                 }
             }
             rows.append([entry])
-            rowRanges.append((lineLow, lineHigh))
+            rowRanges.append(entry.range)
         }
 
         return rows.map { row in
@@ -53,6 +83,56 @@ public enum OCRRowComposer {
             }
             .map(\.line)
         }
+    }
+
+    private static func groupingRange(
+        for line: OCRLine,
+        slopeSamples: [SlopeSample]
+    ) -> VerticalRange {
+        guard let localSlope = localSlope(for: line, samples: slopeSamples) else {
+            return VerticalRange(low: line.tightLow, high: line.tightHigh)
+        }
+
+        let xCenter = line.x + line.width / 2
+        let yCenter = line.y + line.height / 2
+        let projectedCenterY = yCenter - localSlope * (xCenter - projectionReferenceX)
+        let effectiveSlope = isReliableSlope(line.slope) ? line.slope : localSlope
+        let slantInflation = min(
+            abs(effectiveSlope) * line.width,
+            line.height * maximumSlantInflationRatio
+        )
+        let tightHeight = line.height - slantInflation
+        return VerticalRange(
+            low: projectedCenterY - tightHeight / 2,
+            high: projectedCenterY + tightHeight / 2
+        )
+    }
+
+    private static func localSlope(for line: OCRLine, samples: [SlopeSample]) -> Double? {
+        let targetCenterY = line.y + line.height / 2
+        let nearest = samples.map { sample in
+            (sample: sample, distance: abs(sample.centerY - targetCenterY))
+        }
+        .filter { $0.distance <= localSlopeRadius }
+        .sorted { lhs, rhs in
+            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+            return lhs.sample.index < rhs.sample.index
+        }
+        .prefix(localSlopeSampleLimit)
+        .map { $0.sample.slope }
+
+        guard nearest.count >= minimumLocalSlopeSamples else { return nil }
+        let sorted = nearest.sorted()
+        let middle = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) {
+            return (sorted[middle - 1] + sorted[middle]) / 2
+        }
+        return sorted[middle]
+    }
+
+    private static func isReliableSlope(_ slope: Double) -> Bool {
+        let magnitude = abs(slope)
+        return magnitude >= minimumSlopeMagnitude && magnitude < maximumSlopeMagnitude
     }
 
     /// Joins OCR segments that sit on the same visual row into one text line in

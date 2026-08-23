@@ -21,6 +21,57 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isValid)
     }
 
+    func testFlagsZeroAmountItemAndHintsWhenTotalMismatch() {
+        // Hawaii 情形：甜辣酱价被 OCR 漏识=0.00，导致对不上。该项应被标记，提示
+        // 指向高亮项；修对后标记与提示都消失。
+        let parsed = ParsedReceipt(
+            merchantName: "HAWAII SUPERMARKET",
+            dateISO8601: "2026-06-27",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Cilantro", quantity: 1, amountMinor: 49, sourceLine: "CILANTRO 0.49"),
+                ParsedReceiptItem(name: "Sweet Chili", quantity: 1, amountMinor: 0, sourceLine: "SWT CHIL SCE 5.64 OZ")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 228,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertTrue(vm.hasTotalMismatch)
+        XCTAssertFalse(vm.isItemAmountSuspect(at: 0))
+        XCTAssertTrue(vm.isItemAmountSuspect(at: 1))
+        XCTAssertEqual(vm.reconciliationHint?.contains("高亮项"), true)
+
+        vm.updateItemAmount(at: 1, text: "1.79")
+        XCTAssertFalse(vm.hasTotalMismatch)
+        XCTAssertFalse(vm.isItemAmountSuspect(at: 1))
+        XCTAssertNil(vm.reconciliationHint)
+    }
+
+    func testDoesNotFlagZeroAmountItemWhenReconciled() {
+        // 平账时金额为 0 的项（如赠品）不应被打扰。
+        let parsed = ParsedReceipt(
+            merchantName: "Store",
+            dateISO8601: "2026-06-07",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 500, sourceLine: "Milk 5.00"),
+                ParsedReceiptItem(name: "Free sample", quantity: 1, amountMinor: 0, sourceLine: "FREE 0.00")
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 500,
+            unassignedAmountLines: []
+        )
+        let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
+        XCTAssertFalse(vm.hasTotalMismatch)
+        XCTAssertFalse(vm.isItemAmountSuspect(at: 1))
+        XCTAssertNil(vm.reconciliationHint)
+    }
+
     func testConvertUnassignedLineToItemExtractsAmountAndRemovesLine() {
         let parsed = ParsedReceipt(
             merchantName: "Store",

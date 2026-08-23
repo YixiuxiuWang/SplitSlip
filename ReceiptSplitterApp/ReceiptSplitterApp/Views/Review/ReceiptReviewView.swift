@@ -9,9 +9,13 @@ struct ReceiptReviewView: View {
     let existingReceipt: Receipt?
     let existingItems: [ReceiptItem]
     let existingShares: [ItemShare]
+    /// Raw OCR layout behind this receipt, if any. When present, a debug toolbar
+    /// button lets the user export it to reproduce a misparse off-device.
+    let debugOCRLayout: OCRLayout?
     let onReceiptSaved: () -> Void
     @State private var selectedPayerId: UUID
     @State private var showSplit = false
+    @State private var ocrDumpFile: OCRDumpFile?
     @ScaledMetric(relativeTo: .headline) private var itemIconSize: CGFloat = 34
     @ScaledMetric(relativeTo: .headline) private var itemAmountFieldWidth: CGFloat = 96
     @ScaledMetric(relativeTo: .headline) private var summaryAmountFieldWidth: CGFloat = 112
@@ -23,6 +27,7 @@ struct ReceiptReviewView: View {
         existingReceipt: Receipt? = nil,
         existingItems: [ReceiptItem] = [],
         existingShares: [ItemShare] = [],
+        debugOCRLayout: OCRLayout? = nil,
         onReceiptSaved: @escaping () -> Void
     ) {
         _viewModel = State(initialValue: viewModel)
@@ -31,6 +36,7 @@ struct ReceiptReviewView: View {
         self.existingReceipt = existingReceipt
         self.existingItems = existingItems
         self.existingShares = existingShares
+        self.debugOCRLayout = debugOCRLayout
         self.onReceiptSaved = onReceiptSaved
         _selectedPayerId = State(initialValue: Self.initialPayerId(existingReceipt: existingReceipt, ledgerViewModel: ledgerViewModel))
     }
@@ -75,6 +81,19 @@ struct ReceiptReviewView: View {
                 Spacer()
                 Button("完成") { dismissKeyboard() }
             }
+            if let debugOCRLayout {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        exportOCRDump(debugOCRLayout)
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityLabel("导出原始 OCR")
+                }
+            }
+        }
+        .sheet(item: $ocrDumpFile) { file in
+            ActivityShareSheet(activityItems: [file.url])
         }
         .navigationDestination(isPresented: $showSplit) {
             if existingReceipt == nil {
@@ -178,6 +197,12 @@ struct ReceiptReviewView: View {
                             .foregroundStyle(AppTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let hint = viewModel.reconciliationHint {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.negative)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
@@ -276,7 +301,8 @@ struct ReceiptReviewView: View {
     }
 
     private func editableItemRow(index: Int) -> some View {
-        HStack(spacing: 12) {
+        let suspect = viewModel.isItemAmountSuspect(at: index)
+        return HStack(spacing: 12) {
             Text(viewModel.itemIcon(at: index))
                 .font(.title3)
                 .frame(width: itemIconSize, height: itemIconSize)
@@ -296,6 +322,12 @@ struct ReceiptReviewView: View {
                     .foregroundStyle(AppTheme.muted)
                     .lineLimit(1)
             }
+            if suspect {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.negative)
+                    .accessibilityLabel("金额可能漏识，请核对")
+            }
             TextField("0.00", text: Binding(
                 get: { viewModel.amountText(for: viewModel.itemAmountMinor(at: index)) },
                 set: { viewModel.updateItemAmount(at: index, text: $0) }
@@ -304,6 +336,7 @@ struct ReceiptReviewView: View {
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
+            .foregroundStyle(suspect ? AppTheme.negative : AppTheme.ink)
             .frame(width: itemAmountFieldWidth)
 
             Button {
@@ -361,6 +394,14 @@ struct ReceiptReviewView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
+    private func exportOCRDump(_ layout: OCRLayout) {
+        guard let url = try? OCRLayoutDebugDump.writeFile(
+            for: layout,
+            merchant: viewModel.parsedReceipt.merchantName
+        ) else { return }
+        ocrDumpFile = OCRDumpFile(url: url)
+    }
+
     private var people: [Person] {
         [ledgerViewModel.selfPerson] + ledgerViewModel.people
     }
@@ -389,4 +430,9 @@ struct ReceiptReviewView: View {
             source: source
         )
     }
+}
+
+private struct OCRDumpFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }

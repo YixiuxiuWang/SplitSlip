@@ -70,6 +70,7 @@ struct RecordView: View {
                         viewModel: ReceiptReviewViewModel(parsedReceipt: parsedReceipt),
                         ledgerViewModel: ledgerViewModel,
                         source: pendingSource,
+                        debugOCRLayout: viewModel.lastOCRLayout,
                         onReceiptSaved: handleReceiptSaved
                     )
                 }
