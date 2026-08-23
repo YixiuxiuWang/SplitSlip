@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8F36CC89AE975E35E969E389 /* Pods_ReceiptSplitterAppTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */; };
 		B1B2C3D4E5F6000000000201 /* ReceiptSplitterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */; };
 		B1B2C3D4E5F6000000000202 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000102 /* RootTabView.swift */; };
 		B1B2C3D4E5F6000000000203 /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000103 /* RecordView.swift */; };
@@ -75,6 +76,9 @@
 		32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.debug.xcconfig"; sourceTree = "<group>"; };
 		3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.release.xcconfig"; sourceTree = "<group>"; };
+		B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.debug.xcconfig"; sourceTree = "<group>"; };
+		EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.release.xcconfig"; sourceTree = "<group>"; };
+		F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterAppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptSplitterApp.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000102 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000103 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
@@ -143,6 +147,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1B2C3D4E5F6000000000211 /* ReceiptSplitterCore in Frameworks */,
+				8F36CC89AE975E35E969E389 /* Pods_ReceiptSplitterAppTests.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -154,6 +159,8 @@
 			children = (
 				32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */,
 				9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */,
+				B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */,
+				EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */,
 			);
 			name = Pods;
 			path = Pods;
@@ -163,6 +170,7 @@
 			isa = PBXGroup;
 			children = (
 				3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */,
+				F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -376,6 +384,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = E1B2C3D4E5F6000000000523 /* Build configuration list for PBXNativeTarget "ReceiptSplitterAppTests" */;
 			buildPhases = (
+				CAEB9628D1D905ED1C0016F3 /* [CP] Check Pods Manifest.lock */,
 				D1B2C3D4E5F6000000000404 /* Sources */,
 				D1B2C3D4E5F6000000000405 /* Frameworks */,
 				D1B2C3D4E5F6000000000406 /* Resources */,
@@ -491,6 +500,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		CAEB9628D1D905ED1C0016F3 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-ReceiptSplitterAppTests-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode's dependency analysis.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 		EBA436555B010DC41B880A29 /* [CP] Copy Pods Resources */ = {
@@ -785,6 +816,7 @@
 		};
 		E1B2C3D4E5F6000000000521 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
@@ -810,6 +842,7 @@
 		};
 		E1B2C3D4E5F6000000000522 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
