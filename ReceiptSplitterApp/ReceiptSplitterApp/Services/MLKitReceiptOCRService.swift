@@ -1,5 +1,7 @@
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import UIKit
+import Vision
 import ReceiptSplitterCore
 import MLKitVision
 import MLKitTextRecognition
@@ -169,6 +171,17 @@ enum OCRRecognitionScalePlanner {
     }
 }
 
+enum MLKitReceiptOCRError: LocalizedError, Equatable, Sendable {
+    case imageResamplingFailed(role: OCRRecognitionScaleRole, target: OCRPixelSize)
+
+    var errorDescription: String? {
+        switch self {
+        case let .imageResamplingFailed(role, target):
+            "OCR \(role.rawValue) 缩放到 \(target.width)×\(target.height) 失败"
+        }
+    }
+}
+
 /// On-device OCR via Google ML Kit. A second engine alongside Apple Vision:
 /// Vision drops thin thermal digits on faint receipts (e.g. the "6" of 6.99),
 /// which ML Kit / PP-OCR-class engines read correctly. Uses the Chinese script
@@ -178,22 +191,120 @@ enum OCRRecognitionScalePlanner {
 /// Emits the same normalized geometry as `VisionReceiptOCRService` (0..1,
 /// bottom-left origin, y = bottom edge) so the existing OCRRowComposer pipeline
 /// is unchanged.
-final class MLKitReceiptOCRService: ReceiptOCRServicing {
+final class MLKitReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {
+    typealias OCRImageResampler = (UIImage, OCRPixelSize) -> UIImage?
+
     private static let ciContext = CIContext()
+    private let diagnosticsStore = ReceiptOCRDiagnosticsStore()
+
+    var lastDiagnostics: ReceiptOCRDiagnostics? {
+        diagnosticsStore.snapshot
+    }
 
     func recognizeReceipt(in image: UIImage) async throws -> OCRLayout {
         guard let cgImage = image.cgImage else { return OCRLayout(lines: []) }
 
-        // Bake the EXIF orientation into pixels (a 90°-multiple rotation, lossless)
-        // so ML Kit frames come back in an upright pixel space we can normalize
-        // directly — no perspective warp, which is what hurt Vision.
         let upright = Self.uprightCGImage(cgImage, orientation: image.imageOrientation)
-        let uprightImage = UIImage(cgImage: upright)
-        let visionImage = VisionImage(image: uprightImage)
+        let corrected = Self.perspectiveCorrected(upright)
+        let prepared = corrected ?? upright
+        let didCorrectPerspective = corrected != nil
+        let geometryNote = didCorrectPerspective
+            ? "已做透视矫正（文档分割命中）"
+            : "未矫正：文档分割没命中或四边形不合理，用的是原图"
+
+        return try await recognizePreparedReceipt(
+            in: UIImage(cgImage: prepared),
+            didCorrectPerspective: didCorrectPerspective,
+            geometryNote: geometryNote
+        )
+    }
+
+    func recognizePreparedReceipt(
+        in image: UIImage,
+        didCorrectPerspective: Bool,
+        geometryNote: String
+    ) async throws -> OCRLayout {
+        guard let cgImage = image.cgImage else { return OCRLayout(lines: []) }
+
+        let plan = try OCRRecognitionScalePlanner.plan(
+            sourceWidth: cgImage.width,
+            sourceHeight: cgImage.height
+        )
+        diagnosticsStore.replace(
+            with: ReceiptOCRDiagnostics(
+                didCorrectPerspective: didCorrectPerspective,
+                correctedImage: image,
+                note: "\(geometryNote)；\(plan.diagnosticNote)"
+            )
+        )
+
+        let base = try await Self.recognizeLines(in: image, decision: plan.primary)
+        var alternates: [[OCRLine]] = []
+        for decision in plan.alternates {
+            if let lines = try? await Self.recognizeLines(in: image, decision: decision) {
+                alternates.append(lines)
+            }
+        }
+        let merged = MultiScaleAmountMerger.repairingAmountTokens(base: base, alternates: alternates)
+        return OCRLayout(lines: OCRLayoutSorter.sorted(merged))
+    }
+
+    static func recognitionImage(
+        from source: UIImage,
+        decision: OCRRecognitionScaleDecision,
+        resampler: OCRImageResampler? = nil
+    ) throws -> UIImage {
+        guard decision.shouldResample else { return source }
+
+        if let image = (resampler ?? Self.scaled)(source, decision.targetSize) {
+            return image
+        }
+        if decision.allowsOriginalFallback {
+            return source
+        }
+        throw MLKitReceiptOCRError.imageResamplingFailed(
+            role: decision.role,
+            target: decision.targetSize
+        )
+    }
+
+    private static func scaled(_ image: UIImage, to target: OCRPixelSize) -> UIImage? {
+        guard let cgImage = image.cgImage, target.width > 0, target.height > 0 else { return nil }
+
+        let input = CIImage(cgImage: cgImage)
+        guard input.extent.width > 0, input.extent.height > 0 else { return nil }
+        let xScale = CGFloat(target.width) / input.extent.width
+        let yScale = CGFloat(target.height) / input.extent.height
+        guard xScale.isFinite, yScale.isFinite, yScale != 0 else { return nil }
+
+        let filter = CIFilter.lanczosScaleTransform()
+        filter.inputImage = input
+        filter.scale = Float(yScale)
+        filter.aspectRatio = Float(xScale / yScale)
+        guard let output = filter.outputImage else { return nil }
+        let crop = CGRect(
+            x: output.extent.minX,
+            y: output.extent.minY,
+            width: CGFloat(target.width),
+            height: CGFloat(target.height)
+        )
+        guard let rendered = ciContext.createCGImage(output, from: crop),
+              rendered.width == target.width,
+              rendered.height == target.height else { return nil }
+        return UIImage(cgImage: rendered)
+    }
+
+    private static func recognizeLines(
+        in image: UIImage,
+        decision: OCRRecognitionScaleDecision
+    ) async throws -> [OCRLine] {
+        let recognitionImage = try recognitionImage(from: image, decision: decision)
+        guard let cgImage = recognitionImage.cgImage else { return [] }
+        let visionImage = VisionImage(image: recognitionImage)
         visionImage.orientation = .up
 
-        let width = CGFloat(upright.width)
-        let height = CGFloat(upright.height)
+        let width = CGFloat(cgImage.width)
+        let height = CGFloat(cgImage.height)
         // Latin recognizer (TextRecognizerOptions): these US receipts print item
         // names in English + numeric prices, exactly what Vision was dropping.
         // Must pass options — the no-arg textRecognizer() factory doesn't exist in
@@ -202,7 +313,7 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing {
         // resolved, for receipts that print actual Chinese characters.)
         let recognizer = TextRecognizer.textRecognizer(options: TextRecognizerOptions())
 
-        let lines: [OCRLine] = try await withCheckedThrowingContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             recognizer.process(visionImage) { result, error in
                 if let error {
                     continuation.resume(throwing: error)
@@ -239,7 +350,6 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing {
             }
         }
 
-        return OCRLayout(lines: OCRLayoutSorter.sorted(lines))
     }
 
     /// 从词框的四个角点算基线斜率（归一化坐标，左下原点）。
@@ -264,6 +374,60 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing {
         let slope = dy / dx
         // 离谱的斜率一定是角点错了（例如竖排或识别噪声），当没有。
         return abs(slope) < 1 ? slope : 0
+    }
+
+    private static func perspectiveCorrected(_ cgImage: CGImage) -> CGImage? {
+        guard let quad = documentQuad(in: cgImage) else { return nil }
+
+        let input = CIImage(cgImage: cgImage)
+        let extent = input.extent
+        func pixelPoint(_ normalized: CGPoint) -> CGPoint {
+            CGPoint(
+                x: extent.minX + normalized.x * extent.width,
+                y: extent.minY + normalized.y * extent.height
+            )
+        }
+
+        let filter = CIFilter.perspectiveCorrection()
+        filter.inputImage = input
+        filter.topLeft = pixelPoint(quad.topLeft)
+        filter.topRight = pixelPoint(quad.topRight)
+        filter.bottomLeft = pixelPoint(quad.bottomLeft)
+        filter.bottomRight = pixelPoint(quad.bottomRight)
+        filter.crop = true
+        guard let output = filter.outputImage,
+              output.extent.minX.isFinite,
+              output.extent.minY.isFinite,
+              output.extent.width.isFinite,
+              output.extent.height.isFinite,
+              output.extent.width > 0,
+              output.extent.height > 0 else { return nil }
+        return ciContext.createCGImage(output, from: output.extent)
+    }
+
+    private static func documentQuad(in cgImage: CGImage) -> VNRectangleObservation? {
+        let request = VNDetectDocumentSegmentationRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let quad = request.results?.first,
+              isPlausibleReceiptQuad(quad) else { return nil }
+        return quad
+    }
+
+    private static func isPlausibleReceiptQuad(_ quad: VNRectangleObservation) -> Bool {
+        guard quad.confidence >= 0.5 else { return false }
+
+        let points = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft]
+        let area = abs(zip(points, points.dropFirst() + [points[0]]).reduce(CGFloat.zero) { partial, pair in
+            partial + pair.0.x * pair.1.y - pair.1.x * pair.0.y
+        }) / 2
+        func distance(_ first: CGPoint, _ second: CGPoint) -> CGFloat {
+            hypot(first.x - second.x, first.y - second.y)
+        }
+        let widest = max(distance(quad.topLeft, quad.topRight), distance(quad.bottomLeft, quad.bottomRight))
+        let tallest = max(distance(quad.topLeft, quad.bottomLeft), distance(quad.topRight, quad.bottomRight))
+        guard area >= 0.12, widest > 0.05, tallest > 0.05 else { return false }
+        return max(widest, tallest) / min(widest, tallest) <= 12
     }
 
     private static func uprightCGImage(_ cgImage: CGImage, orientation: UIImage.Orientation) -> CGImage {

@@ -177,3 +177,97 @@ final class OCRRecognitionScalePlannerTests: XCTestCase {
         try XCTUnwrap(plan.decisions.first { $0.role == role })
     }
 }
+
+extension OCRRecognitionScalePlannerTests {
+    func testAdaptivePrimaryResizeFailureDoesNotUseOriginalImage() throws {
+        let plan = try OCRRecognitionScalePlanner.plan(sourceWidth: 1_369, sourceHeight: 6_385)
+        let primary = plan.primary
+        let source = UIImage()
+
+        XCTAssertFalse(primary.allowsOriginalFallback)
+        XCTAssertThrowsError(
+            try MLKitReceiptOCRService.recognitionImage(
+                from: source,
+                decision: primary,
+                resampler: { _, _ in nil }
+            )
+        ) { error in
+            XCTAssertEqual(
+                error as? MLKitReceiptOCRError,
+                .imageResamplingFailed(role: .primary, target: OCRPixelSize(width: 1_200, height: 5_596))
+            )
+        }
+    }
+
+    func testOrdinaryPrimaryResizeFailurePreservesLegacyFallback() throws {
+        let plan = try OCRRecognitionScalePlanner.plan(sourceWidth: 1_841, sourceHeight: 5_452)
+        let source = UIImage()
+
+        XCTAssertTrue(plan.primary.allowsOriginalFallback)
+        let image = try MLKitReceiptOCRService.recognitionImage(
+            from: source,
+            decision: plan.primary,
+            resampler: { _, _ in nil }
+        )
+        XCTAssertTrue(image === source)
+    }
+
+    func testAlternateResizeFailureIsSkippedInsteadOfUsingOriginal() throws {
+        let plan = try OCRRecognitionScalePlanner.plan(sourceWidth: 1_841, sourceHeight: 5_452)
+        let repairLow = try decision(.repairLow, in: plan)
+        let source = UIImage()
+
+        XCTAssertFalse(repairLow.allowsOriginalFallback)
+        let image = try? MLKitReceiptOCRService.recognitionImage(
+            from: source,
+            decision: repairLow,
+            resampler: { _, _ in nil }
+        )
+        XCTAssertNil(image)
+    }
+
+    func testDefaultRendererProducesExactIntegerTargetDimensions() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let source = UIGraphicsImageRenderer(
+            size: CGSize(width: 100, height: 400),
+            format: format
+        ).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 400))
+        }
+        let target = OCRPixelSize(width: 120, height: 480)
+        let primary = OCRRecognitionScaleDecision(
+            role: .primary,
+            nominalLongEdge: 480,
+            minimumShortEdge: 120,
+            targetSize: target,
+            wasPixelCapped: false,
+            meetsMinimumShortEdge: true,
+            shouldResample: true,
+            allowsOriginalFallback: false
+        )
+
+        let image = try MLKitReceiptOCRService.recognitionImage(from: source, decision: primary)
+        let cgImage = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(cgImage.width, 120)
+        XCTAssertEqual(cgImage.height, 480)
+
+        let store = ReceiptOCRDiagnosticsStore()
+        XCTAssertNil(store.snapshot)
+        DispatchQueue.concurrentPerform(iterations: 64) { index in
+            store.replace(
+                with: ReceiptOCRDiagnostics(
+                    didCorrectPerspective: index.isMultiple(of: 2),
+                    correctedImage: source,
+                    note: "run-\(index)"
+                )
+            )
+            _ = store.snapshot
+        }
+        let diagnostics = try XCTUnwrap(store.snapshot)
+        let correctedImage = try XCTUnwrap(diagnostics.correctedImage)
+        XCTAssertTrue(correctedImage === source)
+        XCTAssertTrue(diagnostics.note.hasPrefix("run-"))
+    }
+}

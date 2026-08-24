@@ -1,8 +1,39 @@
 import UIKit
 import ReceiptSplitterCore
 
+/// Debug-only data from the most recent OCR run.
+/// correctedImage is the perspective-corrected, pre-scale image; actual
+/// recognition sizes are recorded in note.
+struct ReceiptOCRDiagnostics: Sendable {
+    let didCorrectPerspective: Bool
+    let correctedImage: UIImage?
+    let note: String
+}
+
+final class ReceiptOCRDiagnosticsStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: ReceiptOCRDiagnostics?
+
+    var snapshot: ReceiptOCRDiagnostics? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func replace(with diagnostics: ReceiptOCRDiagnostics?) {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = diagnostics
+    }
+}
+
 protocol ReceiptOCRServicing: Sendable {
     func recognizeReceipt(in image: UIImage) async throws -> OCRLayout
+    var lastDiagnostics: ReceiptOCRDiagnostics? { get }
+}
+
+extension ReceiptOCRServicing {
+    var lastDiagnostics: ReceiptOCRDiagnostics? { nil }
 }
 
 enum OCRLayoutSorter {
