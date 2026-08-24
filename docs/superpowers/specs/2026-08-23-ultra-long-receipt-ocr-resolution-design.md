@@ -61,6 +61,8 @@ nominalPrimaryShortEdge = sourceShortEdge * 3000 / sourceLongEdge
 
 当该值大于等于 `1000px` 时，票据已有与 Costco 成功样本相当的横向分辨率，继续使用现有 `2500 / 3000 / 3500` 固定长边路径。仅当估算短边低于 `1000px` 时进入超长票自适应路径。这避免为修复新样本而改变已验证普通票据的重采样尺寸。
 
+普通固定长边路径还要复刻现有 `CILanczosScaleTransform` 的整数栅格结果：长边取名义值，按比例得到的非整数短边向外取整。以 Costco `1841×5452` 为例，三个实际栅格尺寸是 `845×2500 / 1014×3000 / 1182×3500`。下文为满足 8MP 而使用的“向内取整”只适用于新的超长票自适应路径，不改变普通票这一历史行为。
+
 在自适应路径中，将每个 OCR 尺度从单一 `targetLongEdge` 扩展为三个约束：
 
 ```text
@@ -175,7 +177,9 @@ $d,dd
 
 ### Real sample verification
 
-在开发机上使用真实 ML Kit 分别重放 Great Wall 和 Costco corrected JPEG。这些图已经是透视矫正的诊断产物，bench 必须直接调用“尺寸计算 → ML Kit”边界，不再走一次文档透视矫正。这些是手动/受控 bench，不作为日常 CI 的非确定性门禁。
+在开发机上使用真实 ML Kit 重放 corrected JPEG。这些图已经是透视矫正的诊断产物，bench 必须直接调用“尺寸计算 → ML Kit”边界，不再走一次文档透视矫正。这些是手动/受控 bench，不作为日常 CI 的非确定性门禁。
+
+规划阶段复核文件系统时，Great Wall corrected JPEG 仍存在，而先前提供的 Costco corrected JPEG 已不在原路径且本机无法定位。不得用截图重建或生成图片冒充原 fixture：Great Wall 真实 ML Kit bench 是本轮硬门禁；Costco 真实 bench 保持环境门控，原图恢复后必须运行。在此之前，Costco 的纯尺寸测试与上一轮精确 69-box `OCRRowComposerTests` fixture 是强制回归门禁。
 
 Great Wall 重点检查：
 
@@ -208,6 +212,7 @@ Costco 重点检查：
 - `$` 前缀的副尺度金额可参与投票，且修复后保留币种样式和几何 slope。
 - 形式正确的基准金额永不会被副尺度猜测覆盖。
 - Costco 局部斜率回归和现有平直/旧 JSON fixture 仍全部通过。
+- Costco 原 corrected JPEG 若恢复，环境门控的真实 ML Kit bench 也必须通过；缺失时必须明确 skip，不能伪造样本或把 skip 报成 pass。
 - Core 和 app 测试无新失败。
 - 提交只包含本设计范围的尺寸策略、ML Kit wiring、金额合并与对应测试，不带入工作区其他未提交变更。
 
