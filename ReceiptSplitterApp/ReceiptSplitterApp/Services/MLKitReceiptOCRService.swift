@@ -4,6 +4,171 @@ import ReceiptSplitterCore
 import MLKitVision
 import MLKitTextRecognition
 
+struct OCRPixelSize: Hashable, Sendable {
+    let width: Int
+    let height: Int
+
+    var longEdge: Int { max(width, height) }
+    var shortEdge: Int { min(width, height) }
+    var pixelCount: Int64 {
+        let (count, overflow) = Int64(width).multipliedReportingOverflow(by: Int64(height))
+        // Clamp malformed externally constructed sizes for diagnostics rather than trapping.
+        return overflow ? Int64.max : count
+    }
+
+    func oriented(longEdge: Int, shortEdge: Int) -> OCRPixelSize {
+        width >= height
+            ? OCRPixelSize(width: longEdge, height: shortEdge)
+            : OCRPixelSize(width: shortEdge, height: longEdge)
+    }
+}
+
+enum OCRRecognitionScaleRole: String, Equatable, Sendable {
+    case primary
+    case repairLow = "repair-low"
+    case repairHigh = "repair-high"
+}
+
+struct OCRRecognitionScaleDecision: Equatable, Sendable {
+    let role: OCRRecognitionScaleRole
+    let nominalLongEdge: Int
+    let minimumShortEdge: Int
+    let targetSize: OCRPixelSize
+    let wasPixelCapped: Bool
+    let meetsMinimumShortEdge: Bool
+    let shouldResample: Bool
+    let allowsOriginalFallback: Bool
+}
+
+struct OCRRecognitionScalePlan: Equatable, Sendable {
+    let sourceSize: OCRPixelSize
+    let isAdaptive: Bool
+    let decisions: [OCRRecognitionScaleDecision]
+    let uniqueTargets: [OCRRecognitionScaleDecision]
+
+    var primary: OCRRecognitionScaleDecision { uniqueTargets[0] }
+    var alternates: [OCRRecognitionScaleDecision] { Array(uniqueTargets.dropFirst()) }
+
+    var diagnosticNote: String {
+        let target = primary.targetSize
+        let cappedRoles = decisions.filter(\.wasPixelCapped).map(\.role.rawValue)
+        let shortfallRoles = decisions
+            .filter { isAdaptive && !$0.meetsMinimumShortEdge }
+            .map(\.role.rawValue)
+        var note = "OCR尺度 primary=\(target.width)×\(target.height)，自适应=\(isAdaptive ? "是" : "否")，8MP上限=\(cappedRoles.isEmpty ? "无" : cappedRoles.joined(separator: "+"))，唯一尺度=\(uniqueTargets.count)/\(decisions.count)"
+        if !shortfallRoles.isEmpty {
+            note += "，未达最低短边=\(shortfallRoles.joined(separator: "+"))"
+        }
+        return note
+    }
+}
+
+enum OCRRecognitionScalePlanningError: Error, Equatable, Sendable {
+    case invalidSourceSize(width: Int, height: Int)
+}
+
+enum OCRRecognitionScalePlanner {
+    private static let hardPixelCap: Int64 = 8_000_000
+    private static let resamplingTolerance = 0.02
+    private static let policies: [(role: OCRRecognitionScaleRole, nominalLongEdge: Int, minimumShortEdge: Int)] = [
+        (.primary, 3_000, 1_200),
+        (.repairLow, 2_500, 1_000),
+        (.repairHigh, 3_500, 1_400)
+    ]
+
+    static func plan(sourceWidth: Int, sourceHeight: Int) throws -> OCRRecognitionScalePlan {
+        guard sourceWidth > 0, sourceHeight > 0 else {
+            throw OCRRecognitionScalePlanningError.invalidSourceSize(width: sourceWidth, height: sourceHeight)
+        }
+        let (_, sourcePixelCountOverflow) = Int64(sourceWidth)
+            .multipliedReportingOverflow(by: Int64(sourceHeight))
+        guard !sourcePixelCountOverflow else {
+            throw OCRRecognitionScalePlanningError.invalidSourceSize(width: sourceWidth, height: sourceHeight)
+        }
+
+        let source = OCRPixelSize(width: sourceWidth, height: sourceHeight)
+        let longEdgeQuotient = source.longEdge / 3
+        let longEdgeRemainder = source.longEdge % 3
+        let isAdaptive = source.shortEdge < longEdgeQuotient
+            || (source.shortEdge == longEdgeQuotient && longEdgeRemainder > 0)
+        let decisions = policies.map { policy in
+            makeDecision(policy: policy, source: source, isAdaptive: isAdaptive)
+        }
+        var seenSizes = Set<OCRPixelSize>()
+        let uniqueTargets = decisions.filter { seenSizes.insert($0.targetSize).inserted }
+
+        return OCRRecognitionScalePlan(
+            sourceSize: source,
+            isAdaptive: isAdaptive,
+            decisions: decisions,
+            uniqueTargets: uniqueTargets
+        )
+    }
+
+    private static func makeDecision(
+        policy: (role: OCRRecognitionScaleRole, nominalLongEdge: Int, minimumShortEdge: Int),
+        source: OCRPixelSize,
+        isAdaptive: Bool
+    ) -> OCRRecognitionScaleDecision {
+        let nominalFactor = Double(policy.nominalLongEdge) / Double(source.longEdge)
+        guard isAdaptive else {
+            let shouldResample = abs(nominalFactor - 1) > resamplingTolerance
+            let targetSize: OCRPixelSize
+            if shouldResample {
+                let targetShort = Int(ceil(nominalFactor * Double(source.shortEdge)))
+                targetSize = source.oriented(longEdge: policy.nominalLongEdge, shortEdge: targetShort)
+            } else {
+                targetSize = source
+            }
+            return OCRRecognitionScaleDecision(
+                role: policy.role,
+                nominalLongEdge: policy.nominalLongEdge,
+                minimumShortEdge: policy.minimumShortEdge,
+                targetSize: targetSize,
+                wasPixelCapped: false,
+                meetsMinimumShortEdge: true,
+                shouldResample: shouldResample,
+                allowsOriginalFallback: policy.role == .primary
+            )
+        }
+
+        let minimumShortFactor = Double(policy.minimumShortEdge) / Double(source.shortEdge)
+        let requiredFactor = max(nominalFactor, minimumShortFactor)
+        let pixelCapFactor = sqrt(Double(hardPixelCap) / Double(source.pixelCount))
+        let wasPixelCapped = pixelCapFactor < requiredFactor
+        let factor = min(requiredFactor, pixelCapFactor)
+        let shouldResample = wasPixelCapped || abs(factor - 1) > resamplingTolerance
+        let targetSize: OCRPixelSize
+
+        if !shouldResample {
+            targetSize = source
+        } else if wasPixelCapped {
+            var targetLong = max(1, Int((factor * Double(source.longEdge)).rounded(.down)))
+            let targetShort = max(1, Int((factor * Double(source.shortEdge)).rounded(.down)))
+            let maximumTargetLong = max(1, Int(hardPixelCap / Int64(targetShort)))
+            targetLong = min(targetLong, maximumTargetLong)
+            targetSize = source.oriented(longEdge: targetLong, shortEdge: targetShort)
+        } else if minimumShortFactor >= nominalFactor {
+            let targetLong = Int((factor * Double(source.longEdge)).rounded(.down))
+            targetSize = source.oriented(longEdge: targetLong, shortEdge: policy.minimumShortEdge)
+        } else {
+            let targetShort = Int((factor * Double(source.shortEdge)).rounded(.down))
+            targetSize = source.oriented(longEdge: policy.nominalLongEdge, shortEdge: targetShort)
+        }
+
+        return OCRRecognitionScaleDecision(
+            role: policy.role,
+            nominalLongEdge: policy.nominalLongEdge,
+            minimumShortEdge: policy.minimumShortEdge,
+            targetSize: targetSize,
+            wasPixelCapped: wasPixelCapped,
+            meetsMinimumShortEdge: targetSize.shortEdge >= policy.minimumShortEdge,
+            shouldResample: shouldResample,
+            allowsOriginalFallback: false
+        )
+    }
+}
+
 /// On-device OCR via Google ML Kit. A second engine alongside Apple Vision:
 /// Vision drops thin thermal digits on faint receipts (e.g. the "6" of 6.99),
 /// which ML Kit / PP-OCR-class engines read correctly. Uses the Chinese script
