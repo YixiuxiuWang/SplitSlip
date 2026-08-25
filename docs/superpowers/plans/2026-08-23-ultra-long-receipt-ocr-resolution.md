@@ -2,15 +2,251 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Preserve readable digit detail on ultra-long receipts by choosing OCR sizes from both receipt width and length, while retaining existing ordinary-receipt behavior and safely repairing currency-prefixed malformed amount tokens.
+**Goal:** Recognize ultra-long receipts with raw Apple Vision vertical overlapping tiles while leaving the ordinary-receipt ML Kit multi-scale path and amount-merger safety unchanged.
 
-**Architecture:** Keep the size planner as deterministic, internal Swift value types next to MLKitReceiptOCRService so app tests can exercise it without invoking ML Kit. The planner selects the existing fixed-long-edge path for ordinary receipts and an 8,000,000-pixel-capped short-edge path for ultra-long receipts, deduplicating identical targets before OCR. MLKitReceiptOCRService consumes that plan, while ReceiptSplitterCore owns the independent multi-scale amount-voting safety layer.
+**Architecture:** Keep `OCRRecognitionScalePlan.isAdaptive` as the strict aspect-ratio router. Ordinary receipts continue through the existing `2500 / 3000 / 3500` ML Kit calls and unchanged `MultiScaleAmountMerger`; adaptive receipts return early through a pure-planned, serial Apple Vision tile pipeline with line ownership, true range bounding boxes, global coordinate mapping, geometry-only residual deduplication, and one approved post-selection `Sdd.dd -> $dd.dd` right-column glyph correction.
 
 **Tech Stack:** Swift 6, XCTest, UIKit/Core Image, Vision document segmentation, Google ML Kit Text Recognition, Swift Package Manager, CocoaPods, Xcode iOS Simulator.
 
 ---
 
+## 2026-08-24 User-Approved Controlling Revision
+
+This section supersedes every conflicting adaptive whole-image ML Kit step in the original Tasks 0–5 below. Those tasks remain only as the archival first-implementation record and must not be executed where they disagree with Tasks R1–R2.
+
+The empirical decision matrix on the exact `1369×6385` Great Wall corrected fixture was:
+
+| Candidate | Key-band result |
+|---|---|
+| ML Kit whole image | failed |
+| ML Kit vertical tiles | failed |
+| Apple Vision whole image | `13/14` |
+| Apple Vision tiles plus geometric ownership | `14/14` |
+
+`14/14` describes the engine-selection key-band probe, not every printed number. The production gate is 23 fixed normalized-y bands: 13 product prices, six `0.05` CRV values, one `0.20` CRV value, and `58.88 / 0.77 / 59.65`. Quantity, discount, and damaged left-column text can still be noisy. No implementation or test may infer a missing value from subtotal/total or choose a duplicate by text, amount, confidence, or business meaning.
+
+### Controlling file map
+
+- Modify `ReceiptSplitterApp/ReceiptSplitterApp/Services/VisionReceiptOCRService.swift`
+  - Add the pure 4MP tile planner, midpoint ownership, bottom-left coordinate/slope mapping, non-whitespace range tokenization, whole-line token-box fallback, geometry-only cross-tile deduplication, serial raw Vision recognition, and the approved post-selection currency-glyph normalizer.
+- Modify `ReceiptSplitterApp/ReceiptSplitterApp/Services/MLKitReceiptOCRService.swift`
+  - Route only `plan.isAdaptive` receipts to the tiled Vision implementation and return before ML Kit alternates or merger; leave the ordinary branch byte-for-byte equivalent.
+- Modify the already-mounted `ReceiptSplitterApp/ReceiptSplitterAppTests/OCRLayoutSortingTests.swift`
+  - Add deterministic tile/geometry/token/dedup tests and replace the Great Wall keyword oracle with the fixed 23-band real-image gate. Do not edit the project file just to add a test file.
+- Modify this plan and `docs/superpowers/specs/2026-08-23-ultra-long-receipt-ocr-resolution-design.md`
+  - Record the user-approved revision and empirical evidence.
+- Do not modify `ReceiptSplitterCore/Sources/ReceiptSplitterCore/Parsing/MultiScaleAmountMerger.swift` or its tests. Its canonical-base protection remains unchanged, and the adaptive path bypasses it.
+
+### Task R1: Replace adaptive whole-image ML Kit with Vision tiles
+
+- [x] **Step 1: Write the failing deterministic and real-bench tests**
+
+Add tests for exact Great Wall starts/heights `0/2800, 2200/2800, 3585/2800`, every-tile `<=4_000_000` pixels, midpoint ownership with boundary assigned to the following tile, single/small/invalid/impossible plans, bottom-left mapping and slope, non-whitespace token ranges, whole-line fallback, and geometry-only cross-tile winner selection. Keep the Great Wall and Costco fixtures environment-gated.
+
+- [x] **Step 2: Capture RED before production edits**
+
+Run the focused tile planner/geometry/dedup/bench classes with `xcodebuild`. Expected: nonzero exit with a missing new tile implementation type; a skip or zero-test run is not RED. Recorded result: exit `65`, `cannot find type 'VisionReceiptLineCandidate' in scope`.
+
+- [x] **Step 3: Implement the minimal adaptive pipeline**
+
+Use `maxTilePixels=4_000_000`, `tileHeight=min(2800, floor(4_000_000/sourceWidth), sourceHeight)`, `overlap=min(600,tileHeight/4)`, and `stride=tileHeight-overlap`. Crop the full raw prepared-source width serially. Configure `VNRecognizeTextRequest` as accurate, no language correction, `en-US + zh-Hans`. Decide ownership on the whole observation center before tokenization. Use `VNRecognizedText.boundingBox(for:)` and the approved bottom-offset/height/slope mapping. Fail the whole adaptive run on crop/request errors; preserve a whole recognized line if token ranges unexpectedly lack boxes.
+
+- [x] **Step 4: Run focused GREEN and ordinary-path regression tests**
+
+Expected: all deterministic tests pass; ordinary planner dimensions remain Costco `845×2500 / 1014×3000 / 1182×3500`; the no-environment bench run explicitly skips exactly the two external fixtures. Recorded focused result: exit `0`, 26 executed, 24 passed plus 2 explicit skips, 0 failures.
+
+- [x] **Step 5: Run the exact Great Wall hard gate and strengthen its oracle**
+
+Build for testing, copy the exact Desktop fixture into the generated simulator test-host app as a test artifact, re-sign that generated app, and set `BENCH_GREATWALL_IMAGE=__TESTHOST__/GreatWall.jpg` in a copied `.xctestrun`. This stable path is required with Xcode versions that recreate the simulator data container on every test launch. Run only the Great Wall bench and require all 23 bands, forbidden-value absence, tiled diagnostics, and the exact `You Saved: $6.99` row.
+
+The first permissive oracle appeared to pass 23/23 but was invalid because it extracted `0.05` from `S0.05`. After review, the independent oracle was tightened to reject letter/sign-adjacent substrings. The unchanged real fixture then correctly failed at `21/23`: `crv-0.05-2` was `S0.05` and `product-2.25-1` was `S2.25`. This RED is the input to Task R2; the earlier 1/1 result is not acceptance evidence.
+
+- [x] **Step 6: Complete fresh repository verification after Task R2**
+
+Run full `swift test --package-path ReceiptSplitterCore`, the complete app test suite, a second no-environment bench confirmation, `git diff --check`, and status/diff inspection. If source or tests change, rerun the dedicated Great Wall xctestrun before committing.
+
+Pre-R2 baseline results were Core exit `0` with 85 tests, full app exit `0` with 182 tests and 2 explicit fixture skips, and a clean `git diff --check`. These results must be rerun after the glyph fix and cannot be reused as final evidence.
+
+Post-R2 recorded result (2026-08-24): Core exit `0` with 85/85 tests; the complete serial `.xcworkspace` app suite exited `0` with 185 total tests (183 passed plus 2 explicit fixture skips); the second no-environment bench exited `0` with its oracle test passed and both real fixtures explicitly skipped; the dedicated Great Wall rerun exited `0` with 1/1; `git diff --check` was clean; and the index remained empty with status limited to the four intentional R1/R2/plan tracked paths.
+
+Final root rerun after every review fix (2026-08-24): Core again passed 85/85; a fresh-derived-data serial `.xcworkspace` run passed 185 tests and explicitly skipped the two unavailable external fixtures out of 187 total; a separate no-environment bench passed its strict-oracle unit test and explicitly skipped exactly those two fixtures; and the freshly built exact Great Wall fixture run passed 1/1 in 6.255 seconds with all 23 bands, forbidden-value absence, exact `You Saved: $6.99`, and the required three `1369×2800`/4MP diagnostics. The source fixture SHA-256 was `6759483efec66e7caa190dd83b96eb9ef583b8049507fe22230e5d8e22462921`.
+
+- [x] **Step 7: Review and commit without integration**
+
+Review spec compliance first and code quality second, resolve findings with a failing test, rerun all affected and final gates, then commit only the isolated-worktree paths with message `fix: recognize ultra-long receipts with Vision tiles`. Do not merge or update the original workspace branch.
+
+### Task R2: Normalize only the proven adaptive Vision dollar-glyph confusion
+
+**Files:**
+
+- Modify: `ReceiptSplitterApp/ReceiptSplitterApp/Services/VisionReceiptOCRService.swift`
+- Test: `ReceiptSplitterApp/ReceiptSplitterAppTests/OCRLayoutSortingTests.swift`
+- Verify: `ReceiptSplitterApp/ReceiptSplitterApp/Services/MLKitReceiptOCRService.swift` ordinary branch remains unchanged by R2.
+
+- [x] **Step 1: Add pure normalizer RED tests**
+
+Add `VisionReceiptCurrencyGlyphNormalizerTests` around a wished-for `VisionReceiptCurrencyGlyphNormalizer.normalizing(_:)` API. The positive table must cover `S0.05 -> $0.05` and `S2,25 -> $2,25` at `x > 0.5`, asserting equality of every geometry field and `slope`. The negative table must preserve `$0.05`, `SAVED`, `S2.2`, `S12.345`, `SABC`, `s2.25`, `-S0.05`, `S-0.05`, `S0.05 F`, a left-column token, and an `x == 0.5` token byte-for-byte.
+
+~~~swift
+final class VisionReceiptCurrencyGlyphNormalizerTests: XCTestCase {
+    func testRightColumnExactGlyphConfusionsChangeOnlyLeadingCharacter() {
+        for (input, expected) in [("S0.05", "$0.05"), ("S2,25", "$2,25")] {
+            let line = OCRLine(
+                text: input,
+                x: 0.612,
+                y: 0.417,
+                width: 0.0496,
+                height: 0.018,
+                slope: -0.031
+            )
+
+            XCTAssertEqual(
+                VisionReceiptCurrencyGlyphNormalizer.normalizing(line),
+                OCRLine(
+                    text: expected,
+                    x: line.x,
+                    y: line.y,
+                    width: line.width,
+                    height: line.height,
+                    slope: line.slope
+                )
+            )
+        }
+    }
+
+    func testUnapprovedShapesAndColumnsRemainByteForByteUnchanged() {
+        for text in [
+            "$0.05", "SAVED", "S2.2", "S12.345", "SABC", "s2.25",
+            "-S0.05", "S-0.05", "S0.05 F"
+        ] {
+            let line = OCRLine(text: text, x: 0.61, y: 0.4, width: 0.08, height: 0.02, slope: 0.01)
+            XCTAssertEqual(VisionReceiptCurrencyGlyphNormalizer.normalizing(line), line, text)
+        }
+
+        for x in [0.49, 0.5] {
+            let line = OCRLine(text: "S2.25", x: x, y: 0.4, width: 0.08, height: 0.02, slope: 0.01)
+            XCTAssertEqual(VisionReceiptCurrencyGlyphNormalizer.normalizing(line), line, "x=\(x)")
+        }
+    }
+}
+~~~
+
+Recorded result: the mounted test file covers both approved positive replacements with exact geometry/slope equality, every required unchanged shape and column boundary, and the additional four-digit rejection `S1234.56`.
+
+- [x] **Step 2: Run focused tests and capture the expected RED**
+
+Run the mounted app test target with only `VisionReceiptCurrencyGlyphNormalizerTests`. Expected: nonzero exit because `VisionReceiptCurrencyGlyphNormalizer` does not exist. A zero-test run, skip, or unrelated compiler error is not the required RED.
+
+~~~bash
+xcodebuild \
+  -workspace ReceiptSplitterApp/ReceiptSplitterApp.xcworkspace \
+  -scheme ReceiptSplitterApp \
+  -destination 'platform=iOS Simulator,id=FFBFF5FF-9F85-4A70-843F-DC40F73C7559' \
+  -parallel-testing-enabled NO \
+  -only-testing:ReceiptSplitterAppTests/VisionReceiptCurrencyGlyphNormalizerTests \
+  test
+~~~
+
+Recorded RED: exit `65` with three `cannot find 'VisionReceiptCurrencyGlyphNormalizer' in scope` diagnostics and no unrelated error; result bundle `/private/tmp/receipt-glyph-r2-red.xcresult`.
+
+- [x] **Step 3: Implement the minimal pure rule after geometric selection**
+
+Add one internal pure normalizer in `VisionReceiptOCRService.swift`. It must require `line.x > 0.5` and the full-string regular expression `^S[0-9]{1,3}[\.,][0-9]{2}$`, replace only the first character with `$`, and reconstruct `OCRLine` with the original `x/y/width/height/slope`. Apply it only after `VisionReceiptLineDeduplicator.selected(from:)` has completed and flattened its chosen tokens. Do not alter request candidates, ownership, dedupe, ML Kit, merger, or any numeric character.
+
+~~~swift
+enum VisionReceiptCurrencyGlyphNormalizer {
+    static func normalizing(_ line: OCRLine) -> OCRLine {
+        guard line.x > 0.5,
+              line.text.range(
+                of: #"^S[0-9]{1,3}[.,][0-9]{2}$"#,
+                options: .regularExpression
+              ) != nil else {
+            return line
+        }
+
+        return OCRLine(
+            text: "$\(line.text.dropFirst())",
+            x: line.x,
+            y: line.y,
+            width: line.width,
+            height: line.height,
+            slope: line.slope
+        )
+    }
+}
+
+return VisionReceiptLineDeduplicator
+    .selected(from: candidates)
+    .flatMap(\.tokens)
+    .map(VisionReceiptCurrencyGlyphNormalizer.normalizing)
+~~~
+
+Recorded result: one internal pure helper was added and invoked only after `selected(from:)` and token flattening. R2 made no edit to the ML Kit service, merger, parser/normalizer, thresholds, request settings, ownership, dedupe, or candidates.
+
+- [x] **Step 4: Run focused GREEN and prove the strict real-image gate**
+
+Rerun `VisionReceiptCurrencyGlyphNormalizerTests` plus all tile planner/geometry/token/dedupe tests. Then rebuild the exact Great Wall xctestrun and run the unchanged strict bench. Required result: all 23 fixed bands each contain exactly one accepted right-column amount; `S0.05` and `S2.25` no longer satisfy or bypass the oracle; forbidden values stay absent; the exact `You Saved: $6.99` row and Vision tile diagnostics remain present. Any failure is a hard stop.
+
+~~~bash
+RECEIPT_SIM_ID=FFBFF5FF-9F85-4A70-843F-DC40F73C7559
+RECEIPT_REAL_DERIVED=/private/tmp/receipt-ultra-long-real-derived
+
+xcodebuild \
+  -workspace ReceiptSplitterApp/ReceiptSplitterApp.xcworkspace \
+  -scheme ReceiptSplitterApp \
+  -destination "platform=iOS Simulator,id=$RECEIPT_SIM_ID" \
+  -derivedDataPath "$RECEIPT_REAL_DERIVED" \
+  -parallel-testing-enabled NO \
+  -only-testing:ReceiptSplitterAppTests/VisionReceiptCurrencyGlyphNormalizerTests \
+  -only-testing:ReceiptSplitterAppTests/VisionReceiptTilePlannerTests \
+  -only-testing:ReceiptSplitterAppTests/VisionReceiptTileGeometryTests \
+  -only-testing:ReceiptSplitterAppTests/VisionReceiptLineDeduplicatorTests \
+  test
+
+xcodebuild \
+  -workspace ReceiptSplitterApp/ReceiptSplitterApp.xcworkspace \
+  -scheme ReceiptSplitterApp \
+  -destination "platform=iOS Simulator,id=$RECEIPT_SIM_ID" \
+  -derivedDataPath "$RECEIPT_REAL_DERIVED" \
+  build-for-testing
+
+RECEIPT_HOST_APP="$RECEIPT_REAL_DERIVED/Build/Products/Debug-iphonesimulator/ReceiptSplitterApp.app"
+cp \
+  /Users/xiuxiu/Desktop/ocr-GreatWallSupermarkat-1787510240-corrected.jpg \
+  "$RECEIPT_HOST_APP/GreatWall.jpg"
+/usr/bin/codesign --force --sign - "$RECEIPT_HOST_APP"
+
+RECEIPT_SOURCE_XCTESTRUN=$(find "$RECEIPT_REAL_DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' ! -name '*-GreatWall.xctestrun' -print -quit)
+RECEIPT_GREATWALL_XCTESTRUN="$RECEIPT_REAL_DERIVED/Build/Products/ReceiptSplitterApp-GreatWall.xctestrun"
+cp "$RECEIPT_SOURCE_XCTESTRUN" "$RECEIPT_GREATWALL_XCTESTRUN"
+/usr/libexec/PlistBuddy \
+  -c 'Add :TestConfigurations:0:TestTargets:0:EnvironmentVariables:BENCH_GREATWALL_IMAGE string __TESTHOST__/GreatWall.jpg' \
+  "$RECEIPT_GREATWALL_XCTESTRUN"
+
+xcodebuild \
+  test-without-building \
+  -xctestrun "$RECEIPT_GREATWALL_XCTESTRUN" \
+  -destination "platform=iOS Simulator,id=$RECEIPT_SIM_ID" \
+  -only-testing:ReceiptSplitterAppTests/UltraLongReceiptOCRBenchTests/testGreatWallPreparedImageRecoversPrintedAmounts
+~~~
+
+Recorded result: focused Vision tests exited `0` with 12/12 and no skips (`/private/tmp/receipt-glyph-r2-focused-green.xcresult`); fresh build-for-testing exited `0`; the staged fixture SHA-256 was `6759483efec66e7caa190dd83b96eb9ef583b8049507fe22230e5d8e22462921`; and the unchanged strict Great Wall gate exited `0` with 1/1, all 23 bands, forbidden-value absence, exact `You Saved: $6.99`, and the required 3-tile/1369×2800/4MP diagnostics (`/private/tmp/receipt-glyph-r2-greatwall-serial.xcresult`). An initial launch exited `65` before XCTest because the copied `.xctestrun` requested a simulator clone that remained in creation; an explicit serial override retried the identical test/oracle on the verified base simulator.
+
+- [x] **Step 5: Rerun full verification and two-stage review**
+
+Run full Core, the complete app suite, the no-environment fixture-skip bench, `git diff --check`, and path/status inspection. Then perform spec-compliance review followed by code-quality review. Resolve every Critical/Important finding through a new RED/GREEN cycle and repeat all affected gates before committing.
+
+Recorded verification result before review fixes: Core passed 85/85; the full serial app suite passed 183 with 2 explicit skips out of 185 total (`/private/tmp/receipt-glyph-r2-full-app.xcresult`); the explicit no-environment bench passed its oracle and skipped both missing fixtures (`/private/tmp/receipt-glyph-r2-no-env-bench.xcresult`); diff hygiene and scope inspection were clean; and the local scope/safety/test-quality self-review found no blocking issue.
+
+Spec-review fix (2026-08-24): the strict bench oracle previously rejected leading letter/number/`$`/sign adjacency but allowed the same malformed trailing adjacency. Four test-first cases (`0.05-`, `0.05+`, `$0.05-`, and `0.05$`) produced the expected assertion RED: exit `65`, one test failed with four `actual ["0.05"]` assertions (`/private/tmp/receipt-glyph-r2-oracle-review-red.xcresult`). Only the trailing negative-lookahead character class was made symmetric with the leading side. The oracle plus normalizer and deterministic Vision set then exited `0` with 13/13 (`/private/tmp/receipt-glyph-r2-oracle-review-green.xcresult`); fresh build-for-testing exited `0`; and the exact-fixture strict Great Wall gate exited `0` with 1/1 and unchanged 23-band, forbidden-value, exact-saved-row, and diagnostic assertions (`/private/tmp/receipt-glyph-r2-oracle-review-greatwall.xcresult`). Production normalization was not changed. The spec reviewer rechecked the fix and approved with no remaining Critical/Important finding.
+
+Code-quality review fix B (2026-08-24): dedupe priority had measured a recognized line's center clearance from its crop edges, which could favor a taller seam-clipped box over a fully contained duplicate. Test-first mapper cases for global top-origin intervals `[2200,2360]` and `[2245,2295]`, plus a highly overlapping cross-tile dedupe case, produced the expected compile RED: exit `65` with four `VisionReceiptTileCoordinateMapper has no member 'distanceFromCropEdge'` diagnostics and one cascading key-path inference diagnostic (`/private/tmp/receipt-glyph-r2-clearance-red.xcresult`). A pure mapper helper now computes the minimum full-box clearance, clamped at zero, and only the dedupe-priority distance at the adaptive Vision call site uses it; center-based tile ownership and the dedupe algorithm, thresholds, ties, candidates, glyph normalizer, Vision configuration, and ordinary path remain unchanged. The normalizer/planner/geometry/dedupe/oracle focus exited `0` with 15/15 (`/private/tmp/receipt-glyph-r2-clearance-green.xcresult`); fresh build-for-testing exited `0` (`/private/tmp/receipt-glyph-r2-clearance-build.xcresult`); the exact source and staged fixture SHA-256 remained `6759483efec66e7caa190dd83b96eb9ef583b8049507fe22230e5d8e22462921`; and the unchanged strict Great Wall gate exited `0` with 1/1 and all 23 bands, forbidden-value absence, exact `You Saved: $6.99`, and required 3-tile/1369×2800/4MP diagnostics (`/private/tmp/receipt-glyph-r2-clearance-greatwall.xcresult`). The reviewer withdrew the transitive-dedupe concern after checking the actual non-overlapping tile-0/tile-2 topology, approved the full-box fix, and reported no remaining Critical/Important issue.
+
+Final root verification and review result: Core passed 85/85; the fresh full app suite passed 185 and skipped 2 external fixtures out of 187; the no-environment bench passed 1 and skipped 2; and the exact Great Wall gate passed 1/1 with the unchanged strict oracle. The final independent whole-diff reviewer reported no Critical, Important, or Minor finding and marked the implementation ready to commit. The only known coverage limitation is that the exact Costco image is no longer present at its supplied Desktop path, so its optional real-image bench remains an explicit skip rather than a fabricated substitute.
+
 ## Execution context and file map
+
+The remaining Tasks 0–5 document the superseded 2026-08-23 whole-image ML Kit iteration. They are retained for traceability only; Tasks R1–R2 above are the executable plan.
 
 The design specification is:
 

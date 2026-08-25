@@ -230,6 +230,26 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {
             sourceWidth: cgImage.width,
             sourceHeight: cgImage.height
         )
+
+        if plan.isAdaptive {
+            let tilePlan = try VisionReceiptTilePlanner.plan(
+                sourceWidth: cgImage.width,
+                sourceHeight: cgImage.height
+            )
+            diagnosticsStore.replace(
+                with: ReceiptOCRDiagnostics(
+                    didCorrectPerspective: didCorrectPerspective,
+                    correctedImage: image,
+                    note: "\(geometryNote)；\(tilePlan.diagnosticNote)"
+                )
+            )
+            let lines = try VisionReceiptOCRService.recognizeVerticalTiles(
+                in: cgImage,
+                plan: tilePlan
+            )
+            return OCRLayout(lines: OCRLayoutSorter.sorted(lines))
+        }
+
         diagnosticsStore.replace(
             with: ReceiptOCRDiagnostics(
                 didCorrectPerspective: didCorrectPerspective,

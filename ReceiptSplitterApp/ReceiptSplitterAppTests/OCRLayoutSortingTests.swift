@@ -271,3 +271,597 @@ extension OCRRecognitionScalePlannerTests {
         XCTAssertTrue(diagnostics.note.hasPrefix("run-"))
     }
 }
+
+final class VisionReceiptCurrencyGlyphNormalizerTests: XCTestCase {
+    func testRightColumnExactGlyphConfusionsChangeOnlyLeadingCharacter() {
+        for (input, expected) in [("S0.05", "$0.05"), ("S2,25", "$2,25")] {
+            let line = OCRLine(
+                text: input,
+                x: 0.612,
+                y: 0.417,
+                width: 0.0496,
+                height: 0.018,
+                slope: -0.031
+            )
+
+            let normalized = VisionReceiptCurrencyGlyphNormalizer.normalizing(line)
+
+            XCTAssertEqual(normalized.text, expected)
+            XCTAssertEqual(normalized.x, line.x)
+            XCTAssertEqual(normalized.y, line.y)
+            XCTAssertEqual(normalized.width, line.width)
+            XCTAssertEqual(normalized.height, line.height)
+            XCTAssertEqual(normalized.slope, line.slope)
+        }
+    }
+
+    func testUnapprovedShapesAndColumnsRemainByteForByteUnchanged() {
+        for text in [
+            "$0.05", "SAVED", "S2.2", "S12.345", "S1234.56", "SABC", "s2.25",
+            "-S0.05", "S-0.05", "S0.05 F"
+        ] {
+            let line = OCRLine(
+                text: text,
+                x: 0.61,
+                y: 0.4,
+                width: 0.08,
+                height: 0.02,
+                slope: 0.01
+            )
+
+            XCTAssertEqual(VisionReceiptCurrencyGlyphNormalizer.normalizing(line), line, text)
+        }
+
+        for x in [0.49, 0.5] {
+            let line = OCRLine(
+                text: "S2.25",
+                x: x,
+                y: 0.4,
+                width: 0.08,
+                height: 0.02,
+                slope: 0.01
+            )
+
+            XCTAssertEqual(
+                VisionReceiptCurrencyGlyphNormalizer.normalizing(line),
+                line,
+                "x=\(x)"
+            )
+        }
+    }
+}
+
+final class VisionReceiptTilePlannerTests: XCTestCase {
+    func testGreatWallPlanUsesExactAnchoredTilesAndFourMegapixelCap() throws {
+        let plan = try VisionReceiptTilePlanner.plan(sourceWidth: 1_369, sourceHeight: 6_385)
+
+        XCTAssertEqual(plan.maximumTilePixels, 4_000_000)
+        XCTAssertEqual(plan.tileHeight, 2_800)
+        XCTAssertEqual(plan.overlap, 600)
+        XCTAssertEqual(plan.stride, 2_200)
+        XCTAssertEqual(plan.tiles.map(\.sourceY), [0, 2_200, 3_585])
+        XCTAssertEqual(plan.tiles.map(\.height), [2_800, 2_800, 2_800])
+        XCTAssertEqual(plan.tiles.map(\.ownershipStart), [0, 2_500, 4_292.5])
+        XCTAssertEqual(plan.tiles.map(\.ownershipEnd), [2_500, 4_292.5, 6_385])
+        XCTAssertEqual(plan.tiles.map(\.pixelCount), [3_833_200, 3_833_200, 3_833_200])
+        XCTAssertTrue(plan.tiles.allSatisfy { $0.pixelCount <= Int64(plan.maximumTilePixels) })
+        XCTAssertTrue(plan.diagnosticNote.contains("Apple Vision纵向重叠切片"), plan.diagnosticNote)
+        XCTAssertTrue(plan.diagnosticNote.contains("切片=3"), plan.diagnosticNote)
+        XCTAssertTrue(plan.diagnosticNote.contains("1369×2800"), plan.diagnosticNote)
+        XCTAssertTrue(plan.diagnosticNote.contains("4MP上限"), plan.diagnosticNote)
+        XCTAssertFalse(plan.diagnosticNote.contains("primary="), plan.diagnosticNote)
+        XCTAssertFalse(plan.diagnosticNote.contains("8MP"), plan.diagnosticNote)
+    }
+
+    func testOwnershipIsSeamlessAndMidpointBelongsToFollowingTile() throws {
+        let plan = try VisionReceiptTilePlanner.plan(sourceWidth: 1_369, sourceHeight: 6_385)
+
+        for center in stride(from: 0.0, through: 6_385.0, by: 0.5) {
+            XCTAssertEqual(
+                plan.tiles.filter { $0.owns(globalTopCenter: center) }.count,
+                1,
+                "center \(center) must have exactly one owner"
+            )
+        }
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 0), 0)
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 2_499.999), 0)
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 2_500), 1)
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 4_292.499), 1)
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 4_292.5), 2)
+        XCTAssertEqual(plan.ownerIndex(forGlobalTopCenter: 6_385), 2)
+        XCTAssertNil(plan.ownerIndex(forGlobalTopCenter: -0.001))
+        XCTAssertNil(plan.ownerIndex(forGlobalTopCenter: 6_385.001))
+    }
+
+    func testSingleTileSmallHeightAndFinalAnchorEdges() throws {
+        let small = try VisionReceiptTilePlanner.plan(sourceWidth: 1_369, sourceHeight: 500)
+        XCTAssertEqual(small.tileHeight, 500)
+        XCTAssertEqual(small.overlap, 125)
+        XCTAssertEqual(small.stride, 375)
+        XCTAssertEqual(small.tiles.map(\.sourceY), [0])
+        XCTAssertEqual(small.ownerIndex(forGlobalTopCenter: 500), 0)
+
+        let exactMaximumHeight = try VisionReceiptTilePlanner.plan(sourceWidth: 1_000, sourceHeight: 2_800)
+        XCTAssertEqual(exactMaximumHeight.tiles.map(\.sourceY), [0])
+
+        let onePixelLonger = try VisionReceiptTilePlanner.plan(sourceWidth: 1_000, sourceHeight: 2_801)
+        XCTAssertEqual(onePixelLonger.tiles.map(\.sourceY), [0, 1])
+        XCTAssertEqual(onePixelLonger.tiles.last?.sourceY, 1)
+
+        let oneRowAtCap = try VisionReceiptTilePlanner.plan(sourceWidth: 4_000_000, sourceHeight: 1)
+        XCTAssertEqual(oneRowAtCap.tileHeight, 1)
+        XCTAssertEqual(oneRowAtCap.overlap, 0)
+        XCTAssertEqual(oneRowAtCap.stride, 1)
+        XCTAssertEqual(oneRowAtCap.tiles.map(\.pixelCount), [4_000_000])
+    }
+
+    func testInvalidAndImpossibleSourceSizesFailDiagnostically() {
+        XCTAssertThrowsError(try VisionReceiptTilePlanner.plan(sourceWidth: 0, sourceHeight: 100)) { error in
+            XCTAssertEqual(
+                error as? VisionReceiptTilePlanningError,
+                .invalidSourceSize(width: 0, height: 100)
+            )
+        }
+        XCTAssertThrowsError(try VisionReceiptTilePlanner.plan(sourceWidth: 100, sourceHeight: -1)) { error in
+            XCTAssertEqual(
+                error as? VisionReceiptTilePlanningError,
+                .invalidSourceSize(width: 100, height: -1)
+            )
+        }
+        XCTAssertThrowsError(try VisionReceiptTilePlanner.plan(sourceWidth: 4_000_001, sourceHeight: 1)) { error in
+            XCTAssertEqual(
+                error as? VisionReceiptTilePlanningError,
+                .sourceWidthExceedsPixelCap(width: 4_000_001, maximumTilePixels: 4_000_000)
+            )
+            XCTAssertTrue(error.localizedDescription.contains("4MP"), error.localizedDescription)
+        }
+    }
+}
+
+final class VisionReceiptTileGeometryTests: XCTestCase {
+    func testBottomLeftCoordinatesAndBottomEdgeSlopeMapToWholeImage() {
+        let mapper = VisionReceiptTileCoordinateMapper(
+            sourceY: 200,
+            tileHeight: 400,
+            fullHeight: 1_000
+        )
+        let localBox = CGRect(x: 0.2, y: 0.25, width: 0.3, height: 0.1)
+
+        let globalBox = mapper.globalBoundingBox(for: localBox)
+        XCTAssertEqual(globalBox.minX, 0.2, accuracy: 1e-12)
+        XCTAssertEqual(globalBox.minY, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(globalBox.width, 0.3, accuracy: 1e-12)
+        XCTAssertEqual(globalBox.height, 0.04, accuracy: 1e-12)
+        XCTAssertEqual(mapper.globalTopCenter(for: localBox), 480, accuracy: 1e-12)
+        XCTAssertEqual(
+            mapper.globalSlope(
+                bottomLeft: CGPoint(x: 0.2, y: 0.25),
+                bottomRight: CGPoint(x: 0.5, y: 0.4)
+            ),
+            0.2,
+            accuracy: 1e-12
+        )
+    }
+
+    func testFullBoxDistanceFromCropEdgePenalizesSeamClipping() {
+        let mapper = VisionReceiptTileCoordinateMapper(
+            sourceY: 2_200,
+            tileHeight: 2_800,
+            fullHeight: 6_385
+        )
+        let clippedAtTopEdge = CGRect(
+            x: 0.1,
+            y: 1 - CGFloat(2_360 - 2_200) / CGFloat(2_800),
+            width: 0.8,
+            height: CGFloat(2_360 - 2_200) / CGFloat(2_800)
+        )
+        let fullyContained = CGRect(
+            x: 0.1,
+            y: 1 - CGFloat(2_295 - 2_200) / CGFloat(2_800),
+            width: 0.8,
+            height: CGFloat(2_295 - 2_245) / CGFloat(2_800)
+        )
+
+        XCTAssertEqual(mapper.distanceFromCropEdge(for: clippedAtTopEdge), 0, accuracy: 1e-12)
+        XCTAssertEqual(mapper.distanceFromCropEdge(for: fullyContained), 45, accuracy: 1e-12)
+    }
+
+    func testNonWhitespaceRangesDriveTrueTokenBoxes() {
+        let text = " \tMILK  $1.50\n牛奶 "
+        let ranges = VisionReceiptTokenization.nonWhitespaceRanges(in: text)
+        XCTAssertEqual(ranges.map { String(text[$0]) }, ["MILK", "$1.50", "牛奶"])
+
+        let mapper = VisionReceiptTileCoordinateMapper(sourceY: 0, tileHeight: 500, fullHeight: 1_000)
+        let lineGeometry = VisionReceiptTextGeometry(
+            boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.8, height: 0.1),
+            bottomLeft: CGPoint(x: 0.1, y: 0.2),
+            bottomRight: CGPoint(x: 0.9, y: 0.2)
+        )
+        let tokenBoxes: [String: VisionReceiptTextGeometry] = [
+            "MILK": VisionReceiptTextGeometry(
+                boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.1),
+                bottomLeft: CGPoint(x: 0.1, y: 0.2),
+                bottomRight: CGPoint(x: 0.3, y: 0.2)
+            ),
+            "$1.50": VisionReceiptTextGeometry(
+                boundingBox: CGRect(x: 0.65, y: 0.2, width: 0.2, height: 0.1),
+                bottomLeft: CGPoint(x: 0.65, y: 0.2),
+                bottomRight: CGPoint(x: 0.85, y: 0.2)
+            ),
+            "牛奶": VisionReceiptTextGeometry(
+                boundingBox: CGRect(x: 0.35, y: 0.2, width: 0.15, height: 0.1),
+                bottomLeft: CGPoint(x: 0.35, y: 0.2),
+                bottomRight: CGPoint(x: 0.5, y: 0.2)
+            )
+        ]
+
+        let lines = VisionReceiptTokenBuilder.lines(
+            text: text,
+            lineGeometry: lineGeometry,
+            mapper: mapper,
+            tokenGeometry: { tokenBoxes[String(text[$0])] }
+        )
+        XCTAssertEqual(lines.map(\.text), ["MILK", "$1.50", "牛奶"])
+        XCTAssertEqual(lines.map(\.x), [0.1, 0.65, 0.35])
+        XCTAssertEqual(lines.map(\.y), [0.6, 0.6, 0.6])
+        XCTAssertEqual(lines.map(\.height), [0.05, 0.05, 0.05])
+    }
+
+    func testMissingTokenBoxPreservesTheEntireRecognizedLine() throws {
+        let text = "MILK $1.50"
+        let mapper = VisionReceiptTileCoordinateMapper(sourceY: 200, tileHeight: 400, fullHeight: 1_000)
+        let lineGeometry = VisionReceiptTextGeometry(
+            boundingBox: CGRect(x: 0.1, y: 0.25, width: 0.8, height: 0.1),
+            bottomLeft: CGPoint(x: 0.1, y: 0.25),
+            bottomRight: CGPoint(x: 0.9, y: 0.25)
+        )
+
+        let lines = VisionReceiptTokenBuilder.lines(
+            text: text,
+            lineGeometry: lineGeometry,
+            mapper: mapper,
+            tokenGeometry: { range in
+                String(text[range]) == "MILK" ? lineGeometry : nil
+            }
+        )
+
+        let line = try XCTUnwrap(lines.only)
+        XCTAssertEqual(line.text, text)
+        XCTAssertEqual(line.x, 0.1, accuracy: 1e-12)
+        XCTAssertEqual(line.y, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(line.width, 0.8, accuracy: 1e-12)
+        XCTAssertEqual(line.height, 0.04, accuracy: 1e-12)
+    }
+}
+
+final class VisionReceiptLineDeduplicatorTests: XCTestCase {
+    func testCrossTileDuplicateUsesDistanceFromCropEdgeNotTextOrValue() {
+        let closer = candidate(tileIndex: 0, text: "$0.05", edgeDistance: 40)
+        let farther = candidate(tileIndex: 1, text: "$8.77", edgeDistance: 120)
+
+        let selected = VisionReceiptLineDeduplicator.selected(from: [closer, farther])
+
+        XCTAssertEqual(selected.map(\.text), ["$8.77"])
+    }
+
+    func testFullBoxClearancePrefersContainedCrossTileDuplicateOverClippedOne() {
+        let mapper = VisionReceiptTileCoordinateMapper(
+            sourceY: 2_200,
+            tileHeight: 2_800,
+            fullHeight: 6_385
+        )
+        let clippedLocalBox = CGRect(
+            x: 0.1,
+            y: 1 - CGFloat(2_360 - 2_200) / CGFloat(2_800),
+            width: 0.8,
+            height: CGFloat(2_360 - 2_200) / CGFloat(2_800)
+        )
+        let containedLocalBox = CGRect(
+            x: 0.1,
+            y: 1 - CGFloat(2_295 - 2_200) / CGFloat(2_800),
+            width: 0.8,
+            height: CGFloat(2_295 - 2_245) / CGFloat(2_800)
+        )
+        let clippedGlobalBox = mapper.globalBoundingBox(for: clippedLocalBox)
+        let containedGlobalBox = mapper.globalBoundingBox(for: containedLocalBox)
+        let clipped = VisionReceiptLineCandidate(
+            tileIndex: 0,
+            text: "clipped",
+            lineBox: clippedGlobalBox,
+            distanceFromCropEdge: mapper.distanceFromCropEdge(for: clippedLocalBox),
+            tokens: [
+                OCRLine(
+                    text: "clipped",
+                    x: Double(clippedGlobalBox.minX),
+                    y: Double(clippedGlobalBox.minY),
+                    width: Double(clippedGlobalBox.width),
+                    height: Double(clippedGlobalBox.height)
+                )
+            ]
+        )
+        let contained = VisionReceiptLineCandidate(
+            tileIndex: 1,
+            text: "contained",
+            lineBox: containedGlobalBox,
+            distanceFromCropEdge: mapper.distanceFromCropEdge(for: containedLocalBox),
+            tokens: [
+                OCRLine(
+                    text: "contained",
+                    x: Double(containedGlobalBox.minX),
+                    y: Double(containedGlobalBox.minY),
+                    width: Double(containedGlobalBox.width),
+                    height: Double(containedGlobalBox.height)
+                )
+            ]
+        )
+
+        let selected = VisionReceiptLineDeduplicator.selected(from: [clipped, contained])
+
+        XCTAssertEqual(selected.map(\.text), ["contained"])
+    }
+
+    func testCrossTileDistanceTieUsesSmallerTileIndex() {
+        let laterTile = candidate(tileIndex: 2, text: "later", edgeDistance: 100)
+        let earlierTile = candidate(tileIndex: 1, text: "earlier", edgeDistance: 100)
+
+        let selected = VisionReceiptLineDeduplicator.selected(from: [laterTile, earlierTile])
+
+        XCTAssertEqual(selected.map(\.text), ["earlier"])
+    }
+
+    func testSameTileOrLowOverlapCandidatesAreNeverSuppressed() {
+        let first = candidate(tileIndex: 0, text: "first", edgeDistance: 10)
+        let sameTile = candidate(tileIndex: 0, text: "same tile", edgeDistance: 100)
+        let otherRow = VisionReceiptLineCandidate(
+            tileIndex: 1,
+            text: "other row",
+            lineBox: CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.02),
+            distanceFromCropEdge: 100,
+            tokens: [OCRLine(text: "other row", x: 0.1, y: 0.4, width: 0.8, height: 0.02)]
+        )
+
+        let selected = VisionReceiptLineDeduplicator.selected(from: [first, sameTile, otherRow])
+
+        XCTAssertEqual(Set(selected.map(\.text)), Set(["first", "same tile", "other row"]))
+    }
+
+    private func candidate(tileIndex: Int, text: String, edgeDistance: Double) -> VisionReceiptLineCandidate {
+        VisionReceiptLineCandidate(
+            tileIndex: tileIndex,
+            text: text,
+            lineBox: CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.02),
+            distanceFromCropEdge: edgeDistance,
+            tokens: [OCRLine(text: text, x: 0.1, y: 0.5, width: 0.8, height: 0.02)]
+        )
+    }
+}
+
+private extension Array {
+    var only: Element? { count == 1 ? self[0] : nil }
+}
+
+final class UltraLongReceiptOCRBenchTests: XCTestCase {
+    func testGreatWallPreparedImageRecoversPrintedAmounts() async throws {
+        let image = try imageFromEnvironment("BENCH_GREATWALL_IMAGE")
+        let service = MLKitReceiptOCRService()
+        let layout = try await service.recognizePreparedReceipt(
+            in: image,
+            didCorrectPerspective: true,
+            geometryNote: "bench使用已矫正图，跳过二次透视"
+        )
+        let bands: [AmountBand] = [
+            AmountBand(name: "product-13.64", y: 0.812...0.830, expected: "13.64"),
+            AmountBand(name: "product-3.99", y: 0.786...0.803, expected: "3.99"),
+            AmountBand(name: "product-6.98", y: 0.749...0.765, expected: "6.98"),
+            AmountBand(name: "product-1.50-1", y: 0.696...0.711, expected: "1.50"),
+            AmountBand(name: "crv-0.05-1", y: 0.659...0.674, expected: "0.05"),
+            AmountBand(name: "product-1.50-2", y: 0.633...0.647, expected: "1.50"),
+            AmountBand(name: "crv-0.05-2", y: 0.597...0.610, expected: "0.05"),
+            AmountBand(name: "product-1.50-3", y: 0.571...0.585, expected: "1.50"),
+            AmountBand(name: "crv-0.05-3", y: 0.535...0.548, expected: "0.05"),
+            AmountBand(name: "product-3.92", y: 0.513...0.527, expected: "3.92"),
+            AmountBand(name: "crv-0.20", y: 0.465...0.478, expected: "0.20"),
+            AmountBand(name: "product-16.01", y: 0.452...0.466, expected: "16.01"),
+            AmountBand(name: "product-1.50-4", y: 0.415...0.429, expected: "1.50"),
+            AmountBand(name: "crv-0.05-4", y: 0.379...0.393, expected: "0.05"),
+            AmountBand(name: "product-2.25-1", y: 0.357...0.370, expected: "2.25"),
+            AmountBand(name: "crv-0.05-5", y: 0.319...0.333, expected: "0.05"),
+            AmountBand(name: "product-2.25-2", y: 0.297...0.311, expected: "2.25"),
+            AmountBand(name: "crv-0.05-6", y: 0.259...0.273, expected: "0.05"),
+            AmountBand(name: "product-1.98", y: 0.249...0.261, expected: "1.98"),
+            AmountBand(name: "product-1.36", y: 0.213...0.226, expected: "1.36"),
+            AmountBand(name: "subtotal", y: 0.164...0.174, expected: "58.88"),
+            AmountBand(name: "tax", y: 0.153...0.163, expected: "0.77"),
+            AmountBand(name: "total", y: 0.142...0.152, expected: "59.65")
+        ]
+        XCTAssertEqual(bands.count, 23)
+        let rightColumn = layout.lines.filter { $0.x > 0.5 }
+        for band in bands {
+            assertExactlyOneAmount(in: band, lines: rightColumn)
+        }
+
+        let rightAmounts = canonicalAmounts(in: rightColumn)
+        let forbidden = Set(["1.58", "8.05", "8.20", "8.77"])
+        XCTAssertTrue(forbidden.isDisjoint(with: Set(rightAmounts)), "actual: \(rightAmounts)")
+
+        let composedRows = OCRRowComposer.composedRows(from: layout.lines)
+        let savedRows = composedRows.filter { row in
+            let text = row.uppercased()
+            return text.contains("YOU")
+                && text.contains("SAVED")
+                && canonicalAmounts(in: row) == ["6.99"]
+        }
+        XCTAssertEqual(
+            savedRows.count,
+            1,
+            "actual rows: \(composedRows)"
+        )
+        let note = try XCTUnwrap(service.lastDiagnostics?.note)
+        XCTAssertTrue(note.contains("Apple Vision纵向重叠切片"), note)
+        XCTAssertTrue(note.contains("切片=3"), note)
+        XCTAssertTrue(note.contains("1369×2800"), note)
+        XCTAssertTrue(note.contains("4MP上限"), note)
+        XCTAssertTrue(note.contains("自适应=是"), note)
+        XCTAssertFalse(note.contains("primary=1200×5596"), note)
+        XCTAssertFalse(note.contains("8MP上限"), note)
+        print("GreatWall diagnostics: \(note)")
+        print("GreatWall You Saved 6.99 observation: \(savedRows)")
+        print("GreatWall rows: \(composedRows)")
+    }
+
+    func testCostcoPreparedImageKeepsLegacyScaleAndRows() async throws {
+        let image = try imageFromEnvironment("BENCH_COSTCO_IMAGE")
+        let service = MLKitReceiptOCRService()
+        let layout = try await service.recognizePreparedReceipt(
+            in: image,
+            didCorrectPerspective: true,
+            geometryNote: "bench使用已矫正图，跳过二次透视"
+        )
+        let rightAmounts = canonicalAmounts(in: layout.lines.filter { $0.x > 0.5 })
+        assertContainsMultiset(
+            rightAmounts,
+            expected: [
+                "5.49", "0.60", "5.49", "0.60", "17.99", "14.69", "6.99", "23.98",
+                "19.99", "5.97", "15.69", "8.39", "7.99", "133.86"
+            ]
+        )
+
+        let groupedRows = OCRRowComposer.groupedRows(from: layout.lines)
+        assertOCRRowCount(groupedRows, keywords: ["KS", "WATER", "GAL"], amount: "5.49", expected: 2)
+        assertOCRRowCount(groupedRows, keywords: ["REDEMP"], amount: "0.60", expected: 2)
+        assertOCRRowCount(groupedRows, keywords: ["CHEESE", "BREAD"], amount: "17.99")
+        assertOCRRowCount(groupedRows, keywords: ["HORIZON"], amount: "14.69")
+        assertOCRRowCount(groupedRows, keywords: ["CAKE", "FLOSS"], amount: "6.99")
+        assertOCRRowCount(groupedRows, keywords: ["VTY", "DANISH"], amount: "23.98")
+        assertOCRRowCount(groupedRows, keywords: ["PIKE", "PLACE"], amount: "19.99")
+        assertOCRRowCount(groupedRows, keywords: ["KOGI", "TERI"], amount: "5.97")
+        assertOCRRowCount(groupedRows, keywords: ["KS", "MAC", "NUTS"], amount: "15.69")
+        assertOCRRowCount(groupedRows, keywords: ["PASTURE", "EGGS"], amount: "8.39")
+        assertOCRRowCount(groupedRows, keywords: ["LYCHEE"], amount: "7.99")
+
+        let composedRows = OCRRowComposer.composedRows(from: layout.lines)
+        let note = try XCTUnwrap(service.lastDiagnostics?.note)
+        XCTAssertTrue(note.contains("自适应=否"), note)
+        XCTAssertTrue(note.contains("primary=1014×3000"), note)
+        print("Costco diagnostics: \(note)")
+        print("Costco rows: \(composedRows)")
+    }
+
+    func testAmountBandOracleRejectsLetterSignAndCurrencyAdjacentCorruptions() {
+        XCTAssertEqual(canonicalAmounts(in: "S0.05"), [])
+        XCTAssertEqual(canonicalAmounts(in: "B0.77"), [])
+        XCTAssertEqual(canonicalAmounts(in: "0.05S"), [])
+        XCTAssertEqual(canonicalAmounts(in: "S$0.05"), [])
+        XCTAssertEqual(canonicalAmounts(in: "-$0.05"), [])
+        XCTAssertEqual(canonicalAmounts(in: "-0.05"), [])
+        XCTAssertEqual(canonicalAmounts(in: "0.05-"), [])
+        XCTAssertEqual(canonicalAmounts(in: "0.05+"), [])
+        XCTAssertEqual(canonicalAmounts(in: "$0.05-"), [])
+        XCTAssertEqual(canonicalAmounts(in: "0.05$"), [])
+        XCTAssertEqual(canonicalAmounts(in: "$0.05"), ["0.05"])
+        XCTAssertEqual(canonicalAmounts(in: "MILK $1.50"), ["1.50"])
+    }
+
+    private func imageFromEnvironment(_ key: String) throws -> UIImage {
+        guard let path = ProcessInfo.processInfo.environment[key], !path.isEmpty else {
+            throw XCTSkip("未设置 \(key)，跳过真实图片 OCR bench")
+        }
+        let data = try XCTUnwrap(FileManager.default.contents(atPath: path), "无法读取 \(key): \(path)")
+        return try XCTUnwrap(UIImage(data: data), "无法读取 \(key): \(path)")
+    }
+
+    // Deliberately independent from Core's internal parser: this bench oracle only
+    // accepts standalone positive optional-$, 1-3 digit values with a dot/comma
+    // and exactly two decimals. Letter/sign-adjacent corruptions are rejected.
+    private func canonicalAmounts(in lines: [OCRLine]) -> [String] {
+        lines.flatMap { canonicalAmounts(in: $0.text) }
+    }
+
+    private func canonicalAmounts(in text: String) -> [String] {
+        let pattern = #"(?<![\p{L}\p{N}\$\-\+])\$?[0-9]{1,3}[\.,][0-9]{2}(?![\p{L}\p{N}\$\-\+])"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return expression.matches(in: text, range: range).compactMap { match in
+            guard let range = Range(match.range, in: text) else { return nil }
+            return text[range]
+                .replacingOccurrences(of: "$", with: "")
+                .replacingOccurrences(of: ",", with: ".")
+        }
+    }
+
+    private struct AmountBand {
+        let name: String
+        let y: ClosedRange<Double>
+        let expected: String
+    }
+
+    private func assertExactlyOneAmount(
+        in band: AmountBand,
+        lines: [OCRLine],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let bandLines = lines.filter { band.y.contains($0.y) }
+        let actual = canonicalAmounts(in: bandLines)
+        XCTAssertEqual(
+            actual,
+            [band.expected],
+            "\(band.name) \(band.y) lines: \(bandLines)",
+            file: file,
+            line: line
+        )
+        XCTAssertEqual(
+            bandLines.filter { canonicalAmounts(in: $0.text) == [band.expected] }.count,
+            1,
+            "\(band.name) must have exactly one right-column token with a true token box",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertContainsMultiset(
+        _ actual: [String],
+        expected: [String],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        var remaining = actual
+        for value in expected {
+            guard let index = remaining.firstIndex(of: value) else {
+                XCTFail("missing \(value); actual: \(actual)", file: file, line: line)
+                continue
+            }
+            remaining.remove(at: index)
+        }
+    }
+
+    private func assertOCRRowCount(
+        _ rows: [[OCRLine]],
+        keywords: [String],
+        amount: String,
+        expected: Int = 1,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let matchingRows = rows.filter { row in
+            let joined = row.map(\.text).joined(separator: " ").uppercased()
+            return keywords.allSatisfy(joined.contains)
+        }
+        XCTAssertEqual(
+            matchingRows.count,
+            expected,
+            "keywords \(keywords) matched: \(matchingRows.map { $0.map(\.text).joined(separator: " ") })",
+            file: file,
+            line: line
+        )
+        for row in matchingRows {
+            XCTAssertEqual(
+                canonicalAmounts(in: row.filter { $0.x > 0.5 }),
+                [amount],
+                "row: \(row.map(\.text).joined(separator: " "))",
+                file: file,
+                line: line
+            )
+        }
+    }
+}
