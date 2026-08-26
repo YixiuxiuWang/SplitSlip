@@ -1,8 +1,20 @@
 import Foundation
 
+/// 把同一张小票在多个缩放尺度下的 OCR 结果合并，**只修补价格列里畸形的金额**。
+///
+/// 起因与依据（2026-07-19 用 Hawaii 淡墨票做的对照实验，5 个输入尺寸 × 多个缩放）：
+/// - 单一缩放不可靠：`6.99` / `3.59` 这类淡墨字形会随输入尺寸翻转；
+/// - 读错结果通常是 `59`、`E,99` 等畸形，而读对结果是规范金额形态；
+/// - 按行聚合规范结果后，5/5 输入尺寸的整票金额都能恢复且无冲突。
+///
+/// 安全边界：规范基准永不覆盖；不同值冲突时保持原样；基准漏读时必须由至少两个
+/// 独立副尺度达成一致。
 public enum MultiScaleAmountMerger {
+    /// 价格列的左边界（归一化 x）。
     private static let amountColumnMinX = 0.5
+    /// 同一打印行的归一化 y 容差，只吸收重采样造成的亚像素抖动。
     private static let rowTolerance = 0.008
+    /// 基准漏读时，补入金额所需的独立副尺度票数。
     private static let insertionQuorum = 2
     private static let distanceTieTolerance = 0.000_000_001
 
@@ -27,6 +39,9 @@ public enum MultiScaleAmountMerger {
         let value: String
     }
 
+    /// - Parameters:
+    ///   - base: 主尺度结果，替换时保留它的几何、斜率和货币符号风格。
+    ///   - alternates: 同图不同尺度的 OCR 结果，必须处于同一归一化坐标系。
     public static func repairingAmountTokens(base: [OCRLine], alternates: [[OCRLine]]) -> [OCRLine] {
         guard !alternates.isEmpty else { return base }
 

@@ -21,6 +21,7 @@ public enum ParsedReceiptValidator {
         if receipt.taxMinor < 0 { issues.append(.negativeAmount(field: "taxMinor")) }
         if receipt.tipMinor < 0 { issues.append(.negativeAmount(field: "tipMinor")) }
         if receipt.discountMinor < 0 { issues.append(.negativeAmount(field: "discountMinor")) }
+        if receipt.customTipMinor < 0 { issues.append(.negativeAmount(field: "customTipMinor")) }
         for (index, item) in receipt.items.enumerated() {
             if item.amountMinor < 0 {
                 issues.append(.negativeAmount(field: "items[\(index)].amountMinor"))

@@ -1,6 +1,8 @@
 import XCTest
 @testable import ReceiptSplitterCore
 
+/// 多尺度合并的行为约束。夹具沿用 Hawaii 淡墨票真机 dump 里的实际畸形，
+/// 并覆盖超长票里货币符号、重复尺度票数和临近行歧义等安全边界。
 final class MultiScaleAmountMergerTests: XCTestCase {
     private func amount(_ text: String, y: Double, x: Double = 0.604, slope: Double = 0) -> OCRLine {
         OCRLine(text: text, x: x, y: y, width: 0.0496, height: 0.018, slope: slope)
@@ -176,6 +178,7 @@ final class MultiScaleAmountMergerTests: XCTestCase {
         XCTAssertEqual(MultiScaleAmountMerger.canonicalAmount("16,01"), "16.01")
         XCTAssertEqual(MultiScaleAmountMerger.canonicalAmount("$16.01"), "16.01")
         XCTAssertEqual(MultiScaleAmountMerger.canonicalAmount("$16,01"), "16.01")
+        XCTAssertNil(MultiScaleAmountMerger.canonicalAmount("59"))
         XCTAssertNil(MultiScaleAmountMerger.canonicalAmount("16.1"))
         XCTAssertNil(MultiScaleAmountMerger.canonicalAmount("E,99"))
     }

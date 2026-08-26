@@ -329,6 +329,61 @@ final class LedgerCalculatorTests: XCTestCase {
         XCTAssertEqual(breakdown.adjustmentMinor, 0)
         XCTAssertEqual(breakdown.totalMinor, 400, "Matches the magnitude I owe Alice when she paid")
     }
+
+    func testPerItemTaxFollowsTheItemToItsAssignee() {
+        // Attributed tax is folded into the item's amount (taxMinor is display
+        // metadata) and the receipt-level tax bucket is emptied, so the split
+        // carries the tax to whoever takes the item with no extra routing.
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 580, taxMinor: 0)
+        let gloves = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Gloves", quantity: 1, amountMinor: 496, sourceLineReference: nil, taxMinor: 47)
+        let tea = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Tea", quantity: 1, amountMinor: 84, sourceLineReference: nil, crvMinor: 5)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: gloves.id, personId: me.id, amountMinor: 496, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: tea.id, personId: alice.id, amountMinor: 84, isManualOverride: false)
+        ]
+        let r = LedgerCalculator.responsibilities(for: receipt, receiptItems: [gloves, tea], itemShares: shares, people: [me, alice])
+        XCTAssertEqual(r[me.id], 496, "Whoever gets the taxable gloves bears its tax")
+        XCTAssertEqual(r[alice.id], 84, "Tea carries its CRV but no tax")
+        XCTAssertEqual((r[me.id] ?? 0) + (r[alice.id] ?? 0), 580)
+    }
+
+    func testSharedTaxableItemSplitsItsTax() {
+        // A shared taxable item's tax-inclusive amount splits by the shares, so
+        // each person's cut of the tax follows their cut of the item.
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 496, taxMinor: 0)
+        let gloves = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Gloves", quantity: 1, amountMinor: 496, sourceLineReference: nil, taxMinor: 47)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: gloves.id, personId: me.id, amountMinor: 248, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: gloves.id, personId: alice.id, amountMinor: 248, isManualOverride: false)
+        ]
+        let r = LedgerCalculator.responsibilities(for: receipt, receiptItems: [gloves], itemShares: shares, people: [me, alice])
+        XCTAssertEqual(r[me.id], 248)
+        XCTAssertEqual(r[alice.id], 248)
+        XCTAssertEqual((r[me.id] ?? 0) + (r[alice.id] ?? 0), 496, "Tax-inclusive amount splits exactly")
+    }
+
+    func testUnitemizedTaxStillSplitsProportionally() {
+        // taxMinor 0 on the item → no per-item attribution, falls back to the old
+        // proportional spread (no regression).
+        let me = TestFactory.person("Me", isSelf: true, createdAt: 1)
+        let alice = TestFactory.person("Alice", isSelf: false, createdAt: 2)
+        let receiptId = UUID()
+        let receipt = TestFactory.receipt(id: receiptId, payerPersonId: me.id, rawTotalMinor: 1100, taxMinor: 100)
+        let item = ReceiptItem(id: UUID(), receiptId: receiptId, name: "Lunch", quantity: 1, amountMinor: 1000, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: me.id, amountMinor: 600, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: item.id, personId: alice.id, amountMinor: 400, isManualOverride: false)
+        ]
+        let r = LedgerCalculator.responsibilities(for: receipt, receiptItems: [item], itemShares: shares, people: [me, alice])
+        XCTAssertEqual(r[me.id], 660)
+        XCTAssertEqual(r[alice.id], 440)
+    }
 }
 
 private enum TestFactory {

@@ -2,6 +2,69 @@ import XCTest
 @testable import ReceiptSplitterCore
 
 final class ParsedReceiptNormalizerTests: XCTestCase {
+    /// Hawaii Supermarket 淡墨小票：热敏头把价格首位印虚，`JAPAN NOODLE 25.39 OZ`
+    /// 那行的 6.99 整个没读到，模型退而把规格数字 25.39 当成了价格。这个假价格
+    /// 必须被清零，交给校对页标红补全，而不是顶着一个"合理"数字混过去。
+    func testSizeNumberMistakenForPriceIsRejected() {
+        let parsed = ParsedReceipt(
+            merchantName: "HAWAII SUPERMARKET",
+            dateISO8601: "2026-07-18",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "KK SODIUM SOY SAUCE", quantity: 1, amountMinor: 399, sourceLine: "KK SODIUM SOY SAUCE 3.99 A"),
+                ParsedReceiptItem(name: "JAPAN NOODLE", quantity: 1, amountMinor: 2539, sourceLine: "JAPAN NO0DLE 25.39 OZ"),
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 1098,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed, ocrTextLines: [])
+
+        XCTAssertEqual(normalized.items[1].amountMinor, 0, "规格数字冒充的价格应清零待补")
+        XCTAssertEqual(normalized.items[0].amountMinor, 399, "同票其余正常项目不受影响")
+    }
+
+    /// 最重要的防回归约束：账已经对平的小票，无论金额长得多像规格数字都不许动。
+    func testReconciledReceiptIsNeverTouchedBySizeNumberGuard() {
+        let parsed = ParsedReceipt(
+            merchantName: "SHOP",
+            dateISO8601: "2026-07-18",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "MILK", quantity: 1, amountMinor: 100, sourceLine: "MILK 1 GAL")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 100,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed, ocrTextLines: [])
+
+        XCTAssertEqual(normalized.items[0].amountMinor, 100, "账已平就绝不能改金额")
+    }
+
+    /// 没印总额时无从判断对错，同样不动手。
+    func testGuardStandsDownWhenNoPrintedTotal() {
+        let parsed = ParsedReceipt(
+            merchantName: "SHOP",
+            dateISO8601: "2026-07-18",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "CHIPS", quantity: 1, amountMinor: 1600, sourceLine: "CHIPS 16 OZ")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: []
+        )
+
+        let normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(parsed, ocrTextLines: [])
+
+        XCTAssertEqual(normalized.items[0].amountMinor, 1600, "没有总额可对照时不该猜")
+    }
+
     func testCostcoInstantSavingsSummaryNotDoubleCountedInDiscount() {
         // Per-line instant savings already counted (15.60) AND the model also added
         // the "INSTANT SAVINGS 15.60" summary → discount doubled to 31.20.
@@ -344,7 +407,10 @@ final class ParsedReceiptNormalizerTests: XCTestCase {
             "**** TOTAL 12.18"
         ])
 
-        XCTAssertEqual(normalized.tipMinor, 120, "模型整行丢掉的 CRV 押金应从 OCR 原文里捞回并计入费用")
+        // 押金折进各自那瓶水（不再进费用桶），第 N 行押金配第 N 瓶。
+        XCTAssertEqual(normalized.tipMinor, 0, "丢掉的 CRV 押金应折进对应饮料，而不是费用")
+        XCTAssertEqual(normalized.items.map(\.amountMinor), [609, 609])
+        XCTAssertEqual(normalized.items.map(\.crvMinor), [60, 60])
         XCTAssertEqual(normalized.unassignedAmountLines, [])
         XCTAssertEqual(ParsedReceiptValidator.validate(normalized), [])
     }
@@ -377,8 +443,11 @@ final class ParsedReceiptNormalizerTests: XCTestCase {
         ])
 
         XCTAssertEqual(normalized.discountMinor, 800, "尾随减号的即时折扣行应从项目移到优惠")
-        XCTAssertEqual(normalized.tipMinor, 375, "被丢掉的 CRV 押金应从 OCR 原文捞回")
+        // 折扣归位后，第二次折叠把捞回的押金从费用桶转到水上。
+        XCTAssertEqual(normalized.tipMinor, 0, "捞回的 CRV 押金应折进水，而不是留在费用")
         XCTAssertEqual(normalized.items.map(\.name), ["牛肩肉排", "KS 水 加仑"])
+        XCTAssertEqual(normalized.items.map(\.amountMinor), [3922, 924])
+        XCTAssertEqual(normalized.items.map(\.crvMinor), [0, 375])
         XCTAssertEqual(ParsedReceiptValidator.validate(normalized), [])
     }
 

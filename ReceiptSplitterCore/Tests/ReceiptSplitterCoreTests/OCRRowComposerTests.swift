@@ -100,6 +100,28 @@ final class OCRRowComposerTests: XCTestCase {
         XCTAssertEqual(untouched, ["SUBTOTAL 152.90", "152.90"], "两侧都不缺价格时保持原样")
     }
 
+    /// 包装规格被拆行时（"25.39" 和 "OZ" 各成一行），单位必须跟着数字一起
+    /// 缝回商品名。只缝数字会得到 "JAPAN NOODLE 25.39"，下游再也分不清那是
+    /// 规格还是价格，规格守卫直接失效。
+    func testStitchesSizeUnitBackTogetherWithItsNumber() {
+        let stitched = OCRRowComposer.stitchingOrphanAmounts(into: [
+            "JAPAN NOODLE",
+            "25.39",
+            "OZ"
+        ])
+        XCTAssertEqual(stitched, ["JAPAN NOODLE 25.39 OZ"], "规格单位应与数字一并缝回")
+    }
+
+    /// 单位行之外的普通后续行不受影响，缝合行为保持原样。
+    func testOrphanAmountStitchingUnaffectedWhenNextRowIsNotAUnit() {
+        let stitched = OCRRowComposer.stitchingOrphanAmounts(into: [
+            "JAPAN NOODLE",
+            "6.99",
+            "SPINACH 1.29"
+        ])
+        XCTAssertEqual(stitched, ["JAPAN NOODLE 6.99", "SPINACH 1.29"])
+    }
+
     func testDistinctRowsBeyondToleranceStaySeparate() {
         let rows = OCRRowComposer.composedRows(from: [
             OCRLine(text: "BLUEBERRIES", x: 0.05, y: 0.8, width: 0.4, height: 0.03),

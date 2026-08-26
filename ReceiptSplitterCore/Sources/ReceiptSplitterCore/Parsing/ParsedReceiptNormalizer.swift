@@ -14,7 +14,52 @@ public enum ParsedReceiptNormalizer {
         return normalized
     }
 
+    /// 把「取自商品名规格数字的金额」清零，让它以缺失项的身份走到校对页标红，
+    /// 而不是顶着一个非零的假价格混过去。
+    ///
+    /// 触发场景：淡墨小票把价格首位印虚，`JAPAN NOODLE 25.39 OZ  6.99` 这一行
+    /// 的 6.99 整个没读到，模型退而把规格数字 25.39 当成了价格——一个凭空捏造
+    /// 的"合理"数字，比留空危险得多。
+    ///
+    /// 三重保险，避免误伤正常小票：
+    /// 1. **账已经平了就直接返回**——平账说明金额都对，无论长得多像规格数字；
+    /// 2. 没印总额（`totalMinor <= 0`）时不动手，因为此时无从判断对错；
+    /// 3. 规格数字必须是整行**最后一个**数字（见 `trailingSizeNumberMinor`），
+    ///    "COKE 2 L 3.49" 这类真价格还在的行不受影响。
+    public static func rejectingSizeNumberAmounts(_ receipt: ParsedReceipt) -> ParsedReceipt {
+        guard receipt.totalMinor > 0, hasTotalMismatch(receipt) else { return receipt }
+
+        var normalized = receipt
+        var didReject = false
+        for index in normalized.items.indices {
+            let item = normalized.items[index]
+            guard item.amountMinor != 0 else { continue }
+            let searchText = item.sourceLine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? item.name
+                : item.sourceLine
+            guard SuspectAmountDetector.trailingSizeNumberMinor(in: searchText) == item.amountMinor else { continue }
+            normalized.items[index].amountMinor = 0
+            didReject = true
+        }
+        return didReject ? normalized : receipt
+    }
+
+    private static func hasTotalMismatch(_ receipt: ParsedReceipt) -> Bool {
+        ParsedReceiptValidator.validate(receipt).contains {
+            if case .totalMismatch = $0 { return true }
+            return false
+        }
+    }
+
     public static func applyReceiptLevelDiscountCandidates(_ receipt: ParsedReceipt, ocrTextLines: [String]) -> ParsedReceipt {
+        // 规格数字冒充的价格先清掉：留着它会让下面这一串"凑总额"的启发式
+        // 拿一个假数去配平，把错误摊到别的行上。
+        //
+        // CRV must be folded into its beverage BEFORE the fee-candidate search:
+        // containsFeeKeyword matches deposit lines ("ca redemp"), so the search
+        // would otherwise claim a dropped CRV as a fee to reconcile the total,
+        // and mergingCRVIntoBeverages downstream would find nothing to merge.
+        let receipt = foldingDroppedCRVLines(rejectingSizeNumberAmounts(receipt), ocrTextLines: ocrTextLines)
         let existingUnassignedLines = Set(receipt.unassignedAmountLines)
         // Informational savings summaries and dropped fee lines (e.g. CA REDEMP
         // VA bottle deposits) are offered to the candidate search; they are only
@@ -28,7 +73,13 @@ public enum ParsedReceiptNormalizer {
             return trimmed
         }
         guard !injectedCandidateLines.isEmpty else {
-            return applyReceiptLevelDiscountCandidates(receipt)
+            // Second folding chance after the pipeline: discounts are normalized
+            // by now, so a deposit that was unreachable up front (total not yet
+            // reconciled) or recovered into the fee bucket can be attributed.
+            return foldingDroppedCRVLines(
+                applyReceiptLevelDiscountCandidates(receipt),
+                ocrTextLines: ocrTextLines
+            )
         }
 
         var augmented = receipt
@@ -36,7 +87,221 @@ public enum ParsedReceiptNormalizer {
         var normalized = applyReceiptLevelDiscountCandidates(augmented)
         let injectedLineSet = Set(injectedCandidateLines)
         normalized.unassignedAmountLines.removeAll { injectedLineSet.contains($0) }
+        return foldingDroppedCRVLines(normalized, ocrTextLines: ocrTextLines)
+    }
+
+    /// Folds CRV / container-deposit lines into the beverage they belong to (the
+    /// preceding item), tagging `crvMinor`, then attributes the printed sales tax
+    /// to individual items via `ReceiptTaxAllocator`. Both are no-ops when there's
+    /// nothing to attribute, so the receipt total is unaffected.
+    ///
+    /// When the model didn't return the tax rate / taxable base, they are
+    /// recovered from the printed tax line in `ocrTextLines` (e.g.
+    /// "4.49 SALES TAX10.50 0.47" → base 449, rate 1050bp) so attribution
+    /// doesn't depend on model compliance.
+    public static func applyingPerItemTaxAndCRV(_ receipt: ParsedReceipt, ocrTextLines: [String] = []) -> ParsedReceipt {
+        var receipt = receipt
+        if receipt.taxMinor > 0,
+           receipt.taxRateBasisPoints == nil || receipt.taxableBaseMinor == nil,
+           let printed = printedTaxRateAndBase(in: ocrTextLines, taxMinor: receipt.taxMinor) {
+            receipt.taxRateBasisPoints = receipt.taxRateBasisPoints ?? printed.rateBasisPoints
+            receipt.taxableBaseMinor = receipt.taxableBaseMinor ?? printed.baseMinor
+        }
+        return allocatingPerItemTax(mergingCRVIntoBeverages(receipt))
+    }
+
+    /// Parses the printed tax line for the rate and taxable base. Conservative by
+    /// design: the line must mention "tax" and end with the known tax amount (the
+    /// anchor); the rate token must carry a decimal point or "%" and sit before
+    /// the amount (so a bare tax amount like "TAX 3.75" is never read as a rate).
+    private static func printedTaxRateAndBase(in lines: [String], taxMinor: Int) -> (rateBasisPoints: Int?, baseMinor: Int?)? {
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:,\d{3})*|\d+)(\.\d{1,2})?(%?)"#) else { return nil }
+
+        for rawLine in lines {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.lowercased().contains("tax") else { continue }
+
+            let matches = regex.matches(in: line, range: NSRange(line.startIndex..., in: line))
+            let tokens: [(valueMinor: Int, hasDecimal: Bool, hasPercent: Bool)] = matches.compactMap { match in
+                guard let wholeRange = Range(match.range(at: 1), in: line),
+                      let whole = Int(line[wholeRange].replacingOccurrences(of: ",", with: "")) else { return nil }
+                var fraction = 0
+                var hasDecimal = false
+                if match.range(at: 2).location != NSNotFound, let fractionRange = Range(match.range(at: 2), in: line) {
+                    hasDecimal = true
+                    let digits = line[fractionRange].dropFirst()   // strip "."
+                    fraction = (Int(digits) ?? 0) * (digits.count == 1 ? 10 : 1)
+                }
+                let hasPercent = match.range(at: 3).length > 0
+                return (whole * 100 + fraction, hasDecimal, hasPercent)
+            }
+
+            // Anchor: the trailing amount is the tax we already know about.
+            guard tokens.count >= 2, let last = tokens.last, last.valueMinor == taxMinor else { continue }
+
+            let rateToken = tokens[tokens.count - 2]
+            let rateBasisPoints: Int?
+            if rateToken.hasDecimal || rateToken.hasPercent,
+               (100...2500).contains(rateToken.valueMinor) {   // 1%...25%, in basis points
+                rateBasisPoints = rateToken.valueMinor
+            } else {
+                rateBasisPoints = nil
+            }
+
+            let baseToken = tokens.count >= 3 ? tokens[0] : nil
+            let baseMinor: Int?
+            if let baseToken, baseToken.hasDecimal, !baseToken.hasPercent, baseToken.valueMinor > taxMinor {
+                baseMinor = baseToken.valueMinor
+            } else {
+                baseMinor = nil
+            }
+
+            if rateBasisPoints != nil || baseMinor != nil {
+                return (rateBasisPoints, baseMinor)
+            }
+        }
+        return nil
+    }
+
+    /// Recovers CRV / container-deposit lines that the model did not return as
+    /// items: folds each printed CRV row into the nearest preceding item row,
+    /// gated on the receipt total so an already-counted deposit is never added
+    /// twice. Handles both failure modes — the deposit dropped outright (total
+    /// short by exactly its amount) and the deposit misfiled as a fee/tip
+    /// (total reconciled, tip holding the amount).
+    private static func foldingDroppedCRVLines(_ receipt: ParsedReceipt, ocrTextLines: [String]) -> ParsedReceipt {
+        guard receipt.totalMinor > 0, !receipt.items.isEmpty,
+              // Already an item — mergingCRVIntoBeverages will take it from here.
+              !receipt.items.contains(where: { isCRVLine("\($0.name) \($0.sourceLine)") }),
+              // Already attributed by an earlier folding pass — never fold twice.
+              !receipt.items.contains(where: { $0.crvMinor > 0 })
+        else { return receipt }
+
+        // Printed CRV rows with a resolvable amount and an item row above them.
+        var folds: [(targetIndex: Int, amount: Int, line: String)] = []
+        for (rowIndex, rawLine) in ocrTextLines.enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isCRVLine(line),
+                  let amount = trailingAmountMinor(in: line) ?? lastDecimalAmountMinor(in: line),
+                  amount > 0,
+                  let targetIndex = nearestItemIndex(above: rowIndex, rows: ocrTextLines, items: receipt.items)
+            else { continue }
+            folds.append((targetIndex, amount, line))
+        }
+        guard !folds.isEmpty else { return receipt }
+
+        let foldSum = folds.reduce(0) { $0 + $1.amount }
+        let computedTotal = receipt.items.reduce(0) { $0 + $1.amountMinor }
+            + receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
+
+        var normalized = receipt
+        if computedTotal + foldSum == receipt.totalMinor {
+            // Deposits were dropped outright; folding them in reconciles the total.
+        } else if computedTotal == receipt.totalMinor, receipt.tipMinor == foldSum {
+            // Deposits were misfiled as a fee: the tip holds exactly their sum.
+            normalized.tipMinor = 0
+        } else {
+            // Anything else is ambiguous (e.g. a genuine fee in the tip) — don't guess.
+            return receipt
+        }
+        for fold in folds {
+            normalized.items[fold.targetIndex].amountMinor += fold.amount
+            normalized.items[fold.targetIndex].crvMinor += fold.amount
+            normalized.unassignedAmountLines.removeAll {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines) == fold.line
+            }
+        }
         return normalized
+    }
+
+    /// Receipt rows often end with a tax flag after the price ("CRV BEVERAGES
+    /// 0.05 F"), which the strict end-anchored parser rejects; take the last
+    /// printed decimal amount instead.
+    private static func lastDecimalAmountMinor(in line: String) -> Int? {
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})"#) else { return nil }
+        let range = NSRange(line.startIndex..., in: line)
+        guard let match = regex.matches(in: line, range: range).last,
+              let wholeRange = Range(match.range(at: 1), in: line),
+              let fractionRange = Range(match.range(at: 2), in: line),
+              let whole = Int(line[wholeRange].replacingOccurrences(of: ",", with: "")),
+              let fraction = Int(line[fractionRange]) else { return nil }
+        return whole * 100 + fraction
+    }
+
+    /// The item whose source row sits closest above `rowIndex` — receipts print
+    /// the deposit directly under the beverage it belongs to.
+    private static func nearestItemIndex(above rowIndex: Int, rows: [String], items: [ParsedReceiptItem]) -> Int? {
+        var row = rowIndex - 1
+        while row >= 0 {
+            let text = rows[row].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !isCRVLine(text) {
+                let matches = items.indices.filter {
+                    items[$0].sourceLine.trimmingCharacters(in: .whitespacesAndNewlines) == text
+                }
+                if !matches.isEmpty {
+                    // Same product bought twice prints identical rows; pair the
+                    // Nth occurrence of the row with the Nth item bearing it.
+                    let occurrence = (0...row).count {
+                        rows[$0].trimmingCharacters(in: .whitespacesAndNewlines) == text
+                    }
+                    return matches[min(occurrence, matches.count) - 1]
+                }
+            }
+            row -= 1
+        }
+        return nil
+    }
+
+    private static func mergingCRVIntoBeverages(_ receipt: ParsedReceipt) -> ParsedReceipt {
+        var items = receipt.items
+        var index = items.count - 1
+        while index >= 0 {
+            let item = items[index]
+            if index > 0, isCRVLine("\(item.name) \(item.sourceLine)") {
+                items[index - 1].amountMinor += item.amountMinor
+                items[index - 1].crvMinor += item.amountMinor
+                items.remove(at: index)
+            }
+            index -= 1
+        }
+        var normalized = receipt
+        normalized.items = items
+        return normalized
+    }
+
+    private static func allocatingPerItemTax(_ receipt: ParsedReceipt) -> ParsedReceipt {
+        guard receipt.taxMinor > 0, !receipt.items.isEmpty else { return receipt }
+        let allocation = ReceiptTaxAllocator.allocate(
+            itemAmountsMinor: receipt.items.map(\.amountMinor),
+            taxableFlags: receipt.items.map(\.isTaxable),
+            printedTaxMinor: receipt.taxMinor,
+            taxRateBasisPoints: receipt.taxRateBasisPoints,
+            printedTaxableBaseMinor: receipt.taxableBaseMinor
+        )
+        // Couldn't reconcile against the printed tax — keep it lumped (and split
+        // proportionally downstream) rather than guess.
+        guard allocation.confidence != .unattributed else { return receipt }
+
+        // Like CRV: the attributed tax is folded into the item's price (the item
+        // shows what it actually costs; taxMinor is the tag explaining how much
+        // of that is tax) and leaves the receipt-level tax bucket. The apportion
+        // sums exactly to the printed tax, so the bucket empties completely and
+        // items + tax + tip - discount == total still holds.
+        var normalized = receipt
+        for index in normalized.items.indices {
+            let taxMinor = allocation.perItemTaxMinor[index]
+            normalized.items[index].taxMinor = taxMinor
+            normalized.items[index].isTaxable = taxMinor > 0
+            normalized.items[index].amountMinor += taxMinor
+        }
+        normalized.taxMinor = 0
+        return normalized
+    }
+
+    private static func isCRVLine(_ text: String) -> Bool {
+        let lowercased = text.lowercased()
+        return ["crv", "ca redemp", "redemp va", "redemp val", "bottle deposit", "container deposit", "瓶罐押金", "容器押金"]
+            .contains { lowercased.contains($0) }
     }
 
     private static func applyingAmountCandidatesIfNeeded(_ receipt: ParsedReceipt) -> ParsedReceipt {
@@ -226,7 +491,11 @@ public enum ParsedReceiptNormalizer {
 
         for (index, item) in receipt.items.enumerated() {
             let text = "\(item.name) \(item.sourceLine)"
+            // CRV/container deposits stay as items so they can be folded into the
+            // beverage they belong to (see mergingCRVIntoBeverages); don't divert
+            // them into the tip/fee bucket.
             guard containsFeeKeyword(text),
+                  !isCRVLine(text),
                   let amount = item.amountMinor == 0
                     ? trailingAmountMinor(in: item.sourceLine) ?? trailingAmountMinor(in: item.name)
                     : item.amountMinor,

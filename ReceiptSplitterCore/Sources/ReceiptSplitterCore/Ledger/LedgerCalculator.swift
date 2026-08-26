@@ -56,8 +56,9 @@ public enum LedgerCalculator {
     ) -> [UUID: Int] {
         let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
         let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+        let scopedItems = receiptItems.filter { $0.receiptId == receipt.id }
         let baseResponsibilities = itemResponsibilities(
-            receiptItems: receiptItems.filter { $0.receiptId == receipt.id },
+            receiptItems: scopedItems,
             sharesByItemId: sharesByItemId
         )
         return responsibilitiesByApplyingReceiptAdjustments(
@@ -80,8 +81,9 @@ public enum LedgerCalculator {
         let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
 
         for receipt in receipts {
+            let scopedItems = itemsByReceiptId[receipt.id, default: []]
             let baseResponsibilities = itemResponsibilities(
-                receiptItems: itemsByReceiptId[receipt.id, default: []],
+                receiptItems: scopedItems,
                 sharesByItemId: sharesByItemId
             )
             let responsibilities = responsibilitiesByApplyingReceiptAdjustments(
@@ -125,8 +127,9 @@ public enum LedgerCalculator {
             if let interval {
                 guard receipt.date >= interval.start, receipt.date < interval.end else { continue }
             }
+            let scopedItems = itemsByReceiptId[receipt.id, default: []]
             let baseResponsibilities = itemResponsibilities(
-                receiptItems: itemsByReceiptId[receipt.id, default: []],
+                receiptItems: scopedItems,
                 sharesByItemId: sharesByItemId
             )
             let responsibilities = responsibilitiesByApplyingReceiptAdjustments(
@@ -212,7 +215,10 @@ public enum LedgerCalculator {
     ) -> [UUID: Int] {
         var responsibilities: [UUID: Int] = [:]
         for item in receiptItems where !isReceiptAdjustmentItem(item) {
-            for share in sharesByItemId[item.id, default: []] {
+            // Attributed tax and CRV are already folded into the item's amount
+            // (item.taxMinor/crvMinor are display metadata), so shares carry them.
+            let shares = sharesByItemId[item.id, default: []]
+            for share in shares {
                 responsibilities[share.personId, default: 0] += share.amountMinor
             }
         }
@@ -224,12 +230,23 @@ public enum LedgerCalculator {
         receipt: Receipt,
         peopleById: [UUID: Person]
     ) -> [UUID: Int] {
+        // Only unattributed tax reaches receipt.taxMinor; it is spread
+        // proportionally along with tip/discount.
         let adjustmentMinor = receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
         guard adjustmentMinor != 0 else { return baseResponsibilities }
 
         let positiveResponsibilities = baseResponsibilities.filter { $0.value > 0 }
         let subtotalMinor = positiveResponsibilities.values.reduce(0, +)
-        guard subtotalMinor > 0 else { return baseResponsibilities }
+        // 没有可按比例分摊的消费额（项目金额全是 0，票上只有小费/税费），但钱是
+        // 实实在在付出去的：均摊给参与这张票的人，而不是让它凭空消失。
+        guard subtotalMinor > 0 else {
+            return responsibilitiesBySplittingEvenly(
+                adjustmentMinor,
+                among: baseResponsibilities,
+                receipt: receipt,
+                peopleById: peopleById
+            )
+        }
 
         var adjustedResponsibilities = baseResponsibilities
         var allocatedMinor = 0
@@ -249,6 +266,36 @@ public enum LedgerCalculator {
             adjustedResponsibilities[recipientId, default: 0] += remainderMinor
         }
 
+        return adjustedResponsibilities
+    }
+
+    /// 均摊兜底：参与人取"这张票上有分账行的人"（金额为 0 也算参与）。
+    /// 一个人都没有时确实无处可摊，只能原样返回。
+    private static func responsibilitiesBySplittingEvenly(
+        _ adjustmentMinor: Int,
+        among baseResponsibilities: [UUID: Int],
+        receipt: Receipt,
+        peopleById: [UUID: Person]
+    ) -> [UUID: Int] {
+        guard !baseResponsibilities.isEmpty else { return baseResponsibilities }
+
+        var adjustedResponsibilities = baseResponsibilities
+        let shareMinor = adjustmentMinor / baseResponsibilities.count
+        var allocatedMinor = 0
+        for personId in baseResponsibilities.keys {
+            adjustedResponsibilities[personId, default: 0] += shareMinor
+            allocatedMinor += shareMinor
+        }
+
+        let remainderMinor = adjustmentMinor - allocatedMinor
+        if remainderMinor != 0,
+           let recipientId = adjustmentRemainderRecipient(
+            responsibilities: baseResponsibilities,
+            payerPersonId: receipt.payerPersonId,
+            peopleById: peopleById
+           ) {
+            adjustedResponsibilities[recipientId, default: 0] += remainderMinor
+        }
         return adjustedResponsibilities
     }
 
