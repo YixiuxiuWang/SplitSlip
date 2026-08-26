@@ -76,15 +76,18 @@ final class PantryStockTests: XCTestCase {
 
     // MARK: - 推断吃完日期
 
-    /// 推断的吃完日期 = 买进来 + 平均复购间隔。
-    /// **下一次采购就是上一批吃完的信号**，跟速率口径是同一个模型。
-    func testProjectedFinishUsesRepurchaseCycle() {
+    /// 推断的吃完日期取 `min(复购间隔, 保质期)`。
+    ///
+    /// 鸡胸是每周买一次（7 天周期），但生鸡肉冷藏只能放 3 天——
+    /// **买得没那么勤不代表它能撑那么久**。这里保质期赢。
+    func testProjectedFinishTakesTheEarlierOfCycleAndSpoilage() {
         let (receipts, items) = weeklyChicken()
         let batches = PantryStockCalculator.batches(receipts: receipts, items: items,
                                                     records: [], profiles: [], asOf: day(21))
         let latest = batches.first!
         XCTAssertEqual(latest.purchasedAt, day(21))
-        XCTAssertEqual(latest.projectedFinishAt, day(28), "7 天一个周期")
+        XCTAssertEqual(latest.projectedFinishAt, day(24), "生肉 3 天，压过 7 天的复购间隔")
+        XCTAssertEqual(latest.projectionSource, .shelfLife)
         XCTAssertEqual(latest.state, .inFridge)
     }
 
@@ -97,14 +100,31 @@ final class PantryStockTests: XCTestCase {
         XCTAssertEqual(batches.last!.state, .presumedFinished)
     }
 
-    /// 只买过一次就没有周期，推不出吃完日期——**不能瞎给一个**。
-    func testSinglePurchaseHasNoProjection() {
+    /// 只买过一次也要给推断——**这是冷启动的关键**。
+    ///
+    /// 原来这里断言「没有周期就不给日期」，结果刚开始用的时候每样东西都只买过
+    /// 一次，推断从没生效过，用户得手动拖每一根。现在退回保质期。
+    func testSinglePurchaseFallsBackToShelfLife() {
         let id = UUID()
         let batches = PantryStockCalculator.batches(
             receipts: [receipt(id, day(0))],
             items: [item(id, "牛香蕉腱", "BEEF BANANA SHANK")],
-            records: [], profiles: [], asOf: day(3))
+            records: [], profiles: [], asOf: day(1))
+        XCTAssertEqual(batches[0].projectedFinishAt, day(3), "生肉 3 天")
+        XCTAssertEqual(batches[0].projectionSource, .shelfLife)
+        XCTAssertEqual(batches[0].state, .inFridge)
+    }
+
+    /// 真正推不出来的只剩一种：既不是生鲜（没有保质期常识）、又没买过第二次。
+    /// 这时候仍然**不瞎给日期**。
+    func testNonPerishableWithoutHistoryStaysUnknown() {
+        let id = UUID()
+        let batches = PantryStockCalculator.batches(
+            receipts: [receipt(id, day(0))],
+            items: [item(id, "大米", "RICE 5 LB")],
+            records: [], profiles: [], asOf: day(3), includeNonPerishable: true)
         XCTAssertNil(batches[0].projectedFinishAt)
+        XCTAssertEqual(batches[0].projectionSource, .none)
         XCTAssertEqual(batches[0].state, .unknownCycle)
     }
 
@@ -123,14 +143,15 @@ final class PantryStockTests: XCTestCase {
         XCTAssertEqual(confirmed.remainingFraction(asOf: day(21)), 0, "确认过就是没了")
     }
 
-    func testRemainingFractionDecaysOverCycle() {
+    /// 剩余量按「买进来 → 推断终点」这段线性衰减。窗口是 3 天（生肉保质期）。
+    func testRemainingFractionDecaysOverTheWindow() {
         let (receipts, items) = weeklyChicken()
         let batches = PantryStockCalculator.batches(receipts: receipts, items: items,
                                                     records: [], profiles: [], asOf: day(21))
         let latest = batches.first!
         XCTAssertEqual(latest.remainingFraction(asOf: day(21)), 1.0, accuracy: 0.01, "刚买")
-        XCTAssertEqual(latest.remainingFraction(asOf: day(24)), 0.57, accuracy: 0.02, "过了一半多")
-        XCTAssertEqual(latest.remainingFraction(asOf: day(28)), 0.0, accuracy: 0.01, "到期")
+        XCTAssertEqual(latest.remainingFraction(asOf: day(22)), 0.67, accuracy: 0.02, "过了三分之一")
+        XCTAssertEqual(latest.remainingFraction(asOf: day(24)), 0.0, accuracy: 0.01, "到期")
         XCTAssertEqual(latest.remainingFraction(asOf: day(40)), 0.0, accuracy: 0.01, "过期不会变负")
     }
 

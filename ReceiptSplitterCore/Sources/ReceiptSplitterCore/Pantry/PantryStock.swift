@@ -29,6 +29,16 @@ public struct PantryStockRecord: Codable, Identifiable, Hashable, Sendable {
 
 /// 冰箱里（或曾经在冰箱里）的一批货。
 public struct PantryStockBatch: Identifiable, Equatable, Sendable {
+    /// 推断日期的来源。
+    public enum ProjectionSource: Equatable, Sendable {
+        /// 从你自己的复购节奏看出来的——买过几次之后才有。
+        case repurchaseCycle
+        /// 按生鲜常识估的保质期。刚开始用、或者这东西买得太少时走这条。
+        case shelfLife
+        /// 两者都没有。
+        case none
+    }
+
     public enum State: Equatable, Sendable {
         /// 还在冰箱里，推断的吃完日期还没到。
         case inFridge
@@ -46,17 +56,18 @@ public struct PantryStockBatch: Identifiable, Equatable, Sendable {
     public let purchasedAt: Date
     public let grams: Decimal?
     public let amountMinor: Int
-    /// 推断的吃完日期：买进来那天 + 平均复购间隔。
-    ///
-    /// 用复购间隔当保质窗口不是偷懒——**下一次采购就是上一批吃完的信号**，
-    /// 这跟速率口径用的是同一个模型（见 `PantryPurchaseHistory`）。
+    /// 推断的吃完日期，取 `min(复购间隔, 保质期)`——
+    /// 一批东西的终点要么是你又买了，要么是它坏了，哪个先到算哪个。
     public let projectedFinishAt: Date?
+    /// 上面那个日期是怎么来的。界面要能说清楚「这是猜的还是看出来的」。
+    public let projectionSource: ProjectionSource
     /// 用户确认的结局，有就以它为准。
     public let record: PantryStockRecord?
     public let state: State
 
     public init(id: UUID, key: String, displayName: String, purchasedAt: Date,
                 grams: Decimal?, amountMinor: Int, projectedFinishAt: Date?,
+                projectionSource: ProjectionSource = .none,
                 record: PantryStockRecord?, state: State) {
         self.id = id
         self.key = key
@@ -65,6 +76,7 @@ public struct PantryStockBatch: Identifiable, Equatable, Sendable {
         self.grams = grams
         self.amountMinor = amountMinor
         self.projectedFinishAt = projectedFinishAt
+        self.projectionSource = projectionSource
         self.record = record
         self.state = state
     }
@@ -166,8 +178,28 @@ public enum PantryStockCalculator {
 
             let key = PantryItemKeyBuilder.make(sourceLine: item.sourceLineReference, fallbackName: item.name)
             let record = recordsByItem[item.id]
-            let projected = cycles[key.loose].flatMap {
-                Calendar.current.date(byAdding: .day, value: Int($0.rounded()), to: receipt.date)
+            // 终点取两者中先到的那个：又买了，或者坏了。
+            let cycleDays = cycles[key.loose].map { Int($0.rounded()) }
+            let shelfDays = PantryShelfLife.days(name: item.name, sourceLine: item.sourceLineReference)
+            let source: PantryStockBatch.ProjectionSource
+            let effectiveDays: Int?
+            switch (cycleDays, shelfDays) {
+            case let (cycle?, shelf?):
+                effectiveDays = min(cycle, shelf)
+                // 哪个赢了就报哪个——用户问「这日子哪来的」时答得上来。
+                source = cycle <= shelf ? .repurchaseCycle : .shelfLife
+            case let (cycle?, nil):
+                effectiveDays = cycle
+                source = .repurchaseCycle
+            case let (nil, shelf?):
+                effectiveDays = shelf
+                source = .shelfLife
+            case (nil, nil):
+                effectiveDays = nil
+                source = .none
+            }
+            let projected = effectiveDays.flatMap {
+                Calendar.current.date(byAdding: .day, value: $0, to: receipt.date)
             }
 
             let state: PantryStockBatch.State
@@ -187,6 +219,7 @@ public enum PantryStockCalculator {
                 grams: PantryProfileResolver.grams(for: item, profiles: profiles),
                 amountMinor: item.amountMinor,
                 projectedFinishAt: projected,
+                projectionSource: source,
                 record: record,
                 state: state
             )

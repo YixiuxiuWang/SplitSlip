@@ -35,6 +35,27 @@ struct FridgeView: View {
     private var batches: [PantryStockBatch] {
         viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable)
     }
+    /// 时间轴上该出现的批次：还在冰箱里的，加上刚结束不久的那些。
+    ///
+    /// 之前是无脑取最近 12 批，结果一堆几周前就结束的批次占着行、
+    /// 条子却落在可视窗口之外——12 行里 9 行是空的，只剩左边一个名字。
+    /// 时间轴讲的是「现在冰箱里有什么」，早翻篇的东西是历史不是库存。
+    private var timelineBatches: [PantryStockBatch] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        return batches.filter { batch in
+            switch batch.state {
+            case .inFridge, .unknownCycle:
+                return true
+            case .confirmed, .presumedFinished:
+                // 刚结束的留着当参照，看得出「上一批是什么时候没的」。
+                return (batch.finishAt ?? batch.purchasedAt) >= cutoff
+            }
+        }
+    }
+
+    private var presumed: [PantryStockBatch] {
+        batches.filter { $0.state == .presumedFinished }
+    }
     private var inFridge: [PantryStockBatch] {
         batches.filter { $0.state == .inFridge || $0.state == .unknownCycle }
     }
@@ -85,6 +106,29 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
 
+            // 一次确认掉所有「按推算早该吃完」的批次。
+            // 一条条点是体力活，而绝大多数的答案就是「吃完了」。
+            if !presumed.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        _ = viewModel.confirmAllPresumedFinished()
+                    }
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("\(presumed.count) 样按推算该吃完了 · 都确认")
+                            .font(.rowTitle)
+                        Spacer()
+                    }
+                    .foregroundStyle(Self.stockTint)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.md)
+                    .background(Self.stockTint.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
             Toggle("连米面调料一起看", isOn: $includeNonPerishable)
                 .font(.footnote)
                 .tint(AppTheme.primary)
@@ -102,14 +146,16 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
 
-            if batches.isEmpty {
-                Text(includeNonPerishable
-                     ? "还没有采购记录。"
-                     : "最近没买过生鲜。米面调料几乎不会坏，默认不列在这儿——想看就打开上面的开关。")
+            if timelineBatches.isEmpty {
+                Text(batches.isEmpty
+                     ? (includeNonPerishable
+                        ? "还没有采购记录。"
+                        : "最近没买过生鲜。米面调料几乎不会坏，默认不列在这儿——想看就打开上面的开关。")
+                     : "冰箱是空的——买的东西按推算都吃完了。")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
             } else {
-                StockTimeline(batches: Array(batches.prefix(12))) { batch in
+                StockTimeline(batches: Array(timelineBatches.prefix(12))) { batch in
                     editingBatch = batch
                 } onFinishDateChanged: { batch, date in
                     viewModel.upsertPantryStockRecord(

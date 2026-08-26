@@ -906,6 +906,32 @@ final class LedgerViewModel {
         saveSnapshot()
     }
 
+    /// 按推算早该吃完、但还没确认过的批次。
+    var pantryPresumedFinished: [PantryStockBatch] {
+        pantryStockBatches().filter { $0.state == .presumedFinished }
+    }
+
+    /// 一次confirm掉所有「推算早该吃完」的批次，日期就用推算的那天。
+    ///
+    /// 确认一批货原来要点三下（选中 → 打开面板 → 保存），而绝大多数批次的答案
+    /// 就是「吃完了」。一条条点是**纯粹的体力活**，也违背了当初定的原则：
+    /// 正常路径应该零输入，只有异常（扔了、日期不对）才动手。
+    ///
+    /// 不做成自动确认——那是替用户编数据。问一次、一次答完 N 条，是这中间的平衡。
+    @discardableResult
+    func confirmAllPresumedFinished() -> Int {
+        let pending = pantryPresumedFinished
+        guard !pending.isEmpty else { return 0 }
+        for batch in pending {
+            guard let finishedAt = batch.projectedFinishAt else { continue }
+            pantryStockRecords.append(
+                PantryStockRecord(receiptItemId: batch.id, finishedAt: finishedAt, wastedFraction: 0)
+            )
+        }
+        saveSnapshot()
+        return pending.count
+    }
+
     /// 个人浪费率——攒够样本才给，见 `PantryStockCalculator.wasteRate`。
     var pantryWasteRate: Double? {
         PantryStockCalculator.wasteRate(batches: pantryStockBatches(includeNonPerishable: true))
