@@ -55,6 +55,221 @@ final class OCRLayoutSortingTests: XCTestCase {
         XCTAssertEqual(UIImage.Orientation.right.cgImagePropertyOrientation, .right)
         XCTAssertEqual(UIImage.Orientation.rightMirrored.cgImagePropertyOrientation, .rightMirrored)
     }
+
+    // MARK: - 几何自检
+
+    /// 拿 99 Ranch #208 那张票的**真实词框**跑一遍几何自检，确认它算出来的数
+    /// 和手工核对的一致：商品区那几行的行内漂移接近甚至超过一个行距，
+    /// 票尾几行则基本水平。这是判断"透视矫正有没有生效"的那把尺子，
+    /// 尺子本身错了后面全白搭。
+    func testGeometrySelfCheckMeasuresRealReceiptDrift() throws {
+        let layout = OCRLayout(lines: [
+            OCRLine(text: "DELI", x: 0.31644, y: 0.73900, width: 0.02622, height: 0.00900),
+            OCRLine(text: "F", x: 0.57156, y: 0.73700, width: 0.00578, height: 0.00933),
+            OCRLine(text: "F", x: 0.50711, y: 0.73533, width: 0.00444, height: 0.00933),
+            OCRLine(text: "$5.49", x: 0.52800, y: 0.73500, width: 0.03511, height: 0.01100),
+            OCRLine(text: "FIVE", x: 0.47156, y: 0.73300, width: 0.02711, height: 0.01067),
+            OCRLine(text: "ROLL", x: 0.43556, y: 0.73167, width: 0.02667, height: 0.01033),
+            OCRLine(text: "TOFU", x: 0.40089, y: 0.73033, width: 0.02756, height: 0.01000),
+            OCRLine(text: "SOY", x: 0.37244, y: 0.72933, width: 0.02044, height: 0.01000),
+            OCRLine(text: "HAVISTA", x: 0.31600, y: 0.72733, width: 0.04844, height: 0.01100),
+            OCRLine(text: "$2.50", x: 0.40089, y: 0.71900, width: 0.03467, height: 0.01067),
+            OCRLine(text: "Saved:", x: 0.35156, y: 0.71833, width: 0.03956, height: 0.01000),
+            OCRLine(text: "You", x: 0.32356, y: 0.71733, width: 0.02000, height: 0.00967),
+            OCRLine(text: "F", x: 0.57244, y: 0.71467, width: 0.00533, height: 0.00933),
+            OCRLine(text: "$5.49", x: 0.52844, y: 0.71333, width: 0.03511, height: 0.01067),
+            OCRLine(text: "RG", x: 0.48622, y: 0.71167, width: 0.02044, height: 0.00967),
+            OCRLine(text: "SLICES", x: 0.43689, y: 0.71000, width: 0.04133, height: 0.01033),
+            OCRLine(text: "TOFU", x: 0.40178, y: 0.70867, width: 0.02711, height: 0.01167),
+            OCRLine(text: "SOY", x: 0.37289, y: 0.70767, width: 0.02044, height: 0.00967),
+            OCRLine(text: "HAVISTA", x: 0.31600, y: 0.70633, width: 0.04889, height: 0.01067),
+            OCRLine(text: "$2.50", x: 0.40133, y: 0.69667, width: 0.03422, height: 0.01100),
+            OCRLine(text: "You", x: 0.32356, y: 0.69633, width: 0.02000, height: 0.00900),
+            OCRLine(text: "Saved:", x: 0.35200, y: 0.69633, width: 0.03956, height: 0.01033),
+            OCRLine(text: "FROZEN", x: 0.31689, y: 0.68500, width: 0.04133, height: 0.00933),
+            OCRLine(text: "F", x: 0.57378, y: 0.68133, width: 0.00622, height: 0.00900),
+            OCRLine(text: "$6.99", x: 0.53022, y: 0.67900, width: 0.03556, height: 0.01133),
+            OCRLine(text: "CRM", x: 0.49422, y: 0.67867, width: 0.02089, height: 0.00967),
+            OCRLine(text: "CRM-CKSN", x: 0.43022, y: 0.67633, width: 0.05644, height: 0.01100),
+            OCRLine(text: "ICE", x: 0.40267, y: 0.67533, width: 0.01956, height: 0.00967),
+            OCRLine(text: "DAZS", x: 0.36622, y: 0.67467, width: 0.02800, height: 0.01000),
+            OCRLine(text: "HAAGEN", x: 0.31600, y: 0.67367, width: 0.04222, height: 0.01033),
+            OCRLine(text: "MEAT", x: 0.31644, y: 0.66300, width: 0.02800, height: 0.00933),
+            OCRLine(text: "F", x: 0.57467, y: 0.65900, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$9.63", x: 0.53111, y: 0.65700, width: 0.03467, height: 0.01067),
+            OCRLine(text: "ROAST-BONE", x: 0.44533, y: 0.65467, width: 0.06889, height: 0.01133),
+            OCRLine(text: "LOIN", x: 0.41022, y: 0.65400, width: 0.02667, height: 0.00933),
+            OCRLine(text: "PORK", x: 0.37378, y: 0.65300, width: 0.02711, height: 0.00967),
+            OCRLine(text: "NATURAL", x: 0.31156, y: 0.65133, width: 0.05244, height: 0.01267),
+            OCRLine(text: "$4.65", x: 0.40267, y: 0.64200, width: 0.03467, height: 0.01067),
+            OCRLine(text: "Saved:", x: 0.35244, y: 0.64133, width: 0.04044, height: 0.01067),
+            OCRLine(text: "You", x: 0.32400, y: 0.64100, width: 0.02044, height: 0.00933),
+            OCRLine(text: "F", x: 0.57556, y: 0.63667, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$28.27", x: 0.52444, y: 0.63467, width: 0.04222, height: 0.01100),
+            OCRLine(text: "SHANK", x: 0.40311, y: 0.63167, width: 0.03244, height: 0.01000),
+            OCRLine(text: "BANANA", x: 0.35289, y: 0.63067, width: 0.04178, height: 0.01000),
+            OCRLine(text: "BEEF", x: 0.31644, y: 0.63033, width: 0.02800, height: 0.00967),
+            OCRLine(text: "F", x: 0.57600, y: 0.62533, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$35.40", x: 0.52489, y: 0.62300, width: 0.04267, height: 0.01133),
+            OCRLine(text: "SHANK", x: 0.40311, y: 0.62067, width: 0.03333, height: 0.00933),
+            OCRLine(text: "BEEF", x: 0.31689, y: 0.61967, width: 0.02667, height: 0.00867),
+            OCRLine(text: "BANANA", x: 0.35289, y: 0.61967, width: 0.04178, height: 0.00967),
+            OCRLine(text: "PROMOTION", x: 0.31689, y: 0.60867, width: 0.06400, height: 0.00933),
+            OCRLine(text: "us", x: 0.51911, y: 0.04433, width: 0.01422, height: 0.00500),
+            OCRLine(text: "for", x: 0.44267, y: 0.04367, width: 0.01600, height: 0.00767),
+            OCRLine(text: "Thank", x: 0.36933, y: 0.04333, width: 0.04089, height: 0.00800),
+            OCRLine(text: "improvel", x: 0.53822, y: 0.04300, width: 0.05733, height: 0.00967),
+            OCRLine(text: "helpiny", x: 0.46533, y: 0.04233, width: 0.04933, height: 0.00933),
+            OCRLine(text: "you", x: 0.41467, y: 0.04200, width: 0.02267, height: 0.00667),
+            OCRLine(text: "for", x: 0.49556, y: 0.02967, width: 0.02222, height: 0.00933),
+            OCRLine(text: "returns", x: 0.52889, y: 0.02933, width: 0.05333, height: 0.00933),
+            OCRLine(text: "Please", x: 0.32800, y: 0.02833, width: 0.04667, height: 0.01033),
+            OCRLine(text: "keep", x: 0.38356, y: 0.02833, width: 0.03067, height: 0.01067),
+            OCRLine(text: "receipts", x: 0.42489, y: 0.02833, width: 0.06133, height: 0.01000),
+            OCRLine(text: "within", x: 0.59156, y: 0.02833, width: 0.04711, height: 0.01100),
+            OCRLine(text: "Returns", x: 0.40178, y: 0.01967, width: 0.05422, height: 0.00867),
+            OCRLine(text: "accepted", x: 0.52933, y: 0.01833, width: 0.06267, height: 0.01000),
+            OCRLine(text: "30", x: 0.32133, y: 0.01800, width: 0.02578, height: 0.01033),
+            OCRLine(text: "days.", x: 0.35067, y: 0.01800, width: 0.04133, height: 0.01033),
+            OCRLine(text: "are", x: 0.46444, y: 0.01800, width: 0.02356, height: 0.01033),
+            OCRLine(text: "not", x: 0.49778, y: 0.01800, width: 0.02044, height: 0.00933),
+            OCRLine(text: "for", x: 0.60178, y: 0.01800, width: 0.02178, height: 0.01033),
+            OCRLine(text: "or", x: 0.55333, y: 0.01033, width: 0.01467, height: 0.00833),
+            OCRLine(text: "alcoholic", x: 0.31289, y: 0.00967, width: 0.07378, height: 0.00900),
+            OCRLine(text: "beverages,", x: 0.39200, y: 0.00967, width: 0.08044, height: 0.00900),
+            OCRLine(text: "tobacco,", x: 0.47867, y: 0.00933, width: 0.06356, height: 0.00900),
+            OCRLine(text: "specific", x: 0.57733, y: 0.00933, width: 0.06267, height: 0.00900),
+            OCRLine(text: "merchandise", x: 0.32533, y: 0.00167, width: 0.08533, height: 0.00833),
+            OCRLine(text: "categories.", x: 0.42000, y: 0.00167, width: 0.08267, height: 0.00833),
+            OCRLine(text: "Clearance", x: 0.51200, y: 0.00167, width: 0.07200, height: 0.00833),
+            OCRLine(text: "1tem", x: 0.59467, y: 0.00167, width: 0.02889, height: 0.00733),
+        ])
+
+        let report = OCRLayoutDebugDump.geometrySelfCheck(for: layout)
+
+        XCTAssertTrue(report.contains("⚠️"), "这张票的漂移远超半个行距，必须报警。实际：\n\(report)")
+        XCTAssertTrue(report.contains("行内漂移"), report)
+
+        // 报告里每行末尾是"漂移=NNN% 行距"，把最大值抠出来核对量级
+        let percents = report
+            .components(separatedBy: "漂移=")
+            .dropFirst()
+            .compactMap { Int($0.prefix(while: { $0 != "%" }).trimmingCharacters(in: .whitespaces)) }
+        let worst = try XCTUnwrap(percents.max())
+        // 这个数是下界：自检按分组后的行量，而分组本身已经被倾斜带偏，漂移被摊薄。
+        // 同一批词框按真实打印行手工核对是 121% 行距，这里只量到 60% 出头——
+        // 报警照样会响，这就够用了。
+        XCTAssertGreaterThan(worst, 50, "商品区漂移远超半个行距，报告里应该看得到")
+        XCTAssertTrue(report.contains("是下界"), "必须写明这是下界，免得以后误信这个数")
+    }
+
+    /// 同一批词框，把倾斜按行"拉平"（模拟透视矫正生效）之后，自检必须转成通过。
+    func testGeometrySelfCheckPassesOnceRowsAreLevelled() {
+        let tilted = OCRLayout(lines: [
+            OCRLine(text: "DELI", x: 0.31644, y: 0.73900, width: 0.02622, height: 0.00900),
+            OCRLine(text: "F", x: 0.57156, y: 0.73700, width: 0.00578, height: 0.00933),
+            OCRLine(text: "F", x: 0.50711, y: 0.73533, width: 0.00444, height: 0.00933),
+            OCRLine(text: "$5.49", x: 0.52800, y: 0.73500, width: 0.03511, height: 0.01100),
+            OCRLine(text: "FIVE", x: 0.47156, y: 0.73300, width: 0.02711, height: 0.01067),
+            OCRLine(text: "ROLL", x: 0.43556, y: 0.73167, width: 0.02667, height: 0.01033),
+            OCRLine(text: "TOFU", x: 0.40089, y: 0.73033, width: 0.02756, height: 0.01000),
+            OCRLine(text: "SOY", x: 0.37244, y: 0.72933, width: 0.02044, height: 0.01000),
+            OCRLine(text: "HAVISTA", x: 0.31600, y: 0.72733, width: 0.04844, height: 0.01100),
+            OCRLine(text: "$2.50", x: 0.40089, y: 0.71900, width: 0.03467, height: 0.01067),
+            OCRLine(text: "Saved:", x: 0.35156, y: 0.71833, width: 0.03956, height: 0.01000),
+            OCRLine(text: "You", x: 0.32356, y: 0.71733, width: 0.02000, height: 0.00967),
+            OCRLine(text: "F", x: 0.57244, y: 0.71467, width: 0.00533, height: 0.00933),
+            OCRLine(text: "$5.49", x: 0.52844, y: 0.71333, width: 0.03511, height: 0.01067),
+            OCRLine(text: "RG", x: 0.48622, y: 0.71167, width: 0.02044, height: 0.00967),
+            OCRLine(text: "SLICES", x: 0.43689, y: 0.71000, width: 0.04133, height: 0.01033),
+            OCRLine(text: "TOFU", x: 0.40178, y: 0.70867, width: 0.02711, height: 0.01167),
+            OCRLine(text: "SOY", x: 0.37289, y: 0.70767, width: 0.02044, height: 0.00967),
+            OCRLine(text: "HAVISTA", x: 0.31600, y: 0.70633, width: 0.04889, height: 0.01067),
+            OCRLine(text: "$2.50", x: 0.40133, y: 0.69667, width: 0.03422, height: 0.01100),
+            OCRLine(text: "You", x: 0.32356, y: 0.69633, width: 0.02000, height: 0.00900),
+            OCRLine(text: "Saved:", x: 0.35200, y: 0.69633, width: 0.03956, height: 0.01033),
+            OCRLine(text: "FROZEN", x: 0.31689, y: 0.68500, width: 0.04133, height: 0.00933),
+            OCRLine(text: "F", x: 0.57378, y: 0.68133, width: 0.00622, height: 0.00900),
+            OCRLine(text: "$6.99", x: 0.53022, y: 0.67900, width: 0.03556, height: 0.01133),
+            OCRLine(text: "CRM", x: 0.49422, y: 0.67867, width: 0.02089, height: 0.00967),
+            OCRLine(text: "CRM-CKSN", x: 0.43022, y: 0.67633, width: 0.05644, height: 0.01100),
+            OCRLine(text: "ICE", x: 0.40267, y: 0.67533, width: 0.01956, height: 0.00967),
+            OCRLine(text: "DAZS", x: 0.36622, y: 0.67467, width: 0.02800, height: 0.01000),
+            OCRLine(text: "HAAGEN", x: 0.31600, y: 0.67367, width: 0.04222, height: 0.01033),
+            OCRLine(text: "MEAT", x: 0.31644, y: 0.66300, width: 0.02800, height: 0.00933),
+            OCRLine(text: "F", x: 0.57467, y: 0.65900, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$9.63", x: 0.53111, y: 0.65700, width: 0.03467, height: 0.01067),
+            OCRLine(text: "ROAST-BONE", x: 0.44533, y: 0.65467, width: 0.06889, height: 0.01133),
+            OCRLine(text: "LOIN", x: 0.41022, y: 0.65400, width: 0.02667, height: 0.00933),
+            OCRLine(text: "PORK", x: 0.37378, y: 0.65300, width: 0.02711, height: 0.00967),
+            OCRLine(text: "NATURAL", x: 0.31156, y: 0.65133, width: 0.05244, height: 0.01267),
+            OCRLine(text: "$4.65", x: 0.40267, y: 0.64200, width: 0.03467, height: 0.01067),
+            OCRLine(text: "Saved:", x: 0.35244, y: 0.64133, width: 0.04044, height: 0.01067),
+            OCRLine(text: "You", x: 0.32400, y: 0.64100, width: 0.02044, height: 0.00933),
+            OCRLine(text: "F", x: 0.57556, y: 0.63667, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$28.27", x: 0.52444, y: 0.63467, width: 0.04222, height: 0.01100),
+            OCRLine(text: "SHANK", x: 0.40311, y: 0.63167, width: 0.03244, height: 0.01000),
+            OCRLine(text: "BANANA", x: 0.35289, y: 0.63067, width: 0.04178, height: 0.01000),
+            OCRLine(text: "BEEF", x: 0.31644, y: 0.63033, width: 0.02800, height: 0.00967),
+            OCRLine(text: "F", x: 0.57600, y: 0.62533, width: 0.00533, height: 0.00900),
+            OCRLine(text: "$35.40", x: 0.52489, y: 0.62300, width: 0.04267, height: 0.01133),
+            OCRLine(text: "SHANK", x: 0.40311, y: 0.62067, width: 0.03333, height: 0.00933),
+            OCRLine(text: "BEEF", x: 0.31689, y: 0.61967, width: 0.02667, height: 0.00867),
+            OCRLine(text: "BANANA", x: 0.35289, y: 0.61967, width: 0.04178, height: 0.00967),
+            OCRLine(text: "PROMOTION", x: 0.31689, y: 0.60867, width: 0.06400, height: 0.00933),
+            OCRLine(text: "us", x: 0.51911, y: 0.04433, width: 0.01422, height: 0.00500),
+            OCRLine(text: "for", x: 0.44267, y: 0.04367, width: 0.01600, height: 0.00767),
+            OCRLine(text: "Thank", x: 0.36933, y: 0.04333, width: 0.04089, height: 0.00800),
+            OCRLine(text: "improvel", x: 0.53822, y: 0.04300, width: 0.05733, height: 0.00967),
+            OCRLine(text: "helpiny", x: 0.46533, y: 0.04233, width: 0.04933, height: 0.00933),
+            OCRLine(text: "you", x: 0.41467, y: 0.04200, width: 0.02267, height: 0.00667),
+            OCRLine(text: "for", x: 0.49556, y: 0.02967, width: 0.02222, height: 0.00933),
+            OCRLine(text: "returns", x: 0.52889, y: 0.02933, width: 0.05333, height: 0.00933),
+            OCRLine(text: "Please", x: 0.32800, y: 0.02833, width: 0.04667, height: 0.01033),
+            OCRLine(text: "keep", x: 0.38356, y: 0.02833, width: 0.03067, height: 0.01067),
+            OCRLine(text: "receipts", x: 0.42489, y: 0.02833, width: 0.06133, height: 0.01000),
+            OCRLine(text: "within", x: 0.59156, y: 0.02833, width: 0.04711, height: 0.01100),
+            OCRLine(text: "Returns", x: 0.40178, y: 0.01967, width: 0.05422, height: 0.00867),
+            OCRLine(text: "accepted", x: 0.52933, y: 0.01833, width: 0.06267, height: 0.01000),
+            OCRLine(text: "30", x: 0.32133, y: 0.01800, width: 0.02578, height: 0.01033),
+            OCRLine(text: "days.", x: 0.35067, y: 0.01800, width: 0.04133, height: 0.01033),
+            OCRLine(text: "are", x: 0.46444, y: 0.01800, width: 0.02356, height: 0.01033),
+            OCRLine(text: "not", x: 0.49778, y: 0.01800, width: 0.02044, height: 0.00933),
+            OCRLine(text: "for", x: 0.60178, y: 0.01800, width: 0.02178, height: 0.01033),
+            OCRLine(text: "or", x: 0.55333, y: 0.01033, width: 0.01467, height: 0.00833),
+            OCRLine(text: "alcoholic", x: 0.31289, y: 0.00967, width: 0.07378, height: 0.00900),
+            OCRLine(text: "beverages,", x: 0.39200, y: 0.00967, width: 0.08044, height: 0.00900),
+            OCRLine(text: "tobacco,", x: 0.47867, y: 0.00933, width: 0.06356, height: 0.00900),
+            OCRLine(text: "specific", x: 0.57733, y: 0.00933, width: 0.06267, height: 0.00900),
+            OCRLine(text: "merchandise", x: 0.32533, y: 0.00167, width: 0.08533, height: 0.00833),
+            OCRLine(text: "categories.", x: 0.42000, y: 0.00167, width: 0.08267, height: 0.00833),
+            OCRLine(text: "Clearance", x: 0.51200, y: 0.00167, width: 0.07200, height: 0.00833),
+            OCRLine(text: "1tem", x: 0.59467, y: 0.00167, width: 0.02889, height: 0.00733),
+        ])
+        // 逐行减掉该行的最小二乘斜率，等价于矫正后的理想结果
+        var levelled: [OCRLine] = []
+        for row in OCRRowComposer.groupedRows(from: tilted.lines) {
+            let xs = row.map { $0.x + $0.width / 2 }
+            let ys = row.map { $0.y }
+            let n = Double(xs.count)
+            let mx = xs.reduce(0, +) / n
+            let my = ys.reduce(0, +) / n
+            let den = xs.reduce(0) { $0 + ($1 - mx) * ($1 - mx) }
+            let slope = den > 1e-9 ? zip(xs, ys).reduce(0) { $0 + ($1.0 - mx) * ($1.1 - my) } / den : 0
+            for (index, line) in row.enumerated() {
+                levelled.append(OCRLine(
+                    text: line.text,
+                    x: line.x,
+                    y: line.y - slope * (xs[index] - mx),
+                    width: line.width,
+                    height: line.height
+                ))
+            }
+        }
+
+        let report = OCRLayoutDebugDump.geometrySelfCheck(for: OCRLayout(lines: levelled))
+        XCTAssertTrue(report.contains("✅"), "拉平之后自检该通过。实际：\n\(report)")
+    }
 }
 
 final class OCRRecognitionScalePlannerTests: XCTestCase {

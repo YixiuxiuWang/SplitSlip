@@ -6,17 +6,13 @@ struct PersonBalanceCard: View {
     let usdMinor: Int
     let rmbMinor: Int
     let selectedCurrency: Currency
+    /// 自带卡片外壳。多行合并进同一张卡时传 `false`——
+    /// 否则就是卡里套卡，圆角和阴影叠两层。
+    var showsCard = true
 
     var body: some View {
-        HStack(spacing: 14) {
-            Circle()
-                .fill(Color(hex: person.themeColorHex))
-                .frame(width: 52, height: 52)
-                .overlay {
-                    Text(String(person.name.prefix(1)))
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                }
+        HStack(spacing: Space.lg) {
+            PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 52)
             VStack(alignment: .leading, spacing: 4) {
                 Text(person.name)
                     .font(.headline)
@@ -32,7 +28,9 @@ struct PersonBalanceCard: View {
                 .monospacedDigit()
                 .contentTransition(.numericText())
         }
-        .appCard(cornerRadius: 24, padding: 16)
+        .padding(.horizontal, showsCard ? 0 : Space.xl)
+        .padding(.vertical, showsCard ? 0 : Space.lg)
+        .modifier(OptionalCard(enabled: showsCard))
     }
 
     private var selectedAmount: Int {

@@ -20,6 +20,12 @@ let package = Package(
             name: "ReceiptOCRDiag",
             dependencies: ["ReceiptSplitterCore"]
         ),
+        // Dev-only：读账本备份 JSON，统计同一商品跨小票能不能认出是同一个
+        // （口粮/营养构想的 gate）。顺带报规格提取率和复购周期。不进 App。
+        .executableTarget(
+            name: "LedgerPantryDiag",
+            dependencies: ["ReceiptSplitterCore"]
+        ),
         .testTarget(
             name: "ReceiptSplitterCoreTests",
             dependencies: ["ReceiptSplitterCore"]

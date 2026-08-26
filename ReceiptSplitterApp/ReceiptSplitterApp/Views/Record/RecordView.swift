@@ -24,9 +24,19 @@ struct RecordView: View {
 
     var body: some View {
         NavigationStack {
+            GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
+                    // 英雄面板自带水平内缩，所以它不能吃外层的 24pt 边距；
+                    // 用负边距抵掉，其余内容照旧。
                     header
+                        .padding(.horizontal, -24)
+
+                    // 首屏内容不多，原来全堆在顶上、下面空掉快一半。
+                    // 用两个 Spacer 把三个圆钮吊在剩余空间的中间，草稿卡沉到底部。
+                    // 外面套 GeometryReader + minHeight 是为了让 Spacer 在
+                    // ScrollView 里真的能撑开——内容变长时仍然照常滚动。
+                    Spacer(minLength: 12)
 
                     VStack(spacing: 20) {
                         CircularIconButton(
@@ -40,37 +50,56 @@ struct RecordView: View {
                         .frame(maxWidth: .infinity)
 
                         HStack(spacing: 40) {
+                            // 三个录入方式各一个色：靠颜色形成肌肉记忆。
+                            // 主钮（拍照）保持主题绿——它是默认路径，不该跟另外两个平起平坐。
                             PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                CircularIconLabel(systemName: "square.and.arrow.up", title: "上传")
+                                CircularIconLabel(
+                                    systemName: "square.and.arrow.up",
+                                    title: "上传",
+                                    tint: Color(hex: AppTheme.alexHex)
+                                )
                             }
                             .buttonStyle(.plain)
 
-                            CircularIconButton(systemName: "plus", title: "手动") {
+                            CircularIconButton(
+                                systemName: "plus",
+                                title: "手动",
+                                tint: Color(hex: AppTheme.benHex)
+                            ) {
                                 showManualEntry = true
                             }
                         }
                         .frame(maxWidth: .infinity)
                     }
 
+                    Spacer(minLength: 12)
+
                     statusContent
                     draftEntry
+                    recentlyRecorded
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 20)
                 .padding(.bottom, 32)
+                .frame(minHeight: proxy.size.height, alignment: .top)
             }
             .appScreenBackground()
             .toolbar(.hidden, for: .navigationBar)
+            }
             .navigationDestination(isPresented: $showManualEntry) {
                 ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: handleReceiptSaved)
             }
             .navigationDestination(isPresented: $showReview) {
                 if let parsedReceipt = viewModel.parsedReceipt {
                     ReceiptReviewView(
-                        viewModel: ReceiptReviewViewModel(parsedReceipt: parsedReceipt),
+                        viewModel: ReceiptReviewViewModel(
+                            parsedReceipt: parsedReceipt,
+                            ocrLayout: viewModel.lastOCRLayout
+                        ),
                         ledgerViewModel: ledgerViewModel,
                         source: pendingSource,
                         debugOCRLayout: viewModel.lastOCRLayout,
+                        debugOCRDiagnostics: viewModel.lastOCRDiagnostics,
                         onReceiptSaved: handleReceiptSaved
                     )
                 }
@@ -122,19 +151,14 @@ struct RecordView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("记账")
-                    .font(.largeTitle.weight(.bold))
-                Text("拍照、上传或手动录入")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
+        HeroPanel {
+            AdaptiveHStack(spacing: 8) {
+                HeroPanelTitle(title: "记账", subtitle: "拍照、上传或手动录入")
+                DarkCurrencyPicker(selection: Binding(
+                    get: { viewModel.selectedCurrency },
+                    set: { viewModel.selectedCurrency = $0 }
+                ))
             }
-            Spacer()
-            CurrencySegmentedControl(selection: Binding(
-                get: { viewModel.selectedCurrency },
-                set: { viewModel.selectedCurrency = $0 }
-            ))
         }
     }
 
@@ -192,6 +216,45 @@ struct RecordView: View {
         }
     }
 
+    /// 刚记的几笔。
+    ///
+    /// 首屏原来下面空掉快一半。**没有直接搬「最近账单」过来**——那是账本页的活，
+    /// 照搬只会让录入页变成一个更差的账本页。
+    ///
+    /// 这里放的是「刚扫完那笔落地了没」：扫完一张票，第一个念头是确认它记对了，
+    /// 发现错了要能立刻点进去改。所以只列 3 条、可点进详情，
+    /// 没有搜索、没有「全部」入口——想翻账去账本页。
+    @ViewBuilder
+    private var recentlyRecorded: some View {
+        let recent = Array(ledgerViewModel.receipts(matching: "", currency: nil).prefix(3))
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: Space.md) {
+                Text("刚记的")
+                    .font(.fieldLabel)
+                    .tracking(0.5)
+                    .foregroundStyle(AppTheme.muted)
+
+                VStack(spacing: 0) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, receipt in
+                        NavigationLink {
+                            ReceiptDetailView(receipt: receipt, viewModel: ledgerViewModel)
+                        } label: {
+                            ReceiptRowLabel(receipt: receipt, showsCard: false)
+                        }
+                        .buttonStyle(RowButtonStyle())
+
+                        if index < recent.count - 1 {
+                            Divider()
+                                .overlay(AppTheme.lineSoft)
+                                .padding(.leading, Space.lg + 42 + Space.lg)
+                        }
+                    }
+                }
+                .appCard(cornerRadius: 22, padding: 0)
+            }
+        }
+    }
+
     private var draftEntry: some View {
         Button(action: handleDraftTap) {
             HStack(spacing: 14) {
@@ -219,7 +282,7 @@ struct RecordView: View {
             }
             .appCard(cornerRadius: 22, padding: 16)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardButtonStyle())
         .disabled(!isDraftActionable)
     }
 

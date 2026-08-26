@@ -7,8 +7,8 @@ target 'ReceiptSplitterApp' do
   # the SwiftPM wrapper was missing — fixes the "Invalid model path" crash.
   pod 'GoogleMLKit/TextRecognition'
 
-  # 测试目标要能 import MLKitTextRecognition/MLKitVision。只继承搜索路径，
-  # 不重复链接框架。
+  # 测试目标要能 import MLKitTextRecognition/MLKitVision（OCR 预处理的对照实验
+  # 靠 XCTest 驱动真实 ML Kit）。只继承 search paths，不重复链接框架。
   target 'ReceiptSplitterAppTests' do
     inherit! :search_paths
   end

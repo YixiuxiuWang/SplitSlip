@@ -17,7 +17,9 @@ final class ReceiptReviewViewModel {
             case .tax:
                 return "税费"
             case .tip:
-                return "小费/费用"
+                // 票面上印出来的那笔（服务费、CRV 押金……）。用户额外补的小费在
+                // 下面的小费卡片里，两者分开填，免得对账时互相打架。
+                return "票面小费/费用"
             case .total:
                 return "总额"
             }
@@ -28,17 +30,52 @@ final class ReceiptReviewViewModel {
         }
     }
 
+    /// 补录小费的两种给法。按比例＝跟着账单金额走；按金额＝"这顿我给 20 块"，
+    /// 定住不动。两者平级，不是主次关系。
+    enum TipEntryMode: Hashable {
+        case percent
+        case amount
+    }
+
     static let summaryFieldsInDisplayOrder: [SummaryField] = [.discount, .tax, .tip, .total]
 
     var parsedReceipt: ParsedReceipt
+    /// 补录小费的计算基数。没设小费之前它只是个 UI 选项，设了以后写进 customTip。
+    private(set) var tipBase: TipBase = .preTax
+    /// 当前用哪种给法录小费。`customTip.basisPoints` 有值就是按比例。
+    private(set) var tipMode: TipEntryMode = .percent
     private var itemRowIDs: [UUID]
+    /// 价格列里"框宽和字符数对不上"的原始 OCR 行——OCR 框住了完整墨迹却少读了
+    /// 字符（`3.59` 只读出 `59`）。开销只有一次几何扫描，构造时算好即可。
+    private let droppedCharacterRowTexts: Set<String>
+    /// 记住"这家店该归哪一类"。可注入，测试里不碰 UserDefaults。
+    private let recordUserCategoryChoice: @Sendable (ReceiptCategory, String) -> Void
 
-    init(parsedReceipt: ParsedReceipt) {
+    init(
+        parsedReceipt: ParsedReceipt,
+        ocrLayout: OCRLayout? = nil,
+        recordUserCategoryChoice: @escaping @Sendable (ReceiptCategory, String) -> Void = ReceiptReviewViewModel.defaultCategoryChoiceRecorder
+    ) {
         self.parsedReceipt = Self.localizedReceipt(parsedReceipt)
+        self.tipBase = parsedReceipt.customTip?.base ?? .preTax
+        self.tipMode = Self.entryMode(for: parsedReceipt.customTip)
         self.itemRowIDs = parsedReceipt.items.map { _ in UUID() }
+        self.droppedCharacterRowTexts = ocrLayout
+            .map { SuspectAmountDetector.rowTextsWithDroppedAmountCharacters(in: $0) } ?? []
+        self.recordUserCategoryChoice = recordUserCategoryChoice
+    }
+
+    static let defaultCategoryChoiceRecorder: @Sendable (ReceiptCategory, String) -> Void = { category, merchantName in
+        ReceiptCategoryResolver(
+            classifier: DeepSeekReceiptCategoryClassifier(apiKey: ""),
+            memory: UserDefaultsMerchantCategoryMemory()
+        ).rememberUserChoice(category, merchantName: merchantName)
     }
 
     init(receipt: Receipt, items: [ReceiptItem]) {
+        // 补录的小费已经并进了 tipMinor / rawTotalMinor，这里再拆回去，
+        // 好让校对页显示的是票面数字，小费卡片显示的是补录的那笔。
+        let customTipMinor = receipt.customTip?.amountMinor ?? 0
         self.parsedReceipt = ParsedReceipt(
             merchantName: receipt.merchantName,
             dateISO8601: Self.isoDateFormatter.string(from: receipt.date),
@@ -48,17 +85,31 @@ final class ReceiptReviewViewModel {
                     name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLineReference),
                     quantity: item.quantity,
                     amountMinor: item.amountMinor,
-                    sourceLine: item.sourceLineReference ?? item.name
+                    sourceLine: item.sourceLineReference ?? item.name,
+                    isTaxable: item.taxMinor > 0,
+                    taxMinor: item.taxMinor,
+                    crvMinor: item.crvMinor,
+                    weight: item.weight
                 )
             },
             taxMinor: receipt.taxMinor,
-            tipMinor: receipt.tipMinor,
+            tipMinor: receipt.tipMinor - customTipMinor,
             discountMinor: receipt.discountMinor,
-            totalMinor: receipt.rawTotalMinor,
+            totalMinor: receipt.rawTotalMinor - customTipMinor,
             unassignedAmountLines: [],
-            category: receipt.category
+            category: receipt.category,
+            customTip: receipt.customTip,
+            rawTextLines: receipt.rawTextLines
         )
-        self.itemRowIDs = items.map { _ in UUID() }
+        self.tipBase = receipt.customTip?.base ?? .preTax
+        self.tipMode = Self.entryMode(for: receipt.customTip)
+        // 行身份直接沿用原项目的 id：编辑已入账的小票时，保存那一步要靠它把每一行
+        // 认回原来的项目（连同承担人）。用新造的 UUID 就只能按下标配对，删掉中间某
+        // 项以后后面的行会整体错位，把钱记到别人头上。
+        self.itemRowIDs = items.map(\.id)
+        // 已入账的历史小票走这条路径，几何判定只服务于刚扫描出来的票。
+        self.droppedCharacterRowTexts = []
+        self.recordUserCategoryChoice = Self.defaultCategoryChoiceRecorder
     }
 
     var itemRowIdentifiers: [UUID] {
@@ -88,7 +139,7 @@ final class ReceiptReviewViewModel {
             if case .totalMismatch = issue {
                 let itemTotal = parsedReceipt.items.reduce(0) { $0 + $1.amountMinor }
                 let expected = itemTotal + parsedReceipt.taxMinor + parsedReceipt.tipMinor - parsedReceipt.discountMinor
-                return "项目 \(moneyText(itemTotal)) - 优惠 \(moneyText(parsedReceipt.discountMinor)) + 税费 \(moneyText(parsedReceipt.taxMinor)) + 小费/费用 \(moneyText(parsedReceipt.tipMinor)) = \(moneyText(expected))，总额 \(moneyText(parsedReceipt.totalMinor))"
+                return "项目 \(moneyText(itemTotal)) - 优惠 \(moneyText(parsedReceipt.discountMinor)) + 税费 \(moneyText(parsedReceipt.taxMinor)) + 票面小费/费用 \(moneyText(parsedReceipt.tipMinor)) = \(moneyText(expected))，总额 \(moneyText(parsedReceipt.totalMinor))"
             }
         }
         return nil
@@ -98,23 +149,46 @@ final class ReceiptReviewViewModel {
         validationIssues.contains { if case .totalMismatch = $0 { return true } else { return false } }
     }
 
-    /// 合计与总额对不上时，金额为 0 的项目几乎都是 OCR 把价格整列/某格漏识了
-    /// （票面有数字、Vision 没读出来），分账前需要先补全。平账时不打扰。
+    /// 合计与总额对不上时，把"读不出来"和"读错了"的项目都挑出来：既包括金额为 0
+    /// 的整格漏识，也包括淡墨小票上被首位数字缺失坑到的项（价格丢了以后金额取自
+    /// 商品名的规格数字，或整数位没印出来）。判定逻辑在 Core，平账时一律不打扰。
+    private func suspectReasons(at index: Int) -> [SuspectAmountReason] {
+        guard parsedReceipt.items.indices.contains(index) else { return [] }
+        return SuspectAmountDetector.reasons(
+            for: parsedReceipt.items[index],
+            isReceiptReconciled: !hasTotalMismatch,
+            droppedCharacterRowTexts: droppedCharacterRowTexts
+        )
+    }
+
     func isItemAmountSuspect(at index: Int) -> Bool {
-        guard hasTotalMismatch, parsedReceipt.items.indices.contains(index) else { return false }
-        return parsedReceipt.items[index].amountMinor == 0
+        !suspectReasons(at: index).isEmpty
+    }
+
+    /// 每一项的具体可疑原因，直接告诉用户这个数为什么不可信。
+    func itemSuspectReasonText(at index: Int) -> String? {
+        guard let reason = suspectReasons(at: index).first else { return nil }
+        switch reason {
+        case .missingAmount:
+            return "价格没读出来，请照小票补填"
+        case .sizeNumberAsAmount:
+            return "这是商品名里的规格数字，不是价格，请照小票补填"
+        case .missingLeadingDigit:
+            return "首位数字疑似没印清，请核对整数位"
+        case .droppedAmountCharacters:
+            return "这个金额少读了字符（票面比读到的宽），请照小票核对"
+        }
     }
 
     private var suspiciousItemCount: Int {
-        guard hasTotalMismatch else { return 0 }
-        return parsedReceipt.items.filter { $0.amountMinor == 0 }.count
+        parsedReceipt.items.indices.filter { !suspectReasons(at: $0).isEmpty }.count
     }
 
     /// 对账没过时的下一步提示——把"差多少"变成"该去改哪"。
     var reconciliationHint: String? {
         guard hasTotalMismatch else { return nil }
         if suspiciousItemCount > 0 {
-            return "⚠️ 高亮项金额为 0，可能是漏识，请补全；并核对其余项目金额，使合计与总额一致后再分账。"
+            return "⚠️ 已标红 \(suspiciousItemCount) 项可疑金额（淡墨小票常把价格首位印虚），请照小票补填；改完若仍对不上，再逐项核对其余金额。"
         }
         return "项目金额合计与总额对不上，请逐项核对金额（OCR 可能把某个数字读错），一致后才能继续分账。"
     }
@@ -178,6 +252,17 @@ final class ReceiptReviewViewModel {
         return parsedReceipt.items[index].amountMinor
     }
 
+    /// "含税 $0.47 · CRV $0.05" tag for an item, or nil when neither applies. The
+    /// amounts are already part of the item's price; the tag just shows the breakdown.
+    func itemTaxCRVTag(at index: Int) -> String? {
+        guard parsedReceipt.items.indices.contains(index) else { return nil }
+        let item = parsedReceipt.items[index]
+        var parts: [String] = []
+        if item.taxMinor > 0 { parts.append("含税 \(moneyText(item.taxMinor))") }
+        if item.crvMinor > 0 { parts.append("CRV \(moneyText(item.crvMinor))") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     func updateItemName(at index: Int, text: String) {
         guard parsedReceipt.items.indices.contains(index) else { return }
         parsedReceipt.items[index].name = text
@@ -185,12 +270,229 @@ final class ReceiptReviewViewModel {
 
     func updateItemAmount(at index: Int, text: String) {
         guard parsedReceipt.items.indices.contains(index), let amountMinor = Self.parseMinorUnits(from: text) else { return }
+        guard amountMinor != parsedReceipt.items[index].amountMinor else { return }
         parsedReceipt.items[index].amountMinor = amountMinor
+        // The tax/CRV breakdown described the old amount; a manual override
+        // invalidates it, so drop the tag rather than show stale numbers.
+        parsedReceipt.items[index].taxMinor = 0
+        parsedReceipt.items[index].crvMinor = 0
+        parsedReceipt.items[index].isTaxable = false
+        recomputePercentageTip()
+    }
+
+    /// 用户是不是亲手动过分类下拉框。只有动过才值得记成"这家店就是这一类"——
+    /// 存盘时回头比对建议值是不可靠的：那时 OCR 行已经拿不到、商品名也被翻译过了，
+    /// 重算出来的建议和当初不同源，会把模型的猜测误判成用户纠正、写成不可覆盖的记录。
+    private(set) var didUserPickCategory = false
+
+    /// 用户在下拉框里亲手选了分类。
+    ///
+    /// 这里**不落盘**：商家名往往还是 OCR 的原文（"COSTCO WHOLESALE #143"），用户
+    /// 通常是改完分类才回头去改商家名的。此刻写记忆会把整个 Costco 的采购都钉在
+    /// 这一次美食广场的分类上。等这张票真正入账、商家名定下来了再记。
+    func selectCategory(_ category: ReceiptCategory) {
+        guard category != parsedReceipt.category else { return }
+        parsedReceipt.category = category
+        didUserPickCategory = true
+    }
+
+    /// 入账那一刻调用，用最终的商家名记住用户的选择。没动过下拉框就什么都不做，
+    /// 中途放弃这张票也不会留下记录。
+    func commitUserCategoryChoiceIfNeeded() {
+        guard didUserPickCategory, let category = parsedReceipt.category else { return }
+        recordUserCategoryChoice(category, parsedReceipt.merchantName)
+    }
+
+    // MARK: - 补录小费
+
+    /// 餐厅小费一般手写在签购单上、印不进小票，所以这里让用户补一笔：选百分比或
+    /// 直接填金额。它不进票面对账（`totalMinor` 保持票面数字），而是加在实付合计
+    /// 上，最终连同税费一起按各人消费比例分摊。
+    var customTipMinor: Int {
+        parsedReceipt.customTipMinor
+    }
+
+    var selectedTipBasisPoints: Int? {
+        parsedReceipt.customTip?.basisPoints
+    }
+
+    var tipBaseMinor: Int {
+        parsedReceipt.tipBaseMinor(for: tipBase)
+    }
+
+    /// 票面总额 + 补录小费，也就是这顿饭实际要分掉的钱。
+    var payableTotalMinor: Int {
+        parsedReceipt.payableTotalMinor
+    }
+
+    var tipPresetBasisPoints: [Int] {
+        TipCalculator.presetBasisPoints
+    }
+
+    func tipPresetTitle(_ basisPoints: Int) -> String {
+        TipCalculator.percentText(basisPoints: basisPoints) ?? "\(basisPoints)"
+    }
+
+    /// "这顿我给 20 块"——和百分比档位平级的快捷金额。
+    var tipPresetAmountsMinor: [Int] {
+        TipCalculator.presetAmountsMinor(for: parsedReceipt.currency)
+    }
+
+    /// 档位按钮上的紧凑写法："$20"，带零头才写成 "$12.50"。
+    func tipAmountTitle(_ minorUnits: Int) -> String {
+        guard minorUnits % 100 == 0 else {
+            return Money(minorUnits: minorUnits, currency: parsedReceipt.currency).displayString
+        }
+        return "\(parsedReceipt.currency.symbol)\(minorUnits / 100)"
+    }
+
+    /// 没给小费——"不给"档位高亮时就是这个状态。
+    var isNoTipSelected: Bool {
+        parsedReceipt.customTip == nil
+    }
+
+    func isTipPercentSelected(_ basisPoints: Int) -> Bool {
+        selectedTipBasisPoints == basisPoints
+    }
+
+    func isTipAmountSelected(_ minorUnits: Int) -> Bool {
+        parsedReceipt.customTip != nil && selectedTipBasisPoints == nil && customTipMinor == minorUnits
+    }
+
+    /// 直接选一个整数金额；nil 表示不给。
+    func selectTipAmount(_ minorUnits: Int?) {
+        tipMode = .amount
+        guard let minorUnits, minorUnits > 0 else {
+            parsedReceipt.customTip = nil
+            return
+        }
+        parsedReceipt.customTip = CustomTip(
+            amountMinor: TipCalculator.clampedTipMinor(minorUnits),
+            basisPoints: nil,
+            base: tipBase
+        )
+    }
+
+    /// 切换给法时钱一分都不能变：比例 → 金额把当前算出的数额定住；金额 → 比例
+    /// 反推出等价百分比，但金额沿用原值（不按比例回算，否则 $20 会变成 $20.01）。
+    func setTipMode(_ mode: TipEntryMode) {
+        guard mode != tipMode else { return }
+        guard let tip = parsedReceipt.customTip else {
+            tipMode = mode
+            return
+        }
+
+        switch mode {
+        case .amount:
+            tipMode = .amount
+            guard tip.basisPoints != nil else { return }
+            parsedReceipt.customTip = CustomTip(amountMinor: tip.amountMinor, basisPoints: nil, base: tipBase)
+        case .percent:
+            guard tip.basisPoints == nil else {
+                tipMode = .percent
+                return
+            }
+            // 空票（基数为 0）反推不出比例。这种情况下**不切**：切过去以后比例
+            // 面板会一个档位都不高亮、比例框空着，钱却还挂在实付合计里，而
+            // `guard mode != tipMode` 又会挡住再切回来——那笔钱就永远搁浅了。
+            guard let basisPoints = TipCalculator.impliedBasisPoints(
+                tipMinor: tip.amountMinor,
+                baseMinor: tipBaseMinor
+            ) else { return }
+            tipMode = .percent
+            parsedReceipt.customTip = CustomTip(
+                amountMinor: tip.amountMinor,
+                basisPoints: basisPoints,
+                base: tipBase
+            )
+        }
+    }
+
+    private static func entryMode(for customTip: CustomTip?) -> TipEntryMode {
+        guard let customTip else { return .percent }
+        return customTip.basisPoints == nil ? .amount : .percent
+    }
+
+    var tipBaseTitle: String {
+        tipBase == .postTax ? "税后总额" : "税前小计"
+    }
+
+    /// "税前小计 $86.40 × 20% = $17.28"——把算式摊开，省得用户自己验算。
+    var tipFormulaText: String? {
+        guard let basisPoints = selectedTipBasisPoints,
+              let percentText = TipCalculator.percentText(basisPoints: basisPoints) else { return nil }
+        return "\(tipBaseTitle) \(moneyText(tipBaseMinor)) × \(percentText) = \(moneyText(customTipMinor))"
+    }
+
+    var customTipAmountText: String {
+        amountText(for: customTipMinor)
+    }
+
+    /// 选百分比档位；传 nil 表示"不给小费"，直接清掉这笔。
+    func selectTipBasisPoints(_ basisPoints: Int?) {
+        tipMode = .percent
+        guard let basisPoints, basisPoints > 0 else {
+            parsedReceipt.customTip = nil
+            return
+        }
+        let clamped = TipCalculator.clampedBasisPoints(basisPoints)
+        parsedReceipt.customTip = CustomTip(
+            amountMinor: TipCalculator.tipMinor(baseMinor: tipBaseMinor, basisPoints: clamped),
+            basisPoints: clamped,
+            base: tipBase
+        )
+    }
+
+    /// 自定义比例，"17.5" → 17.5%。
+    func updateCustomTipPercent(text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "%", with: "")
+        guard !trimmed.isEmpty else {
+            parsedReceipt.customTip = nil
+            return
+        }
+        // 百分数和金额都是"两位小数"，解析逻辑完全一样：17.5 → 1750 基点。
+        guard let basisPoints = Self.parseMinorUnits(from: trimmed), basisPoints >= 0 else { return }
+        selectTipBasisPoints(basisPoints == 0 ? nil : basisPoints)
+    }
+
+    /// 输入框里显示的比例："20"、"17.5"——不补零，免得看着像金额。
+    var customTipPercentText: String {
+        guard let percentText = TipCalculator.percentText(basisPoints: selectedTipBasisPoints) else { return "" }
+        return String(percentText.dropLast())
+    }
+
+    /// 直接输金额，之后这笔小费不再跟着项目金额变。
+    func updateCustomTipAmount(text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            selectTipAmount(nil)
+            return
+        }
+        guard let amountMinor = Self.parseMinorUnits(from: trimmed), amountMinor >= 0 else { return }
+        selectTipAmount(amountMinor == 0 ? nil : amountMinor)
+    }
+
+    func setTipBase(_ base: TipBase) {
+        guard base != tipBase else { return }
+        tipBase = base
+        recomputePercentageTip()
+    }
+
+    /// 项目/税/优惠改了以后，按百分比算的小费要跟着走；手填的金额则原样保留。
+    private func recomputePercentageTip() {
+        guard var tip = parsedReceipt.customTip else { return }
+        tip.base = tipBase
+        if let basisPoints = tip.basisPoints {
+            tip.amountMinor = TipCalculator.tipMinor(baseMinor: tipBaseMinor, basisPoints: basisPoints)
+        }
+        parsedReceipt.customTip = tip
     }
 
     func updateTaxAmount(text: String) {
         guard let amountMinor = Self.parseMinorUnits(from: text), amountMinor >= 0 else { return }
         parsedReceipt.taxMinor = amountMinor
+        recomputePercentageTip()
     }
 
     func updateTipAmount(text: String) {
@@ -201,6 +503,7 @@ final class ReceiptReviewViewModel {
     func updateDiscountAmount(text: String) {
         guard let amountMinor = Self.parseMinorUnits(from: text), amountMinor >= 0 else { return }
         parsedReceipt.discountMinor = amountMinor
+        recomputePercentageTip()
     }
 
     func updateTotalAmount(text: String) {
@@ -226,6 +529,7 @@ final class ReceiptReviewViewModel {
         if itemRowIDs.indices.contains(index) {
             itemRowIDs.remove(at: index)
         }
+        recomputePercentageTip()
     }
 
     func convertUnassignedLineToItem(at index: Int) {
@@ -241,6 +545,7 @@ final class ReceiptReviewViewModel {
             )
         )
         itemRowIDs.append(UUID())
+        recomputePercentageTip()
     }
 
     func ignoreUnassignedLine(at index: Int) {
@@ -250,8 +555,11 @@ final class ReceiptReviewViewModel {
 
     /// Pulls the trailing monetary value out of an OCR line so the converted
     /// item starts with a sensible amount instead of always zero.
+    /// 末尾的裸小数（".59"）必须能匹配：淡墨小票会把价格首位印虚，OCR 只读到
+    /// ".59"。旧正则强制要求整数位，会退而匹配末尾的 "59" 并算成 $59.00——一个
+    /// 比漏识更糟的静默错值。
     static func extractAmount(fromLine line: String) -> (name: String, amountMinor: Int?) {
-        guard let regex = try? NSRegularExpression(pattern: #"[-]?[$¥￥]?\s*(\d{1,3}(?:,\d{3})*|\d+)(\.\d{1,2})?\s*$"#) else {
+        guard let regex = try? NSRegularExpression(pattern: #"[-]?[$¥￥]?\s*(?:(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{1,2})?|\.\d{1,2})\s*$"#) else {
             return (line.trimmingCharacters(in: .whitespaces), nil)
         }
         let range = NSRange(line.startIndex..., in: line)
@@ -286,7 +594,9 @@ final class ReceiptReviewViewModel {
         case "taxMinor":
             return "税费"
         case "tipMinor":
-            return "小费/费用"
+            return "票面小费/费用"
+        case "customTipMinor":
+            return "小费"
         case "discountMinor":
             return "折扣"
         default:
@@ -347,13 +657,12 @@ final class ReceiptReviewViewModel {
 
     private static func localizedReceipt(_ receipt: ParsedReceipt) -> ParsedReceipt {
         var localized = receipt
+        // Mutate in place — rebuilding the item here would silently reset the
+        // fields this pass doesn't know about (isTaxable/taxMinor/crvMinor).
         localized.items = receipt.items.map { item in
-            ParsedReceiptItem(
-                name: ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLine),
-                quantity: item.quantity,
-                amountMinor: item.amountMinor,
-                sourceLine: item.sourceLine
-            )
+            var localizedItem = item
+            localizedItem.name = ReceiptItemNameLocalizer.displayName(for: item.name, sourceLine: item.sourceLine)
+            return localizedItem
         }
         return localized
     }

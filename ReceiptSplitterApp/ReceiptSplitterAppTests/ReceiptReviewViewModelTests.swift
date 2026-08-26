@@ -17,7 +17,7 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
-        XCTAssertEqual(vm.validationDetailMessage, "项目 $5.00 - 优惠 $0.00 + 税费 $0.00 + 小费/费用 $0.00 = $5.00，总额 $6.00")
+        XCTAssertEqual(vm.validationDetailMessage, "项目 $5.00 - 优惠 $0.00 + 税费 $0.00 + 票面小费/费用 $0.00 = $5.00，总额 $6.00")
         XCTAssertFalse(vm.isValid)
     }
 
@@ -42,7 +42,9 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertTrue(vm.hasTotalMismatch)
         XCTAssertFalse(vm.isItemAmountSuspect(at: 0))
         XCTAssertTrue(vm.isItemAmountSuspect(at: 1))
-        XCTAssertEqual(vm.reconciliationHint?.contains("高亮项"), true)
+        XCTAssertEqual(vm.reconciliationHint?.contains("已标红"), true)
+        XCTAssertEqual(vm.itemSuspectReasonText(at: 1), "价格没读出来，请照小票补填")
+        XCTAssertNil(vm.itemSuspectReasonText(at: 0))
 
         vm.updateItemAmount(at: 1, text: "1.79")
         XCTAssertFalse(vm.hasTotalMismatch)
@@ -454,5 +456,419 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertEqual(vm.parsedReceipt.items.map(\.name), ["Coffee", "Toast"])
         XCTAssertEqual(vm.parsedReceipt.items.map(\.amountMinor), [1000, 550])
         XCTAssertEqual(vm.parsedReceipt.items.map(\.sourceLine), ["Coffee 10.00", "Toast"])
+    }
+
+    // MARK: - 分类
+
+    /// 只有用户亲手动下拉框才算"用户选的"，才写进商家记忆。
+    func testSelectingCategoryRecordsItAsAUserFact() {
+        let recorded = CategoryChoiceSpy()
+        let vm = ReceiptReviewViewModel(
+            parsedReceipt: ParsedReceipt(
+                merchantName: "Target T-2871",
+                dateISO8601: "2026-07-24",
+                currency: .usd,
+                items: [ParsedReceiptItem(name: "牛奶", quantity: 1, amountMinor: 399, sourceLine: "MILK")],
+                taxMinor: 0,
+                tipMinor: 0,
+                discountMinor: 0,
+                totalMinor: 399,
+                unassignedAmountLines: [],
+                category: .groceries
+            ),
+            recordUserCategoryChoice: { category, merchant in recorded.record(category, merchant) }
+        )
+
+        vm.selectCategory(.home)
+        XCTAssertEqual(vm.parsedReceipt.category, .home)
+        XCTAssertTrue(recorded.entries.isEmpty, "选的那一刻不落盘：商家名可能还是 OCR 原文")
+
+        // 用户接着把 OCR 读错的商家名改对，然后才进分账
+        vm.parsedReceipt.merchantName = "Target"
+        vm.commitUserCategoryChoiceIfNeeded()
+
+        XCTAssertEqual(recorded.entries.count, 1)
+        XCTAssertEqual(recorded.entries.first?.category, .home)
+        XCTAssertEqual(recorded.entries.first?.merchant, "Target", "要记在最终的商家名下")
+    }
+
+    /// 没动过下拉框就什么都不记——自动填上的分类不是用户的主张。
+    func testCommitRecordsNothingWhenUserNeverPicked() {
+        let recorded = CategoryChoiceSpy()
+        let vm = ReceiptReviewViewModel(
+            parsedReceipt: ParsedReceipt(
+                merchantName: "Costco",
+                dateISO8601: "2026-07-24",
+                currency: .usd,
+                items: [],
+                taxMinor: 0,
+                tipMinor: 0,
+                discountMinor: 0,
+                totalMinor: 0,
+                unassignedAmountLines: [],
+                category: .groceries
+            ),
+            recordUserCategoryChoice: { category, merchant in recorded.record(category, merchant) }
+        )
+
+        vm.commitUserCategoryChoiceIfNeeded()
+
+        XCTAssertFalse(vm.didUserPickCategory)
+        XCTAssertTrue(recorded.entries.isEmpty)
+    }
+
+    /// 选中的还是原来那个＝没改，别记。
+    func testSelectingTheSameCategoryRecordsNothing() {
+        let recorded = CategoryChoiceSpy()
+        let vm = ReceiptReviewViewModel(
+            parsedReceipt: ParsedReceipt(
+                merchantName: "Costco",
+                dateISO8601: "2026-07-24",
+                currency: .usd,
+                items: [],
+                taxMinor: 0,
+                tipMinor: 0,
+                discountMinor: 0,
+                totalMinor: 0,
+                unassignedAmountLines: [],
+                category: .groceries
+            ),
+            recordUserCategoryChoice: { category, merchant in recorded.record(category, merchant) }
+        )
+
+        vm.selectCategory(.groceries)
+        vm.commitUserCategoryChoiceIfNeeded()
+
+        XCTAssertFalse(vm.didUserPickCategory)
+        XCTAssertTrue(recorded.entries.isEmpty)
+    }
+
+    // MARK: - 补录小费
+
+    /// 餐厅票：项目 $84.00 + 税 $7.74 = 总额 $91.74，票面没有小费。
+    private func restaurantViewModel() -> ReceiptReviewViewModel {
+        ReceiptReviewViewModel(parsedReceipt: ParsedReceipt(
+            merchantName: "Sushi Gen",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "Sashimi", quantity: 1, amountMinor: 4_200, sourceLine: "SASHIMI 42.00"),
+                ParsedReceiptItem(name: "Udon", quantity: 1, amountMinor: 2_400, sourceLine: "UDON 24.00"),
+                ParsedReceiptItem(name: "Beer", quantity: 2, amountMinor: 1_800, sourceLine: "BEER 18.00")
+            ],
+            taxMinor: 774,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 9_174,
+            unassignedAmountLines: [],
+            category: .dining
+        ))
+    }
+
+    /// 加小费不能把"继续分账"卡住：票面对账用的还是票面数字。
+    func testCustomTipRaisesPayableTotalWithoutBreakingValidation() {
+        let vm = restaurantViewModel()
+        XCTAssertTrue(vm.isValid)
+        XCTAssertEqual(vm.customTipMinor, 0)
+        XCTAssertEqual(vm.payableTotalMinor, 9_174)
+
+        vm.selectTipBasisPoints(2_000)
+
+        XCTAssertTrue(vm.isValid)
+        XCTAssertFalse(vm.hasTotalMismatch)
+        XCTAssertEqual(vm.customTipMinor, 1_680)
+        XCTAssertEqual(vm.parsedReceipt.totalMinor, 9_174)
+        XCTAssertEqual(vm.payableTotalMinor, 10_854)
+        XCTAssertEqual(vm.tipFormulaText, "税前小计 $84.00 × 20% = $16.80")
+    }
+
+    func testTipBaseSwitchUsesPostTaxTotal()  {
+        let vm = restaurantViewModel()
+        vm.selectTipBasisPoints(2_000)
+        vm.setTipBase(.postTax)
+
+        XCTAssertEqual(vm.tipBaseMinor, 9_174)
+        XCTAssertEqual(vm.customTipMinor, 1_835)
+        XCTAssertEqual(vm.parsedReceipt.customTip?.base, .postTax)
+    }
+
+    /// 选了比例之后再改项目金额，小费要跟着重算。
+    func testPercentageTipFollowsItemEdits() {
+        let vm = restaurantViewModel()
+        vm.selectTipBasisPoints(1_800)
+        XCTAssertEqual(vm.customTipMinor, 1_512)
+
+        vm.updateItemAmount(at: 0, text: "52.00")
+
+        XCTAssertEqual(vm.tipBaseMinor, 9_400)
+        XCTAssertEqual(vm.customTipMinor, 1_692)
+    }
+
+    /// 手填的金额是最终答案，不会被项目改动冲掉。
+    func testManualTipAmountDoesNotFollowItemEdits() {
+        let vm = restaurantViewModel()
+        vm.updateCustomTipAmount(text: "20.00")
+        XCTAssertNil(vm.selectedTipBasisPoints)
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+
+        vm.updateItemAmount(at: 0, text: "52.00")
+
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        XCTAssertEqual(vm.payableTotalMinor, 11_174)
+    }
+
+    func testCustomPercentAndClearing() {
+        let vm = restaurantViewModel()
+        vm.updateCustomTipPercent(text: "17.5")
+        XCTAssertEqual(vm.selectedTipBasisPoints, 1_750)
+        XCTAssertEqual(vm.customTipMinor, 1_470)
+        XCTAssertEqual(vm.customTipPercentText, "17.5")
+
+        vm.selectTipBasisPoints(nil)
+        XCTAssertNil(vm.parsedReceipt.customTip)
+        XCTAssertEqual(vm.customTipMinor, 0)
+        XCTAssertEqual(vm.payableTotalMinor, 9_174)
+    }
+
+    /// 存的时候小费并进 tip/总额，重新编辑时要能原样拆回来。
+    func testCustomTipRoundTripsThroughSavedReceipt() {
+        let vm = restaurantViewModel()
+        vm.selectTipBasisPoints(2_000)
+        let me = Person(id: UUID(), name: "我", themeColorHex: "#000000", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+
+        let saved = SplitMatrixViewModel(
+            parsedReceipt: vm.parsedReceipt,
+            payer: me,
+            people: [me],
+            source: .photo
+        ).receipt
+
+        XCTAssertEqual(saved?.tipMinor, 1_680)
+        XCTAssertEqual(saved?.rawTotalMinor, 10_854)
+        XCTAssertEqual(saved?.printedTipMinor, 0)
+        XCTAssertEqual(saved?.customTip?.basisPoints, 2_000)
+
+        let reopened = ReceiptReviewViewModel(receipt: saved!, items: [])
+        XCTAssertEqual(reopened.parsedReceipt.tipMinor, 0)
+        XCTAssertEqual(reopened.parsedReceipt.totalMinor, 9_174)
+        XCTAssertEqual(reopened.customTipMinor, 1_680)
+        XCTAssertEqual(reopened.selectedTipBasisPoints, 2_000)
+        XCTAssertEqual(reopened.payableTotalMinor, 10_854)
+    }
+
+    /// "这顿我给 20 块"——不走比例，直接选整数金额。
+    func testFlatAmountPresetIsAFirstClassPath() {
+        let vm = restaurantViewModel()
+        XCTAssertEqual(vm.tipMode, .percent)
+        XCTAssertEqual(vm.tipPresetAmountsMinor, [500, 1_000, 1_500, 2_000])
+
+        vm.selectTipAmount(2_000)
+
+        XCTAssertEqual(vm.tipMode, .amount)
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        XCTAssertNil(vm.selectedTipBasisPoints)
+        XCTAssertTrue(vm.isTipAmountSelected(2_000))
+        XCTAssertFalse(vm.isTipAmountSelected(1_000))
+        XCTAssertFalse(vm.isNoTipSelected)
+        XCTAssertEqual(vm.payableTotalMinor, 11_174)
+        XCTAssertTrue(vm.isValid)
+    }
+
+    func testAmountPresetTitlesAreCompactAndCurrencyAware() {
+        let vm = restaurantViewModel()
+        XCTAssertEqual(vm.tipAmountTitle(2_000), "$20")
+        XCTAssertEqual(vm.tipAmountTitle(1_250), "$12.50")
+
+        vm.parsedReceipt.currency = .rmb
+        XCTAssertEqual(vm.tipPresetAmountsMinor, [1_000, 2_000, 5_000, 10_000])
+        XCTAssertEqual(vm.tipAmountTitle(5_000), "¥50")
+    }
+
+    /// 切换给法不能让钱凭空变：比例 → 金额把算出来的数额定住。
+    func testSwitchingToAmountModeFreezesTheComputedTip() {
+        let vm = restaurantViewModel()
+        vm.selectTipBasisPoints(2_000)
+        XCTAssertEqual(vm.customTipMinor, 1_680)
+
+        vm.setTipMode(.amount)
+
+        XCTAssertEqual(vm.customTipMinor, 1_680)
+        XCTAssertNil(vm.selectedTipBasisPoints)
+        vm.updateItemAmount(at: 0, text: "52.00")
+        XCTAssertEqual(vm.customTipMinor, 1_680, "定住之后不再跟着项目走")
+    }
+
+    /// 金额 → 比例：反推出等价百分比，金额保持不变。
+    func testSwitchingToPercentModeDerivesEquivalentPercent() {
+        let vm = restaurantViewModel()
+        vm.selectTipAmount(2_000)
+
+        vm.setTipMode(.percent)
+
+        // $20 / $84.00 = 23.81%
+        XCTAssertEqual(vm.selectedTipBasisPoints, 2_381)
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        XCTAssertEqual(vm.customTipPercentText, "23.81")
+        XCTAssertEqual(vm.payableTotalMinor, 11_174)
+    }
+
+    /// 反推比例时金额一分不动：$300 的账给 $20，等价比例是 6.67%，按 6.67%
+    /// 回算是 $20.01——不能让切一下模式就多收一分钱。
+    func testSwitchingToPercentKeepsTheExactAmountToTheCent() {
+        let vm = ReceiptReviewViewModel(parsedReceipt: ParsedReceipt(
+            merchantName: "Steakhouse",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Wagyu", quantity: 1, amountMinor: 30_000, sourceLine: "WAGYU 300.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 30_000,
+            unassignedAmountLines: []
+        ))
+        vm.selectTipAmount(2_000)
+
+        vm.setTipMode(.percent)
+
+        XCTAssertEqual(vm.selectedTipBasisPoints, 667)
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        XCTAssertEqual(vm.payableTotalMinor, 32_000)
+    }
+
+    /// 项目金额全是 0 时反推不出比例。这时不能切过去——切了以后比例面板什么都
+    /// 不选、比例框空着，钱却还在实付合计里，而且再也切不回来。
+    func testSwitchingToPercentIsRefusedWhenThereIsNoBase() {
+        let vm = ReceiptReviewViewModel(parsedReceipt: ParsedReceipt(
+            merchantName: "淡墨小票",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "读不出来", quantity: 1, amountMinor: 0, sourceLine: "???")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
+            unassignedAmountLines: []
+        ))
+        vm.selectTipAmount(2_000)
+
+        vm.setTipMode(.percent)
+
+        XCTAssertEqual(vm.tipMode, .amount, "反推不出比例就别切，留在金额面板上钱还看得见")
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        XCTAssertTrue(vm.isTipAmountSelected(2_000))
+
+        // 把项目金额补对之后，再切就能切了——不是死状态。
+        vm.updateItemAmount(at: 0, text: "84.00")
+        vm.setTipMode(.percent)
+        XCTAssertEqual(vm.tipMode, .percent)
+        XCTAssertEqual(vm.selectedTipBasisPoints, 2_381)
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+    }
+
+    /// 输入框里粘进一串天文数字不能把 App 打崩。
+    func testAbsurdInputsAreClampedInsteadOfCrashing() {
+        let vm = restaurantViewModel()
+        vm.updateCustomTipPercent(text: "99999999999999")
+        XCTAssertEqual(vm.selectedTipBasisPoints, TipCalculator.maxBasisPoints)
+        XCTAssertEqual(vm.customTipMinor, TipCalculator.tipMinor(baseMinor: 8_400, basisPoints: TipCalculator.maxBasisPoints))
+
+        vm.updateCustomTipAmount(text: "99999999999999")
+        XCTAssertEqual(vm.customTipMinor, TipCalculator.maxTipMinor)
+        XCTAssertTrue(vm.payableTotalMinor > 0)
+    }
+
+    func testSwitchingModesWithoutATipKeepsItEmpty() {
+        let vm = restaurantViewModel()
+        vm.setTipMode(.amount)
+        XCTAssertTrue(vm.isNoTipSelected)
+        XCTAssertEqual(vm.customTipMinor, 0)
+
+        vm.setTipMode(.percent)
+        XCTAssertTrue(vm.isNoTipSelected)
+        XCTAssertEqual(vm.payableTotalMinor, 9_174)
+    }
+
+    /// 逐字敲 "20.5"：中间态 "20." 不能把小数点吞掉，否则下一个键就成了 $205。
+    func testTypingDecimalsCharacterByCharacter() {
+        let vm = restaurantViewModel()
+        vm.updateCustomTipAmount(text: "2")
+        XCTAssertEqual(vm.customTipMinor, 200)
+        vm.updateCustomTipAmount(text: "20")
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        vm.updateCustomTipAmount(text: "20.")
+        XCTAssertEqual(vm.customTipMinor, 2_000)
+        vm.updateCustomTipAmount(text: "20.5")
+        XCTAssertEqual(vm.customTipMinor, 2_050)
+
+        vm.updateCustomTipPercent(text: "17.")
+        XCTAssertEqual(vm.selectedTipBasisPoints, 1_700)
+        vm.updateCustomTipPercent(text: "17.5")
+        XCTAssertEqual(vm.selectedTipBasisPoints, 1_750)
+    }
+
+    /// 金额框清空＝不给小费，而不是留着上一个数字。
+    func testClearingTheAmountFieldRemovesTheTip() {
+        let vm = restaurantViewModel()
+        vm.selectTipAmount(2_000)
+        vm.updateCustomTipAmount(text: "")
+
+        XCTAssertTrue(vm.isNoTipSelected)
+        XCTAssertEqual(vm.customTipMinor, 0)
+        XCTAssertEqual(vm.customTipAmountText, "0.00")
+    }
+
+    /// 手填金额也要能存下来、再打开时还在"按金额"这一档。
+    func testFlatAmountRoundTripsThroughSavedReceipt() {
+        let vm = restaurantViewModel()
+        vm.selectTipAmount(2_000)
+        let me = Person(id: UUID(), name: "我", themeColorHex: "#000000", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+
+        let saved = SplitMatrixViewModel(
+            parsedReceipt: vm.parsedReceipt,
+            payer: me,
+            people: [me],
+            source: .photo
+        ).receipt
+
+        XCTAssertEqual(saved?.tipMinor, 2_000)
+        XCTAssertEqual(saved?.rawTotalMinor, 11_174)
+        XCTAssertEqual(saved?.customTip?.displayLabel, "小费")
+
+        let reopened = ReceiptReviewViewModel(receipt: saved!, items: [])
+        XCTAssertEqual(reopened.tipMode, .amount)
+        XCTAssertEqual(reopened.customTipMinor, 2_000)
+        XCTAssertNil(reopened.selectedTipBasisPoints)
+    }
+
+    /// 票面本来就有费用（CRV / 服务费）时，补录的小费叠加在它之上，两笔不互相吞。
+    func testCustomTipAddsOnTopOfPrintedFees() {
+        let vm = ReceiptReviewViewModel(parsedReceipt: ParsedReceipt(
+            merchantName: "Bistro",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Pasta", quantity: 1, amountMinor: 2_000, sourceLine: "PASTA 20.00")],
+            taxMinor: 0,
+            tipMinor: 300,
+            discountMinor: 0,
+            totalMinor: 2_300,
+            unassignedAmountLines: []
+        ))
+        vm.selectTipBasisPoints(1_500)
+
+        XCTAssertEqual(vm.parsedReceipt.tipMinor, 300)
+        XCTAssertEqual(vm.customTipMinor, 300)
+        XCTAssertEqual(vm.parsedReceipt.payableTipMinor, 600)
+        XCTAssertEqual(vm.payableTotalMinor, 2_600)
+        XCTAssertTrue(vm.isValid)
+    }
+}
+
+/// 记录分类选择的探针。用 class 而不是捕获的 var：注入的闭包是 @Sendable，
+/// Swift 6 不允许在里面改捕获的局部变量。
+private final class CategoryChoiceSpy: @unchecked Sendable {
+    private(set) var entries: [(category: ReceiptCategory, merchant: String)] = []
+
+    func record(_ category: ReceiptCategory, _ merchant: String) {
+        entries.append((category, merchant))
     }
 }

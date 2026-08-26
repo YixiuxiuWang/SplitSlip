@@ -129,6 +129,14 @@ final class DeepSeekReceiptParser: Sendable {
 
         let merged = Self.mergedReceipt(chunks: Array(zip(ownedRanges, payloads)), rows: rows)
         var normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(merged, ocrTextLines: rows)
+        normalized = ParsedReceiptNormalizer.applyingPerItemTaxAndCRV(normalized, ocrTextLines: rows)
+        // 票面没印小费却报了 tip，多半是「对不上的钱」被塞进了小费桶。
+        // 清掉，让总额对不上直接暴露出来，而不是藏在一个看着正常的字段里。
+        normalized = PhantomTipRejector.rejectingPhantomTip(normalized, ocrTextLines: rows)
+        // 按磅副行只在原始行里存在，一旦这里不配走，克数以后就再也找不回来了。
+        normalized = WeightSubLineAttacher.attaching(normalized, ocrTextLines: rows)
+        // 原文留后路：以后认出新的副行版式，不用重新扫票就能回头补。
+        normalized.rawTextLines = rows
         normalized.currency = currency
         return normalized
     }
@@ -149,7 +157,8 @@ final class DeepSeekReceiptParser: Sendable {
                     name: extracted.name.isEmpty ? text : extracted.name,
                     quantity: 1,
                     amountMinor: amountMinor,
-                    line: line
+                    line: line,
+                    taxable: nil
                 ))
             } else {
                 unassigned.append(text)
@@ -321,6 +330,8 @@ final class DeepSeekReceiptParser: Sendable {
         var discountMinor = 0
         var totalMinor = 0
         var unassignedAmountLines: [String] = []
+        var taxRateBasisPoints: Int?
+        var taxableBaseMinor: Int?
         var orderedItems: [(line: Int?, order: Int, item: ParsedReceiptItem)] = []
         var keylessItemKeys = Set<String>()
         var seenLines = Set<Int>()
@@ -337,6 +348,8 @@ final class DeepSeekReceiptParser: Sendable {
             tipMinor += payload.tipMinor
             discountMinor += payload.discountMinor
             unassignedAmountLines.append(contentsOf: payload.unassignedAmountLines ?? [])
+            taxRateBasisPoints = taxRateBasisPoints ?? payload.taxRateBasisPoints
+            taxableBaseMinor = taxableBaseMinor ?? payload.taxableBaseMinor
 
             for item in payload.items {
                 if let line = item.line {
@@ -348,7 +361,8 @@ final class DeepSeekReceiptParser: Sendable {
                         name: item.name,
                         quantity: item.quantity,
                         amountMinor: Self.resolvedAmountMinor(item.amountMinor, line: line, rows: rows),
-                        sourceLine: sourceLine
+                        sourceLine: sourceLine,
+                        isTaxable: item.taxable ?? false
                     )))
                 } else {
                     let key = "\(item.name)#\(item.amountMinor)"
@@ -357,7 +371,8 @@ final class DeepSeekReceiptParser: Sendable {
                         name: item.name,
                         quantity: item.quantity,
                         amountMinor: item.amountMinor,
-                        sourceLine: item.name
+                        sourceLine: item.name,
+                        isTaxable: item.taxable ?? false
                     )))
                 }
             }
@@ -381,7 +396,9 @@ final class DeepSeekReceiptParser: Sendable {
             tipMinor: tipMinor,
             discountMinor: discountMinor,
             totalMinor: totalMinor,
-            unassignedAmountLines: unassignedAmountLines
+            unassignedAmountLines: unassignedAmountLines,
+            taxRateBasisPoints: taxRateBasisPoints,
+            taxableBaseMinor: taxableBaseMinor
         )
     }
 
@@ -393,6 +410,14 @@ final class DeepSeekReceiptParser: Sendable {
             payload.parsedReceipt(rows: rows),
             ocrTextLines: rows
         )
+        normalized = ParsedReceiptNormalizer.applyingPerItemTaxAndCRV(normalized, ocrTextLines: rows)
+        // 票面没印小费却报了 tip，多半是「对不上的钱」被塞进了小费桶。
+        // 清掉，让总额对不上直接暴露出来，而不是藏在一个看着正常的字段里。
+        normalized = PhantomTipRejector.rejectingPhantomTip(normalized, ocrTextLines: rows)
+        // 按磅副行只在原始行里存在，一旦这里不配走，克数以后就再也找不回来了。
+        normalized = WeightSubLineAttacher.attaching(normalized, ocrTextLines: rows)
+        // 原文留后路：以后认出新的副行版式，不用重新扫票就能回头补。
+        normalized.rawTextLines = rows
         normalized.currency = currency
         return normalized
     }
@@ -414,9 +439,11 @@ private struct ModelReceiptPayload: Codable, Sendable {
     let discountMinor: Int
     let totalMinor: Int
     let unassignedAmountLines: [String]?
+    let taxRateBasisPoints: Int?
+    let taxableBaseMinor: Int?
 
     enum CodingKeys: String, CodingKey {
-        case merchantName, dateISO8601, currency, items, taxMinor, tipMinor, discountMinor, totalMinor, unassignedAmountLines
+        case merchantName, dateISO8601, currency, items, taxMinor, tipMinor, discountMinor, totalMinor, unassignedAmountLines, taxRateBasisPoints, taxableBaseMinor
     }
 
     struct Item: Codable, Sendable {
@@ -424,9 +451,11 @@ private struct ModelReceiptPayload: Codable, Sendable {
         let quantity: Decimal
         let amountMinor: Int
         let line: Int?
+        /// Whether the line carries a "taxable" tax flag (T/X/A-taxable vs food F).
+        let taxable: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case name, quantity, amountMinor, line
+            case name, quantity, amountMinor, line, taxable
         }
     }
 
@@ -439,7 +468,9 @@ private struct ModelReceiptPayload: Codable, Sendable {
         tipMinor: Int,
         discountMinor: Int,
         totalMinor: Int,
-        unassignedAmountLines: [String]?
+        unassignedAmountLines: [String]?,
+        taxRateBasisPoints: Int? = nil,
+        taxableBaseMinor: Int? = nil
     ) {
         self.merchantName = merchantName
         self.dateISO8601 = dateISO8601
@@ -450,6 +481,8 @@ private struct ModelReceiptPayload: Codable, Sendable {
         self.discountMinor = discountMinor
         self.totalMinor = totalMinor
         self.unassignedAmountLines = unassignedAmountLines
+        self.taxRateBasisPoints = taxRateBasisPoints
+        self.taxableBaseMinor = taxableBaseMinor
     }
 
     init(receipt: ParsedReceipt, rows: [String]) {
@@ -461,7 +494,8 @@ private struct ModelReceiptPayload: Codable, Sendable {
                 name: item.name,
                 quantity: item.quantity,
                 amountMinor: item.amountMinor,
-                line: rows.firstIndex(of: item.sourceLine).map { $0 + 1 }
+                line: rows.firstIndex(of: item.sourceLine).map { $0 + 1 },
+                taxable: item.isTaxable
             )
         }
         taxMinor = receipt.taxMinor
@@ -469,6 +503,8 @@ private struct ModelReceiptPayload: Codable, Sendable {
         discountMinor = receipt.discountMinor
         totalMinor = receipt.totalMinor
         unassignedAmountLines = receipt.unassignedAmountLines
+        taxRateBasisPoints = receipt.taxRateBasisPoints
+        taxableBaseMinor = receipt.taxableBaseMinor
     }
 
     init(from decoder: Decoder) throws {
@@ -482,6 +518,8 @@ private struct ModelReceiptPayload: Codable, Sendable {
         discountMinor = Self.lenientInt(container, .discountMinor)
         totalMinor = Self.lenientInt(container, .totalMinor)
         unassignedAmountLines = try? container.decode([String].self, forKey: .unassignedAmountLines)
+        taxRateBasisPoints = try? container.decode(Int.self, forKey: .taxRateBasisPoints)
+        taxableBaseMinor = try? container.decode(Int.self, forKey: .taxableBaseMinor)
     }
 
     private static func lenientInt(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int {
@@ -513,14 +551,17 @@ private struct ModelReceiptPayload: Codable, Sendable {
                     name: item.name,
                     quantity: item.quantity,
                     amountMinor: DeepSeekReceiptParser.resolvedAmountMinor(item.amountMinor, line: item.line, rows: rows),
-                    sourceLine: sourceLine
+                    sourceLine: sourceLine,
+                    isTaxable: item.taxable ?? false
                 )
             },
             taxMinor: taxMinor,
             tipMinor: tipMinor,
             discountMinor: discountMinor,
             totalMinor: totalMinor,
-            unassignedAmountLines: unassignedAmountLines ?? []
+            unassignedAmountLines: unassignedAmountLines ?? [],
+            taxRateBasisPoints: taxRateBasisPoints,
+            taxableBaseMinor: taxableBaseMinor
         )
     }
 }
@@ -529,6 +570,7 @@ extension ModelReceiptPayload.Item {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? container.decode(String.self, forKey: .name)) ?? ""
+        taxable = try? container.decode(Bool.self, forKey: .taxable)
 
         if let decimal = try? container.decode(Decimal.self, forKey: .quantity) {
             quantity = decimal
@@ -719,11 +761,13 @@ enum ReceiptPromptBuilder {
       "merchantName": String,
       "dateISO8601": String,
       "currency": "USD" | "RMB",
-      "items": [{ "name": String, "quantity": Number, "amountMinor": Int, "line": Int }],
+      "items": [{ "name": String, "quantity": Number, "amountMinor": Int, "line": Int, "taxable": Bool }],
       "taxMinor": Int,
       "tipMinor": Int,
       "discountMinor": Int,
       "totalMinor": Int,
+      "taxRateBasisPoints": Int,
+      "taxableBaseMinor": Int,
       "unassignedAmountLines": [String]
     }
     """
@@ -733,10 +777,15 @@ enum ReceiptPromptBuilder {
     currency must be exactly the currency stated in the user message.
     dateISO8601 must be exactly YYYY-MM-DD. If the receipt shows no date, use an empty string; never invent a date.
     item.amountMinor is the total amount of that line with quantity already multiplied in, not the unit price.
+    A pack size printed inside the product name ("JAPAN NOODLE 25.39 OZ", "MILK 1 GAL", "CHIPS 16 OZ") is never the price. On faint thermal receipts the printed price is sometimes unreadable and the size is the only number left on the line; in that case set amountMinor to 0 rather than using the size, so the user is asked to fill it in.
     item.name is the product name cleaned of prices, quantities, and tax flag markers. item.line is the number of the receipt line the item came from, exactly as numbered in the user message ("N| ..."); reference the line by number only and never echo the line text back.
     Create exactly one item per printed merchandise line: never duplicate a line that is printed once, and keep repeated identical printed lines as separate items.
     Return receipt-level discounts as a positive integer in discountMinor. Do not add coupon or discount lines to items.
     If tax appears, put it in taxMinor.
+    item.taxable is true when the line carries a tax flag marking it taxable (e.g. a "T", "X", or taxable "A" code printed after the price), and false for tax-exempt food lines (e.g. an "F" flag) or when no flag is shown. Read only the printed flag; never guess taxability from the product name.
+    taxRateBasisPoints is the printed sales-tax rate in basis points (e.g. "SALES TAX 10.50%" → 1050); use 0 when no rate is printed.
+    taxableBaseMinor is the printed taxable subtotal — the base the sales tax was computed on — when the receipt prints it; use 0 otherwise.
+    Container deposits printed as their own line (CRV, CA REDEMP VA, bottle/container deposit) are a normal item with taxable=false — keep them in items with their printed amount; never put them in tipMinor or discountMinor.
     If tip or service charge appears, put those values in tipMinor.
     The returned numbers must satisfy items + tax + tip - discount = total. If an OCR line looks monetary but cannot be assigned, keep it in unassignedAmountLines. For example, a standalone "You Saved: $3.50" summary or a stray "$2.99" with no label belongs in unassignedAmountLines; lines already counted in items or the summary fields do not.
     """

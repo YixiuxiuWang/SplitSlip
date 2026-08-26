@@ -62,8 +62,30 @@ final class ManualReceiptEntryViewModel {
             tipMinor: 0,
             discountMinor: 0,
             totalMinor: totalMinor,
+            unassignedAmountLines: [],
+            // 手动录入不走 LLM，但本地词表照样能按商家名和项目名判出分类，
+            // 判不出就留 nil（下拉框显示"其他"），和以前完全一样。
+            category: localCategory(merchantName: trimmedMerchant)
+        )
+    }
+
+    private func localCategory(merchantName: String) -> ReceiptCategory? {
+        let draft = ParsedReceipt(
+            merchantName: merchantName,
+            dateISO8601: "",
+            currency: currency,
+            items: items,
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 0,
             unassignedAmountLines: []
         )
+        // 走 Resolver 而不是裸词表：用户纠正过一次的商家，手动录入时也该认。
+        return ReceiptCategoryResolver(
+            classifier: DeepSeekReceiptCategoryClassifier(apiKey: ""),
+            memory: UserDefaultsMerchantCategoryMemory()
+        ).localCategory(for: draft)?.category
     }
 
     /// Clears every entry field so the next manual receipt starts blank. The
