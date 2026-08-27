@@ -22,7 +22,8 @@ struct StockTimeline: View {
     private static let todayAnchor = "timeline.today"
     private static func endAnchor(_ id: UUID) -> String { "timeline.end.\(id)" }
 
-    @State private var selectedID: UUID?
+    /// 正在拖的是哪一根。有值 = 拖拽已经赢得手势，这期间冻结横向滚动。
+    @State private var dragging: UUID?
     /// 拖动中的像素偏移，松手才写回。
     @State private var dragOffset: CGFloat = 0
 
@@ -84,8 +85,17 @@ struct StockTimeline: View {
                         .frame(width: canvasWidth, alignment: .leading)
                     }
                 }
-                // 选中期间冻结横向滚动：这一条就是不用去跟 ScrollView 抢手势的原因。
-                .scrollDisabled(selectedID != nil)
+                // **只在真正拖起来之后**冻结横向滚动，不是选中期间。
+                //
+                // 原来是「先点选中 → 滚动冻结 → 拖把手」，为的是让两个横向手势
+                // 永远不同时在场。但那意味着改一个日期要点两下再拖，
+                // 而有了保质期默认值和批量确认之后，拖拽本来就退成少数场景了——
+                // 为它付两步选中的代价不值。
+                //
+                // 现在把手常驻，手势交给 SwiftUI 仲裁：触摸落在 32pt 的把手上就是拖，
+                // 落在别处就是滚。`dragging` 一旦有值说明拖拽已经赢了，
+                // 这时才冻结滚动，免得中途被抢走。
+                .scrollDisabled(dragging != nil)
                 // 画布可能有好几个月宽，开屏必须停在**今天**附近——
                 // 停在最左端看到的是几个月前，停在最右端（试过）则越过了所有条子，
                 // 两种都是一片空白。
@@ -94,19 +104,17 @@ struct StockTimeline: View {
                         proxy.scrollTo(Self.todayAnchor, anchor: .center)
                     }
                 }
-                // 选中就把那根条子的**尾端**滚进视野。
-                // 不这么做的话：条子伸出屏幕右侧时把手在视野外，而选中期间
-                // 横向滚动是锁死的，用户既够不着把手也滚不过去——死锁。
-                .onChange(of: selectedID) { _, newValue in
+                // 拖动开始时把那根条子的**尾端**滚进视野。
+                // 条子伸出屏幕右侧时把手在视野外，而拖拽期间滚动是冻结的——
+                // 不滚过去就够不着。
+                .onChange(of: dragging) { _, newValue in
                     guard let newValue else { return }
-                    withAnimation(.easeOut(duration: 0.25)) {
+                    withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo(Self.endAnchor(newValue), anchor: .center)
                     }
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { selectedID = nil }
     }
 
     // MARK: - 左侧固定列
@@ -124,7 +132,7 @@ struct StockTimeline: View {
                         .font(.caption2)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .foregroundStyle(selectedID == batch.id ? AppTheme.ink : AppTheme.muted)
+                        .foregroundStyle(dragging == batch.id ? AppTheme.ink : AppTheme.muted)
                 }
                 .frame(width: nameColumnWidth, height: rowHeight, alignment: .leading)
             }
@@ -216,7 +224,7 @@ struct StockTimeline: View {
     // MARK: - 条子
 
     private func barRow(_ batch: PantryStockBatch) -> some View {
-        let isSelected = selectedID == batch.id
+        let isSelected = dragging == batch.id
         let startX = x(for: batch.purchasedAt)
         let liveOffset = isSelected ? dragOffset : 0
         let baseWidth = x(for: batch.finishAt ?? today) + dayWidth - startX
@@ -256,16 +264,11 @@ struct StockTimeline: View {
                         }
                     }
                     .frame(width: barWidth, height: barHeight)
-                    .onTapGesture {
-                        if selectedID == batch.id {
-                            onOpenDetail(batch)
-                        } else {
-                            selectedID = batch.id
-                            dragOffset = 0
-                        }
-                    }
+                    // 一下就开面板。常见动作是「确认这批怎么没的」，
+                    // 不该先花一次点击在「选中」这个中间状态上。
+                    .onTapGesture { onOpenDetail(batch) }
 
-                if isSelected { grabHandle(batch) }
+                if batch.state != .confirmed { grabHandle(batch) }
 
                 // 尾端锚点：选中时把把手滚进视野用。
                 Color.clear.frame(width: 1, height: 1).id(Self.endAnchor(batch.id))
@@ -290,12 +293,18 @@ struct StockTimeline: View {
             .contentShape(Rectangle().inset(by: -14))
             .offset(x: 5)
             .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { dragOffset = $0.translation.width }
+                // 最小距离给到 6：把手常驻之后，手指落在它上面的轻微抖动
+                // 不该立刻算成拖拽、把滚动冻住。真要拖，6pt 一下就过了。
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        if dragging != batch.id { dragging = batch.id }
+                        dragOffset = value.translation.width
+                    }
                     .onEnded { value in
                         let newX = x(for: batch.finishAt ?? today) + value.translation.width
                         onFinishDateChanged(batch, max(batch.purchasedAt, date(atX: newX)))
                         dragOffset = 0
+                        dragging = nil
                     }
             )
             .accessibilityLabel("\(batch.displayName) 吃完的日子")

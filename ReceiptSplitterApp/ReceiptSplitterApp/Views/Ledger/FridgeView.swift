@@ -141,7 +141,7 @@ struct FridgeView: View {
     private var timelineCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(icon: "calendar.day.timeline.left", title: "时间轴", tint: Self.timelineTint) {
-                Text("点一下选中，再拖右端")
+                Text("点条子确认，拖右端改日期")
                     .font(.supporting)
                     .foregroundStyle(AppTheme.muted)
             }
