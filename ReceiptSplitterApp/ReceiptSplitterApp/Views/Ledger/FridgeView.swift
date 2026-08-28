@@ -85,14 +85,21 @@ struct FridgeView: View {
         VStack(alignment: .leading, spacing: Space.md) {
             CardHeader(icon: "refrigerator", title: "冰箱", tint: Self.stockTint)
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(inFridge.count)")
-                    .font(.metricDisplay)
-                    .foregroundStyle(Self.stockTint)
-                Text("样东西还在冰箱里")
-                    .font(.subheadline.weight(.medium))
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text("冰箱里现有")
+                    .font(.fieldLabel)
+                    .tracking(0.5)
                     .foregroundStyle(AppTheme.muted)
-                Spacer()
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(inFridge.count)")
+                        .font(.metricDisplay)
+                        .foregroundStyle(Self.stockTint)
+                        .contentTransition(.numericText())
+                    Text("样")
+                        .font(.fieldLabel)
+                        .foregroundStyle(AppTheme.muted)
+                    Spacer()
+                }
             }
 
             if let rate = viewModel.pantryWasteRate {
@@ -101,7 +108,7 @@ struct FridgeView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
             } else {
-                Text("多确认几批「吃完了还是扔了」，就能算出你的浪费率——到时候这套东西可以退到后台，不用再一条条问。")
+                Text("确认几批之后就能算出你的浪费率，到时候不用再一条条问。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
             }
@@ -261,7 +268,7 @@ struct FridgeView: View {
         return VStack(alignment: .leading, spacing: Space.md) {
             CardHeader(icon: "sparkles", title: "营养数据", tint: Self.nutritionTint)
 
-            Text("每 100g 多少蛋白是食物的固有属性，不用你查——让模型按商品名估一遍就行。认不出来的它会留空，不会瞎编。")
+            Text("每 100g 多少蛋白是固有属性，让模型估一遍就行。认不出的留空，不瞎编。")
                 .font(.footnote)
                 .foregroundStyle(AppTheme.muted)
 

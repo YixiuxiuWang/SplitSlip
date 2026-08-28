@@ -244,12 +244,20 @@ struct SpendStatsView: View {
             // 单位得由标题交代，否则「最近 [4 8 12 26]」不知道是周还是月。
             // 选择器另起一行：四颗胶囊跟标题挤一行会把两边都压窄。
             VStack(alignment: .leading, spacing: Space.md) {
-                Text(period == .week ? "最近 \(windowCount) 周" : "最近 \(windowCount) 个月")
-                    .font(.cardTitle)
+                // 规律是「有标题行的卡都带色块图标」——「本周花费」只有小标签加数字、
+                // 本来就没有标题行，所以不带；这张有，就得带。
+                CardHeader(
+                    icon: "chart.line.uptrend.xyaxis",
+                    title: period == .week ? "最近 \(windowCount) 周" : "最近 \(windowCount) 个月",
+                    tint: AppTheme.primary
+                )
                 PillSegmentedControl(
                     values: Self.windowOptions,
                     selection: $windowCount,
-                    title: { "\($0)" }
+                    title: { "\($0)" },
+                    // 等宽：4 和 26 字数不同，自适应宽度会让四颗胶囊参差，
+                    // 选中的单字还会缩成一个圆点。这类「同级选项」就该等宽。
+                    fixedSegmentWidth: 46
                 )
                 .accessibilityLabel(period == .week ? "统计周数" : "统计月数")
             }
@@ -312,7 +320,7 @@ struct SpendStatsView: View {
         if !categories.isEmpty {
             let total = categories.reduce(0) { $0 + $1.amountMinor }
             VStack(alignment: .leading, spacing: 16) {
-                sectionHeader("分类排行")
+                sectionHeader("分类排行", icon: "chart.pie.fill", tint: AppTheme.primary)
 
                 Chart(categories) { entry in
                     SectorMark(
@@ -386,7 +394,7 @@ struct SpendStatsView: View {
         if !merchants.isEmpty {
             let maxMajor = merchants.map { Double($0.amountMinor) / 100 }.max() ?? 1
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("商家排行")
+                sectionHeader("商家排行", icon: "storefront.fill", tint: Color(hex: AppTheme.alexHex))
                 VStack(spacing: 10) {
                     ForEach(Array(merchants.enumerated()), id: \.element.id) { index, merchant in
                         merchantRow(
@@ -459,7 +467,7 @@ struct SpendStatsView: View {
         let items = viewModel.topItemSpends(in: windowInterval, currency: selectedCurrency)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("常买商品")
+                sectionHeader("常买商品", icon: "basket.fill", tint: Color(hex: AppTheme.selfHex))
                 ForEach(items) { item in
                     HStack(spacing: 10) {
                         Text(item.name)
@@ -538,13 +546,12 @@ struct SpendStatsView: View {
         return max(days, 1)
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.title3.weight(.bold))
-            Spacer()
+    /// 三张排行卡共用的头。原来是光秃秃一行 `Text`，而同页的生活成本、
+    /// 冰箱那几张卡已经是「色块图标 + 标题」了——同一屏两套标题样式最扎眼。
+    private func sectionHeader(_ title: String, icon: String, tint: Color) -> some View {
+        CardHeader(icon: icon, title: title, tint: tint) {
             Text(rangeLabel)
-                .font(.caption)
+                .font(.supporting)
                 .foregroundStyle(AppTheme.muted)
         }
     }
@@ -764,13 +771,19 @@ struct ProteinTrendChart: View {
             }
         }
         .chartYAxis {
+            // 坐标轴是背景信息：标签留边距、网格线压到几乎看不见。
+            //
+            // **不要强制刻度档数**——试过 `desiredCount: 3`，Charts 为了凑整
+            // 把量程从 600 拉到 1000，柱子只剩下半截，比原来更糟。
+            // 档数交给它自己挑，只调观感。
             AxisMarks(position: .leading) { value in
-                AxisGridLine().foregroundStyle(AppTheme.muted.opacity(0.15))
+                AxisGridLine().foregroundStyle(AppTheme.muted.opacity(0.08))
                 AxisValueLabel {
                     if let grams = value.as(Double.self) {
                         Text("\(grams.formatted(.number.precision(.fractionLength(0))))")
                             .font(.caption2)
-                            .foregroundStyle(AppTheme.muted)
+                            .foregroundStyle(AppTheme.muted.opacity(0.7))
+                            .padding(.trailing, Space.xs)
                     }
                 }
             }
@@ -781,7 +794,7 @@ struct ProteinTrendChart: View {
                     if let label = value.as(String.self) {
                         Text(label)
                             .font(.caption2)
-                            .foregroundStyle(AppTheme.muted)
+                            .foregroundStyle(AppTheme.muted.opacity(0.7))
                     }
                 }
             }
