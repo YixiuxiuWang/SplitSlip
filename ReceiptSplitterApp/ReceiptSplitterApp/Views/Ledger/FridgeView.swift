@@ -92,7 +92,7 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(inFridge.count)")
-                        .font(.metricDisplay)
+                        .displayNumber()
                         .foregroundStyle(Self.stockTint)
                         .contentTransition(.numericText())
                     Text("样")
@@ -210,7 +210,7 @@ struct FridgeView: View {
                 // 它仍然是算出来的那个量，只是不该占主位。
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text((latestRolling / 7).formatted(.number.precision(.fractionLength(0))))
-                        .font(.metricDisplay)
+                        .displayNumber()
                         .foregroundStyle(Self.proteinTint)
                     Text("g / 天")
                         .font(.subheadline.weight(.medium))

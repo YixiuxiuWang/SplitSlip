@@ -156,7 +156,7 @@ struct SpendStatsView: View {
                     .tracking(0.5)
                     .foregroundStyle(AppTheme.muted)
                 Text(Money(minorUnits: current, currency: selectedCurrency).displayString)
-                    .font(.metricDisplay)
+                    .displayNumber()
                     .contentTransition(.numericText())
             }
 
@@ -195,7 +195,7 @@ struct SpendStatsView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Money(minorUnits: Int(perDay.rounded()), currency: selectedCurrency).displayString)
-                    .font(.metricDisplay)
+                    .displayNumber()
                     .foregroundStyle(Self.dailyCostTint)
                     .contentTransition(.numericText())
                 Text("/ 天")
@@ -428,8 +428,11 @@ struct SpendStatsView: View {
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             Text(Money(minorUnits: merchant.amountMinor, currency: selectedCurrency).displayString)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(color)
+                .font(.metricSmall)
+                // 墨色，不是名次色：金额压在**同色**的浅色条上，
+                // 用名次色写就是浅绿字配浅绿底，几乎读不出来。
+                // 颜色由左边的名次徽章去扛，数字只管好读。
+                .foregroundStyle(AppTheme.ink)
                 .monospacedDigit()
         }
         .padding(.horizontal, 14)

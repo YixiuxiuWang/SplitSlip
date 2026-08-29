@@ -6,7 +6,11 @@ enum AppTheme {
     static let inkHex = "#17221F"
     static let mutedHex = "#66736E"
     static let quietHex = "#98A7A2"
-    static let backgroundHex = "#F8FBFA"
+    /// 页面底色。**刻意比卡面暗一档**——原来是 `#F8FBFA`，跟纯白卡面只差 3% 明度，
+    /// 卡片只能靠一条发丝和微弱阴影「暗示」自己是个物件，而不是真的浮在什么上面。
+    /// 图和底分不开是「prototype 感」最硬的来源：真实界面里，
+    /// 一张卡之所以看着像卡，首先是因为它比身后的东西亮。
+    static let backgroundHex = "#E8F0EC"
     static let surfaceHex = "#FFFFFF"
     static let surfaceTintHex = "#F4F8F6"
     static let lineHex = "#D6E4DF"
@@ -328,11 +332,29 @@ struct AppCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(AppTheme.surface)
+            // 卡面给一道极轻的垂直渐变，再在顶边描一条白色高光。
+            //
+            // 纯色填充是「prototype 感」最大的来源之一：现实里任何一个表面都有
+            // 光的方向，纯平的白块读起来像占位图。这里的渐变只有几个色阶，
+            // 单看几乎察觉不到，但一叠卡片排下来就有了体积。
+            .background {
+                LinearGradient(
+                    colors: [AppTheme.surface, AppTheme.surfaceTint],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(AppTheme.line, lineWidth: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.7), AppTheme.line.opacity(0.5)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
             }
             // 两层阴影：近的一层收得很紧，负责把卡片边缘从背景里咬出来；
             // 远的一层柔和托底，给层次。
@@ -678,6 +700,29 @@ extension Font {
     static let supporting = Font.system(.caption)
 }
 
+/// 展示级数字的排版：负字距 + 等宽。
+///
+/// 大号数字用默认字距会显得松散——字号越大，字母间的空隙在视觉上放得越开。
+/// 收紧字距是「排过版」和「摆上去」最直接的区别之一。
+struct DisplayNumber: ViewModifier {
+    var size: CGFloat = 40
+    var tracking: CGFloat = -1.2
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .tracking(tracking)
+    }
+}
+
+extension View {
+    /// 一屏一个的主数字。
+    func displayNumber(size: CGFloat = 40) -> some View {
+        modifier(DisplayNumber(size: size))
+    }
+}
+
 /// 间距尺度。不再出现 14 / 18 / 3 / 22 这种随手数。
 enum Space {
     static let xs: CGFloat = 4
@@ -751,8 +796,19 @@ struct CardHeader<Trailing: View>: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 32, height: 32)
-                .background(tint.opacity(0.16))
+                // 跟卡面同一个光向：上亮下暗。平涂的色块看着像色板，不像物件。
+                .background {
+                    LinearGradient(
+                        colors: [tint.opacity(0.22), tint.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(tint.opacity(0.14), lineWidth: 0.5)
+                }
 
             Text(title)
                 .font(.cardTitle)

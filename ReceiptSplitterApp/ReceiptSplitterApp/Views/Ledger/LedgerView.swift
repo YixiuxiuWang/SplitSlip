@@ -116,9 +116,8 @@ struct LedgerView: View {
                     // 字号拉到 52：整页最大的东西就该是这个数。
                     // 等宽数字，切换货币/金额跳动时不会左右晃。
                     Text(AmountFormatter.signed(net, currency: selectedCurrency))
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .displayNumber(size: 44)
                         .foregroundStyle(Self.heroAmountColor(net: net))
-                        .monospacedDigit()
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
                         .contentTransition(.numericText())
