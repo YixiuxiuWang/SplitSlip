@@ -62,10 +62,10 @@ struct FridgeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            summaryCard
-            timelineCard
-            proteinCard
-            nutritionCard
+            summaryCard.cardEntrance(0)
+            timelineCard.cardEntrance(1)
+            proteinCard.cardEntrance(2)
+            nutritionCard.cardEntrance(3)
         }
         // 用 fullScreenCover + 透明背景托浮层：这样虚化层能盖满整屏（含标签栏），
         // 卡片自己居中浮着。换成 .sheet 就只能贴在底边，且盖不住标签栏。

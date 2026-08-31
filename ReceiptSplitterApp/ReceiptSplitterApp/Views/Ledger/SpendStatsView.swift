@@ -52,13 +52,13 @@ struct SpendStatsView: View {
                     } else if viewModel.receipts.isEmpty {
                         emptyState
                     } else {
-                        summaryCard.scrollEntrance()
-                        budgetCard.scrollEntrance()
-                        trendCard.scrollEntrance()
-                        dailyCostCard.scrollEntrance()
-                        categoryCard.scrollEntrance()
-                        merchantCard.scrollEntrance()
-                        itemsCard.scrollEntrance()
+                        summaryCard.scrollEntrance().cardEntrance(0)
+                        budgetCard.scrollEntrance().cardEntrance(1)
+                        trendCard.scrollEntrance().cardEntrance(2)
+                        dailyCostCard.scrollEntrance().cardEntrance(3)
+                        categoryCard.scrollEntrance().cardEntrance(4)
+                        merchantCard.scrollEntrance().cardEntrance(5)
+                        itemsCard.scrollEntrance().cardEntrance(6)
                     }
                 }
                 .padding(.horizontal, 24)

@@ -764,6 +764,9 @@ struct MetricStrip: View {
                     Text(item.value)
                         .font(.metricSmall)
                         .foregroundStyle(item.tint ?? AppTheme.ink)
+                        // 切窗口、切货币时这几个数都会变。主数字早就有过渡了，
+                        // 附属数字硬跳会显得它们是另一套东西。
+                        .contentTransition(.numericText())
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -839,5 +842,49 @@ extension CardHeader where Trailing == EmptyView {
 struct MenuPickerAlignment: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, -Space.md)
+    }
+}
+
+// MARK: - 运动
+
+/// 卡片入场：淡入 + 轻微上浮，按次序错开。
+///
+/// 静态截图里看不出来，但这是「活的产品」和「设计稿」的分界——
+/// 一屏内容整块瞬间出现，读起来像一张贴图；错开几十毫秒依次落位，
+/// 才有东西被摆上来的感觉。
+///
+/// 幅度刻意压得很小（12pt、0.35s）：这是**质感**不是特效，
+/// 用户不该注意到它，只该觉得「这个 app 挺顺」。
+struct CardEntrance: ViewModifier {
+    let index: Int
+
+    @State private var appeared = Self.skipsAnimation
+
+    /// 快照工具跑的时候直接从终态开始。
+    ///
+    /// 否则 `ImageRenderer` 在动画还没跑完时就截图，渲出来是半透明的卡片——
+    /// 那既毁了快照的可读性，也毁了我拿它做视觉验证的整条路子。
+    /// 这是唯一一处为测试留的旁路，就地说明白。
+    private static var skipsAnimation: Bool {
+        ProcessInfo.processInfo.environment["UI_SNAPSHOT_OUT"] != nil
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 12)
+            .onAppear {
+                guard !appeared else { return }
+                withAnimation(.easeOut(duration: 0.35).delay(Double(index) * 0.05)) {
+                    appeared = true
+                }
+            }
+    }
+}
+
+extension View {
+    /// 依次落位。`index` 决定错开多久。
+    func cardEntrance(_ index: Int) -> some View {
+        modifier(CardEntrance(index: index))
     }
 }

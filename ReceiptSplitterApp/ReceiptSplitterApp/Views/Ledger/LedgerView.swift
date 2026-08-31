@@ -16,11 +16,11 @@ struct LedgerView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     // 英雄区**满幅出血**，不吃外层水平边距——整页唯一一块深色，
                     // 一眼就知道这页在讲什么。其余分段自己留边距。
-                    heroPanel
+                    heroPanel.cardEntrance(0)
                     VStack(alignment: .leading, spacing: 26) {
-                        settlementCTA
-                        peopleSection
-                        recentSection
+                        settlementCTA.cardEntrance(1)
+                        peopleSection.cardEntrance(2)
+                        recentSection.cardEntrance(3)
                     }
                     .padding(.horizontal, 24)
                 }
