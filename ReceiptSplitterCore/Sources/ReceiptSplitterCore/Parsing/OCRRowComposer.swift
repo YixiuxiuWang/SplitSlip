@@ -159,6 +159,15 @@ public enum OCRRowComposer {
             let row = rows[index]
             if isAmountOnly(row) {
                 if let previous = result.last, !isAmountOnly(previous), !hasTrailingAmount(previous) {
+                    // 下一行若只剩一个规格单位（"OZ"、"LB"），说明这个"孤儿金额"
+                    // 其实是商品名里的包装规格被拆行了，得连单位一起缝回去。
+                    // 只缝数字会得到 "JAPAN NOODLE 25.39"，规格守卫再也认不出它
+                    // 是规格而非价格。
+                    if index + 1 < rows.count, isSizeUnitOnly(rows[index + 1]) {
+                        result[result.count - 1] = previous + " " + row + " " + rows[index + 1].trimmingCharacters(in: .whitespaces)
+                        index += 2
+                        continue
+                    }
                     result[result.count - 1] = previous + " " + row
                     index += 1
                     continue
@@ -173,6 +182,11 @@ public enum OCRRowComposer {
             index += 1
         }
         return result
+    }
+
+    /// 整行只有一个包装规格单位（OCR 把 "25.39 OZ" 拆成两块时的后半截）。
+    private static func isSizeUnitOnly(_ text: String) -> Bool {
+        SuspectAmountDetector.isSizeUnitOnly(text)
     }
 
     private static func isAmountOnly(_ text: String) -> Bool {

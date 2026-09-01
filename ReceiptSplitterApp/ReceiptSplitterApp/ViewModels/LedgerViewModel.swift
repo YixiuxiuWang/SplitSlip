@@ -90,6 +90,10 @@ final class LedgerViewModel {
     private(set) var settlements: [Settlement]
     private(set) var receipts: [Receipt]
     private(set) var receiptItems: [ReceiptItem]
+    /// 商品档案。见 `PantryProfile`——票面给不出、但同一商品永远不变的那些数。
+    private(set) var pantryProfiles: [PantryProfile] = []
+    /// 冰箱库存里用户确认过的结局。
+    private(set) var pantryStockRecords: [PantryStockRecord] = []
     private(set) var itemShares: [ItemShare]
     private var balanceBasis: [UUID: CurrencyBalanceTotals]
     private(set) var balances: [UUID: CurrencyBalanceTotals]
@@ -137,6 +141,8 @@ final class LedgerViewModel {
             self.receipts = snapshot.receipts
             self.receiptItems = snapshot.receiptItems
             self.itemShares = snapshot.itemShares
+            self.pantryProfiles = snapshot.pantryProfiles
+            self.pantryStockRecords = snapshot.pantryStockRecords
             self.balances = migratedBalanceBasis
             recalculateBalances()
             return
@@ -315,6 +321,11 @@ final class LedgerViewModel {
     private func combinedMagnitude(for person: Person) -> Int {
         let totals = balances[person.id] ?? .zero
         return SettlementViewModel.absoluteMinorUnits(totals.usd) + SettlementViewModel.absoluteMinorUnits(totals.rmb)
+    }
+
+    /// 已入账的分账记录，供分账页"按上次的分法预填"查阅。
+    var splitHistory: SplitHistory {
+        SplitHistory(receipts: receipts, items: receiptItems, shares: itemShares)
     }
 
     func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
@@ -809,8 +820,121 @@ final class LedgerViewModel {
             settlements: settlements,
             receipts: receipts,
             receiptItems: receiptItems,
-            itemShares: itemShares
+            itemShares: itemShares,
+            pantryProfiles: pantryProfiles,
+            pantryStockRecords: pantryStockRecords
         )
+    }
+
+    // MARK: - 商品档案
+
+    /// 新增或更新一条档案。按**严格键**认人：单位重量是 SKU 特有的，
+    /// 不能拿同类食物的来顶（营养的继承在 `PantryProfileResolver` 里做）。
+    func upsertPantryProfile(_ profile: PantryProfile) {
+        var updated = profile
+        updated.updatedAt = Date()
+        if let index = pantryProfiles.firstIndex(where: { $0.strictKey == updated.strictKey }) {
+            pantryProfiles[index] = updated
+        } else {
+            pantryProfiles.append(updated)
+        }
+        saveSnapshot()
+    }
+
+    func deletePantryProfile(strictKey: String) {
+        guard pantryProfiles.contains(where: { $0.strictKey == strictKey }) else { return }
+        pantryProfiles.removeAll { $0.strictKey == strictKey }
+        saveSnapshot()
+    }
+
+    /// 还填不全的商品，按累计花费从高到低——先填花钱多的那几个。
+    var pantryProfileGaps: [PantryProfileGap] {
+        PantryProfileResolver.gaps(receipts: receipts, items: receiptItems, profiles: pantryProfiles)
+    }
+
+    /// 模型估出来的档案批量写入。
+    ///
+    /// **绝不覆盖用户手填的**：估算再准也只是常识推断，用户照着包装抄的才是实测值。
+    /// 返回真正写进去的条数，好让界面说清楚「认出来几个」。
+    @discardableResult
+    func applyEstimatedProfiles(_ estimated: [PantryProfile]) -> Int {
+        var applied = 0
+        for profile in estimated {
+            if let existing = pantryProfiles.first(where: { $0.strictKey == profile.strictKey }),
+               existing.source == .manual {
+                continue
+            }
+            var updated = profile
+            updated.updatedAt = Date()
+            if let index = pantryProfiles.firstIndex(where: { $0.strictKey == updated.strictKey }) {
+                pantryProfiles[index] = updated
+            } else {
+                pantryProfiles.append(updated)
+            }
+            applied += 1
+        }
+        if applied > 0 { saveSnapshot() }
+        return applied
+    }
+
+    // MARK: - 冰箱库存
+
+    /// 冰箱里有什么（按采购时间倒序）。生鲜之外的默认不列，见 `PantryPerishability`。
+    func pantryStockBatches(includeNonPerishable: Bool = false) -> [PantryStockBatch] {
+        PantryStockCalculator.batches(
+            receipts: receipts, items: receiptItems, records: pantryStockRecords,
+            profiles: pantryProfiles, includeNonPerishable: includeNonPerishable
+        )
+    }
+
+    /// 记下某一批货的结局。同一批重复确认就更新。
+    func upsertPantryStockRecord(_ record: PantryStockRecord) {
+        var updated = record
+        updated.updatedAt = Date()
+        if let index = pantryStockRecords.firstIndex(where: { $0.receiptItemId == updated.receiptItemId }) {
+            pantryStockRecords[index] = updated
+        } else {
+            pantryStockRecords.append(updated)
+        }
+        saveSnapshot()
+    }
+
+    /// 撤销确认，退回按复购周期推断。
+    func clearPantryStockRecord(receiptItemId: UUID) {
+        guard pantryStockRecords.contains(where: { $0.receiptItemId == receiptItemId }) else { return }
+        pantryStockRecords.removeAll { $0.receiptItemId == receiptItemId }
+        saveSnapshot()
+    }
+
+    /// 按推算早该吃完、但还没确认过的批次。
+    var pantryPresumedFinished: [PantryStockBatch] {
+        pantryStockBatches().filter { $0.state == .presumedFinished }
+    }
+
+    /// 一次confirm掉所有「推算早该吃完」的批次，日期就用推算的那天。
+    ///
+    /// 确认一批货原来要点三下（选中 → 打开面板 → 保存），而绝大多数批次的答案
+    /// 就是「吃完了」。一条条点是**纯粹的体力活**，也违背了当初定的原则：
+    /// 正常路径应该零输入，只有异常（扔了、日期不对）才动手。
+    ///
+    /// 不做成自动确认——那是替用户编数据。问一次、一次答完 N 条，是这中间的平衡。
+    @discardableResult
+    func confirmAllPresumedFinished() -> Int {
+        let pending = pantryPresumedFinished
+        guard !pending.isEmpty else { return 0 }
+        for batch in pending {
+            guard let finishedAt = batch.projectedFinishAt else { continue }
+            pantryStockRecords.append(
+                PantryStockRecord(receiptItemId: batch.id, finishedAt: finishedAt, wastedFraction: 0)
+            )
+        }
+        saveSnapshot()
+        return pending.count
+    }
+
+    /// 个人浪费率——攒够样本才给，见 `PantryStockCalculator.wasteRate`。
+    var pantryWasteRate: Double? {
+        PantryStockCalculator.wasteRate(batches: pantryStockBatches(includeNonPerishable: true))
     }
 
     /// Replaces the entire ledger with an imported backup snapshot, applying the
@@ -825,6 +949,8 @@ final class LedgerViewModel {
         receipts = snapshot.receipts
         receiptItems = snapshot.receiptItems
         itemShares = snapshot.itemShares
+        pantryProfiles = snapshot.pantryProfiles
+        pantryStockRecords = snapshot.pantryStockRecords
         recalculateBalances()
         saveSnapshot()
     }

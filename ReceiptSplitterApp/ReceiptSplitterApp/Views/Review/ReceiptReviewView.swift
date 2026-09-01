@@ -12,13 +12,31 @@ struct ReceiptReviewView: View {
     /// Raw OCR layout behind this receipt, if any. When present, a debug toolbar
     /// button lets the user export it to reproduce a misparse off-device.
     let debugOCRLayout: OCRLayout?
+    /// 几何矫正的诊断结果，和 OCR dump 一起导出。
+    let debugOCRDiagnostics: ReceiptOCRDiagnostics?
     let onReceiptSaved: () -> Void
     @State private var selectedPayerId: UUID
     @State private var showSplit = false
     @State private var ocrDumpFile: OCRDumpFile?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// 手动展开小费卡片。餐饮票和已经加过小费的票自动展开，不用点这一下。
+    @State private var didExpandTip = false
     @ScaledMetric(relativeTo: .headline) private var itemIconSize: CGFloat = 34
+    /// 金额框的宽度**上限**，不是常驻宽度——框内用隐形 Text 按当前金额撑尺寸
+    /// （见 editableItemRow），金额短时把地还给商品名。96 只兜离谱长的金额。
     @ScaledMetric(relativeTo: .headline) private var itemAmountFieldWidth: CGFloat = 96
+    /// 项目图标的封顶尺寸。那个 emoji 是纯装饰（`accessibilityHidden`），AX5 下
+    /// 却会被放大到 110pt，把同一行的商品名挤到只剩两三个字。装饰性图形不必跟着
+    /// 字号一路放大，封在 1.6 倍，省下的宽度留给名字。
+    private var cappedItemIconSize: CGFloat { min(itemIconSize, 54) }
+    /// emoji 字号跟着圆一起封顶：只封圆不封字，放大后的 emoji 会涨出圆外，被
+    /// `clipShape(Circle())` 削掉一角。比例取自标准字号下的 title3 / 34pt，
+    /// 这样标准字号的观感和以前一模一样，整个图标始终作为一体缩放。
+    private var itemIconGlyphSize: CGFloat { cappedItemIconSize * 20 / 34 }
     @ScaledMetric(relativeTo: .headline) private var summaryAmountFieldWidth: CGFloat = 112
+    /// 刚好让"不给/15%/18%/20%/25%"五个档位在标准字号下排成一行；字号放大后
+    /// 自适应网格自己换行。
+    @ScaledMetric(relativeTo: .subheadline) private var tipChipMinimumWidth: CGFloat = 54
 
     init(
         viewModel: ReceiptReviewViewModel,
@@ -28,6 +46,7 @@ struct ReceiptReviewView: View {
         existingItems: [ReceiptItem] = [],
         existingShares: [ItemShare] = [],
         debugOCRLayout: OCRLayout? = nil,
+        debugOCRDiagnostics: ReceiptOCRDiagnostics? = nil,
         onReceiptSaved: @escaping () -> Void
     ) {
         _viewModel = State(initialValue: viewModel)
@@ -37,6 +56,7 @@ struct ReceiptReviewView: View {
         self.existingItems = existingItems
         self.existingShares = existingShares
         self.debugOCRLayout = debugOCRLayout
+        self.debugOCRDiagnostics = debugOCRDiagnostics
         self.onReceiptSaved = onReceiptSaved
         _selectedPayerId = State(initialValue: Self.initialPayerId(existingReceipt: existingReceipt, ledgerViewModel: ledgerViewModel))
     }
@@ -67,6 +87,7 @@ struct ReceiptReviewView: View {
                 itemsSection
                 unassignedLinesSection
                 summarySection
+                tipSection
                 continueButton
             }
             .padding(24)
@@ -93,7 +114,7 @@ struct ReceiptReviewView: View {
             }
         }
         .sheet(item: $ocrDumpFile) { file in
-            ActivityShareSheet(activityItems: [file.url])
+            ActivityShareSheet(activityItems: file.urls)
         }
         .navigationDestination(isPresented: $showSplit) {
             if existingReceipt == nil {
@@ -106,7 +127,8 @@ struct ReceiptReviewView: View {
                         payer: selectedPayer,
                         people: people,
                         source: source,
-                        defaultParticipants: participants
+                        defaultParticipants: participants,
+                        history: ledgerViewModel.splitHistory
                     )
                 }
             } else {
@@ -151,6 +173,7 @@ struct ReceiptReviewView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(AppTheme.primary)
+                .modifier(MenuPickerAlignment())
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -159,7 +182,9 @@ struct ReceiptReviewView: View {
                     .foregroundStyle(AppTheme.muted)
                 Picker("分类", selection: Binding(
                     get: { viewModel.parsedReceipt.category ?? .other },
-                    set: { viewModel.parsedReceipt.category = $0 }
+                    // 走 VM 而不是直接赋值：只有经过这里的改动才算"用户亲手选的"，
+                    // 才会被记进商家记忆。
+                    set: { viewModel.selectCategory($0) }
                 )) {
                     ForEach(ReceiptCategory.allCases, id: \.self) { category in
                         Label(category.displayName, systemImage: category.symbolName).tag(category)
@@ -167,6 +192,7 @@ struct ReceiptReviewView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(AppTheme.primary)
+                .modifier(MenuPickerAlignment())
             }
 
             Divider()
@@ -211,20 +237,216 @@ struct ReceiptReviewView: View {
 
     private var summarySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("汇总")
-                .font(.title3.weight(.bold))
+            CardHeader(icon: "sum", title: "汇总", tint: Color(hex: AppTheme.alexHex))
             ForEach(ReceiptReviewViewModel.summaryFieldsInDisplayOrder, id: \.self) { field in
                 editableAmountRow(field: field)
             }
         }
     }
 
+    /// 餐厅小费是刷卡后手写在签购单上的，小票上印不出来。这张卡片让用户按比例或
+    /// 直接填金额补一笔，它不参与票面对账，只加在实付合计上一起分摊。
+    private var tipSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                CardHeader(icon: "percent", title: "小费", tint: Color(hex: AppTheme.warmHex))
+                Spacer()
+                if !isTipExpanded {
+                    Button("加小费") {
+                        withAnimation(.easeOut(duration: 0.2)) { didExpandTip = true }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(AppTheme.chipTint)
+                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if isTipExpanded {
+                tipCard
+            }
+        }
+    }
+
+    /// 餐饮票默认摊开——这正是要补小费的场景；其他票收起来，别占地方。
+    private var isTipExpanded: Bool {
+        didExpandTip || viewModel.parsedReceipt.category == .dining || viewModel.customTipMinor != 0
+    }
+
+    private var tipCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("餐厅小费通常不印在小票上。在这里补一笔，它会和税费一起按各人消费比例分摊。")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            PillSegmentedControl(
+                values: [ReceiptReviewViewModel.TipEntryMode.percent, .amount],
+                selection: Binding(
+                    get: { viewModel.tipMode },
+                    set: { mode in withTipInteraction { viewModel.setTipMode(mode) } }
+                ),
+                title: { $0 == .percent ? "按比例" : "按金额" }
+            )
+
+            switch viewModel.tipMode {
+            case .percent:
+                tipPercentControls
+            case .amount:
+                tipAmountControls
+            }
+
+            Divider()
+                .overlay(AppTheme.line)
+
+            HStack {
+                Text("实付合计")
+                    .font(.headline.weight(.bold))
+                Spacer()
+                Text(Money(minorUnits: viewModel.payableTotalMinor, currency: viewModel.parsedReceipt.currency).displayString)
+                    .font(.headline.weight(.bold))
+                    .monospacedDigit()
+            }
+        }
+        .appCard(cornerRadius: 18, padding: 18)
+    }
+
+    @ViewBuilder
+    private var tipPercentControls: some View {
+        PillSegmentedControl(
+            values: TipBase.allCases,
+            selection: Binding(
+                get: { viewModel.tipBase },
+                set: { base in withTipInteraction { viewModel.setTipBase(base) } }
+            ),
+            title: { $0 == .preTax ? "税前小计" : "税后总额" }
+        )
+
+        tipChipGrid {
+            tipChip(title: "不给", isSelected: viewModel.isNoTipSelected) {
+                viewModel.selectTipBasisPoints(nil)
+            }
+            ForEach(viewModel.tipPresetBasisPoints, id: \.self) { basisPoints in
+                tipChip(
+                    title: viewModel.tipPresetTitle(basisPoints),
+                    isSelected: viewModel.isTipPercentSelected(basisPoints)
+                ) {
+                    viewModel.selectTipBasisPoints(basisPoints)
+                }
+            }
+        }
+
+        if let formula = viewModel.tipFormulaText {
+            Text(formula)
+                .font(.caption)
+                .foregroundStyle(AppTheme.primary)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        tipInputRow(
+            title: "自定义比例",
+            suffix: "%",
+            canonicalText: viewModel.customTipPercentText
+        ) { text in
+            viewModel.updateCustomTipPercent(text: text)
+        }
+    }
+
+    @ViewBuilder
+    private var tipAmountControls: some View {
+        tipChipGrid {
+            tipChip(title: "不给", isSelected: viewModel.isNoTipSelected) {
+                viewModel.selectTipAmount(nil)
+            }
+            ForEach(viewModel.tipPresetAmountsMinor, id: \.self) { amountMinor in
+                tipChip(
+                    title: viewModel.tipAmountTitle(amountMinor),
+                    isSelected: viewModel.isTipAmountSelected(amountMinor)
+                ) {
+                    viewModel.selectTipAmount(amountMinor)
+                }
+            }
+        }
+
+        tipInputRow(
+            title: "自定义金额",
+            suffix: nil,
+            canonicalText: viewModel.customTipAmountText
+        ) { text in
+            viewModel.updateCustomTipAmount(text: text)
+        }
+    }
+
+    private func tipChipGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: tipChipMinimumWidth), spacing: 8)], spacing: 8) {
+            content()
+        }
+    }
+
+    private func tipChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withTipInteraction(action)
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(isSelected ? AppTheme.primary : AppTheme.surfaceTint)
+                .foregroundStyle(isSelected ? .white : AppTheme.ink)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func tipInputRow(
+        title: String,
+        suffix: String?,
+        canonicalText: String,
+        onEdit: @escaping (String) -> Void
+    ) -> some View {
+        // 无障碍字号下换成上下两行——横排时"自定义比例"会被输入框挤成一列一个
+        // 字。输入框给的是宽度上限而不是定值：AX5 下 112pt 会放大到 340pt+，
+        // 定值会把内容顶出卡片、被 appCard 的圆角裁掉，而右对齐的数字恰好在被
+        // 裁的那一侧。
+        AdaptiveHStack(spacing: 12) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            TipTextField(
+                canonicalText: canonicalText,
+                suffix: suffix,
+                maxWidth: summaryAmountFieldWidth,
+                onEdit: { text in
+                    didExpandTip = true
+                    onEdit(text)
+                }
+            )
+        }
+    }
+
+    /// 动过小费卡片就把它钉在展开状态：否则把小费清零或改掉分类时，
+    /// 卡片会当场收起来，用户正在填的东西凭空消失。
+    private func withTipInteraction(_ body: () -> Void) {
+        didExpandTip = true
+        // 收起键盘，让输入框把草稿换回规范值——否则点了档位，框里还留着
+        // 用户上一秒敲的数字。
+        dismissKeyboard()
+        body()
+    }
+
     @ViewBuilder
     private var unassignedLinesSection: some View {
         if !viewModel.parsedReceipt.unassignedAmountLines.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("未归类金额行")
-                    .font(.title3.weight(.bold))
+                CardHeader(icon: "questionmark.circle", title: "未归类金额行", tint: Color(hex: AppTheme.miaHex))
                 Text("这些 OCR 行包含金额但未被识别为项目，可以转为项目或忽略")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
@@ -236,37 +458,43 @@ struct ReceiptReviewView: View {
         }
     }
 
+    /// 这一行整行就是给人读那句 OCR 原文用的，读不到就没法判断该转项目还是忽略。
+    /// 并排时"转为项目"四个字加叉号按钮在无障碍字号下要吃掉 230pt 开外，原文只剩
+    /// 三四个字（"SUBT / OTAL…"），所以换轴：原文一行，两个动作挪到下面一行。
+    /// 行数上限同理放开——AX5 下卡死两行照样把整句截没。
     private func unassignedLineRow(index: Int, line: String) -> some View {
-        HStack(spacing: 12) {
+        AdaptiveHStack(spacing: 12, alignment: .center) {
             Text(line)
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.ink)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button("转为项目") {
-                viewModel.convertUnassignedLineToItem(at: index)
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(AppTheme.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(AppTheme.chipTint)
-            .clipShape(Capsule())
-            .buttonStyle(.plain)
+            HStack(spacing: 12) {
+                Button("转为项目") {
+                    viewModel.convertUnassignedLineToItem(at: index)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppTheme.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(AppTheme.chipTint)
+                .clipShape(Capsule())
+                .buttonStyle(.plain)
 
-            Button {
-                viewModel.ignoreUnassignedLine(at: index)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.bold))
-                    .frame(width: 30, height: 30)
-                    .background(AppTheme.surfaceTint)
-                    .foregroundStyle(AppTheme.muted)
-                    .clipShape(Circle())
+                Button {
+                    viewModel.ignoreUnassignedLine(at: index)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.surfaceTint)
+                        .foregroundStyle(AppTheme.muted)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("忽略该行")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("忽略该行")
         }
         .appCard(cornerRadius: 18, padding: 16)
     }
@@ -274,8 +502,7 @@ struct ReceiptReviewView: View {
     private var itemsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("项目")
-                    .font(.title3.weight(.bold))
+                CardHeader(icon: "list.bullet", title: "项目", tint: AppTheme.primary)
                 Spacer()
                 Button {
                     viewModel.addItem()
@@ -300,57 +527,102 @@ struct ReceiptReviewView: View {
         }
     }
 
+    /// 一行四段（图标、名字、金额、删除）在无障碍字号下没有并排的余地：
+    /// `itemIconSize` 和 `itemAmountFieldWidth` 被 `@ScaledMetric` 放大后，两个定值
+    /// 加上删除按钮和内外 padding 就超过 iPhone 上仅有的 313pt——商品名那一列被挤成
+    /// 零宽度彻底看不见，金额和删除按钮顶到屏幕外、被 appCard 的圆角裁掉，整页还跟着
+    /// 横向溢出。所以分成「图标 + 名字」和「金额 + 删除」两段，交给 `AdaptiveHStack`
+    /// 在无障碍字号下改成上下两行；金额框也换成宽度上限，好让它跟着可用宽度缩。
     private func editableItemRow(index: Int) -> some View {
         let suspect = viewModel.isItemAmountSuspect(at: index)
-        return HStack(spacing: 12) {
-            Text(viewModel.itemIcon(at: index))
-                .font(.title3)
-                .frame(width: itemIconSize, height: itemIconSize)
-                .background(AppTheme.surfaceTint)
-                .clipShape(Circle())
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("项目名", text: Binding(
-                    get: { viewModel.itemName(at: index) },
-                    set: { viewModel.updateItemName(at: index, text: $0) }
-                ))
-                .font(.headline)
-
-                Text(viewModel.itemSourceLine(at: index))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.muted)
-                    .lineLimit(1)
-            }
-            if suspect {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.negative)
-                    .accessibilityLabel("金额可能漏识，请核对")
-            }
-            TextField("0.00", text: Binding(
-                get: { viewModel.amountText(for: viewModel.itemAmountMinor(at: index)) },
-                set: { viewModel.updateItemAmount(at: index, text: $0) }
-            ))
-            .font(.headline.weight(.semibold))
-            .keyboardType(.decimalPad)
-            .multilineTextAlignment(.trailing)
-            .monospacedDigit()
-            .foregroundStyle(suspect ? AppTheme.negative : AppTheme.ink)
-            .frame(width: itemAmountFieldWidth)
-
-            Button {
-                viewModel.removeItem(at: index)
-            } label: {
-                Image(systemName: "minus")
-                    .font(.caption.weight(.bold))
-                    .frame(width: 30, height: 30)
+        return AdaptiveHStack(spacing: 12, alignment: .center) {
+            HStack(spacing: 12) {
+                Text(viewModel.itemIcon(at: index))
+                    .font(.system(size: itemIconGlyphSize))
+                    .frame(width: cappedItemIconSize, height: cappedItemIconSize)
                     .background(AppTheme.surfaceTint)
-                    .foregroundStyle(AppTheme.negative)
                     .clipShape(Circle())
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("项目名", text: Binding(
+                        get: { viewModel.itemName(at: index) },
+                        set: { viewModel.updateItemName(at: index, text: $0) }
+                    ))
+                    .font(.headline)
+
+                    Text(viewModel.itemSourceLine(at: index))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.muted)
+                        .lineLimit(1)
+                    if let tag = viewModel.itemTaxCRVTag(at: index) {
+                        Text(tag)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(AppTheme.chipTint)
+                            .clipShape(Capsule())
+                    }
+                    if let reason = viewModel.itemSuspectReasonText(at: index) {
+                        Text(reason)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.negative)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("删除项目")
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 12) {
+                if suspect {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.negative)
+                        .accessibilityLabel(viewModel.itemSuspectReasonText(at: index) ?? "金额可能漏识，请核对")
+                }
+                // 输入框宽度跟着金额本身走（同字体的隐形 Text 撑尺寸）：金额短就把
+                // 地还给名字，金额长再长回来。定值/定上限在窄屏上两头不讨好——SE 的
+                // 行宽只有 240pt，"3.99" 只需要 40pt 却占走 96pt，名字被挤到三个字；
+                // 而把上限一味调小，"123.45" 这类六七位的金额又会被截尾。下限 44pt
+                // 保住点按目标，上限照旧 96pt 兜住离谱长的金额（和以前同一个天花板）。
+                ZStack(alignment: .trailing) {
+                    Text({ let t = viewModel.amountText(for: viewModel.itemAmountMinor(at: index)); return t.isEmpty ? "0.00" : t }())
+                        .font(.headline.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    TextField("0.00", text: Binding(
+                        get: { viewModel.amountText(for: viewModel.itemAmountMinor(at: index)) },
+                        set: { viewModel.updateItemAmount(at: index, text: $0) }
+                    ))
+                    .font(.headline.weight(.semibold))
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .foregroundStyle(suspect ? AppTheme.negative : AppTheme.ink)
+                }
+                // fixedSize 让 ZStack 上报"理想宽度"（即隐形 Text 的内容宽度）而不是
+                // 吃满提议宽度——没有它，只要行里还有空间，frame(maxWidth:) 就会
+                // 直接取到上限，隐形 Text 形同虚设。frame 在 fixedSize 的 nil 提议下
+                // 把理想宽度夹进 [44, 96]：下限保点按目标，上限兜离谱长的金额。
+                .frame(minWidth: 44, maxWidth: itemAmountFieldWidth, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+
+                Button {
+                    viewModel.removeItem(at: index)
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.surfaceTint)
+                        .foregroundStyle(AppTheme.negative)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除项目")
+            }
         }
         .appCard(cornerRadius: 18, padding: 16)
     }
@@ -363,22 +635,28 @@ struct ReceiptReviewView: View {
     }
 
     private func editableAmountRow(title: String, amountText: Binding<String>, emphasized: Bool = false) -> some View {
-        HStack {
+        // 输入框给宽度上限而不是定值：@ScaledMetric 在无障碍字号下会把 112pt 放到
+        // 340pt 开外，定值会连同标签一起把整页顶宽，右对齐的金额正好落在被裁的
+        // 那一侧。换行也交给 AdaptiveHStack。
+        AdaptiveHStack(spacing: 12) {
             Text(title)
                 .font(emphasized ? .headline.weight(.bold) : .headline)
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
             TextField("0.00", text: amountText)
                 .font(.headline.weight(.semibold))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
-                .frame(width: summaryAmountFieldWidth)
+                .frame(maxWidth: summaryAmountFieldWidth, alignment: .trailing)
         }
         .appCard(cornerRadius: 18, padding: 16)
     }
 
     private var continueButton: some View {
         Button("继续分账") {
+            // 到这一步商家名才算定下来（下拉框在商家输入框下面，用户常常是先改分类
+            // 再回头改商家名）。用最终的名字记住这次选择，key 才不会记错店。
+            viewModel.commitUserCategoryChoiceIfNeeded()
             showSplit = true
         }
             .font(.headline.weight(.semibold))
@@ -397,9 +675,16 @@ struct ReceiptReviewView: View {
     private func exportOCRDump(_ layout: OCRLayout) {
         guard let url = try? OCRLayoutDebugDump.writeFile(
             for: layout,
-            merchant: viewModel.parsedReceipt.merchantName
+            merchant: viewModel.parsedReceipt.merchantName,
+            parsed: viewModel.parsedReceipt,
+            diagnostics: debugOCRDiagnostics
         ) else { return }
-        ocrDumpFile = OCRDumpFile(url: url)
+        // 连送进识别器的那张图一起分享：分割框错了的话图会明显歪掉或缺一块，
+        // 比对着坐标猜快得多。
+        let imageURL = debugOCRDiagnostics.flatMap {
+            OCRLayoutDebugDump.writeCorrectedImage($0, merchant: viewModel.parsedReceipt.merchantName)
+        }
+        ocrDumpFile = OCRDumpFile(urls: [url] + (imageURL.map { [$0] } ?? []))
     }
 
     private var people: [Person] {
@@ -419,7 +704,8 @@ struct ReceiptReviewView: View {
                 source: source,
                 existingReceipt: existingReceipt,
                 existingItems: existingItems,
-                existingShares: existingShares
+                existingShares: existingShares,
+                itemRowIdentifiers: viewModel.itemRowIdentifiers
             )
         }
 
@@ -434,5 +720,48 @@ struct ReceiptReviewView: View {
 
 private struct OCRDumpFile: Identifiable {
     let id = UUID()
-    let url: URL
+    let urls: [URL]
+}
+
+/// 小费输入框。把视图模型的规范值直接绑到 TextField 上是打不出小数的：敲到
+/// "17." 时规范值回写成 "17"，小数点当场被吞，再敲 "5" 就成了 175%。所以聚焦
+/// 期间用本地草稿，逐字上报给视图模型；失焦后再换回规范写法。
+private struct TipTextField: View {
+    let canonicalText: String
+    let suffix: String?
+    /// 宽度上限而不是定值：放大字号时可用宽度不够，输入框要能缩。
+    let maxWidth: CGFloat
+    let onEdit: (String) -> Void
+
+    @State private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("0.00", text: $draft)
+                .font(.headline.weight(.semibold))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(maxWidth: maxWidth, alignment: .trailing)
+                .focused($isFocused)
+                .onChange(of: draft) { _, newValue in
+                    guard isFocused else { return }
+                    onEdit(newValue)
+                }
+                .onChange(of: isFocused) { _, focused in
+                    if !focused { draft = canonicalText }
+                }
+                .onChange(of: canonicalText) { _, newValue in
+                    guard !isFocused else { return }
+                    draft = newValue
+                }
+                .onAppear { draft = canonicalText }
+            if let suffix {
+                Text(suffix)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(AppTheme.muted)
+            }
+        }
+    }
 }

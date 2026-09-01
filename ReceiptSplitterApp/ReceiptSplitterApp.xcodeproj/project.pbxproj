@@ -13,7 +13,10 @@
 		B1B2C3D4E5F6000000000203 /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000103 /* RecordView.swift */; };
 		B1B2C3D4E5F6000000000204 /* LedgerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000104 /* LedgerView.swift */; };
 		B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000105 /* SettingsView.swift */; };
+		B1B2C3D4E5F6000000000290 /* PantryProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000190 /* PantryProfileView.swift */; };
 		B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */; };
+		B1B2C3D4E5F6000000000298 /* UISnapshotHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000198 /* UISnapshotHarnessTests.swift */; };
+		B1B2C3D4E5F6000000000299 /* OCRPreprocessingBenchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000199 /* OCRPreprocessingBenchTests.swift */; };
 		B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */; };
 		B1B2C3D4E5F6000000000208 /* PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000108 /* PersistentModels.swift */; };
 		B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */; };
@@ -29,10 +32,12 @@
 		B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */; };
 		B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */; };
 		B1B2C3D4E5F600000000021B /* OCRLayoutSortingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */; };
+		B1B2C3D4E5F600000000029B /* LazyRepairScaleTriggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */; };
 		B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */; };
 		B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */; };
 		B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */; };
 		B1B2C3D4E5F600000000021F /* DeepSeekReceiptParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */; };
+		B1B2C3D4E5F6000000000293 /* NutritionEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000193 /* NutritionEstimator.swift */; };
 		B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */; };
 		B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */; };
 		B1B2C3D4E5F6000000000222 /* ReceiptReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000122 /* ReceiptReviewView.swift */; };
@@ -55,9 +60,12 @@
 		B1B2C3D4E5F6000000000233 /* ActivityShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000133 /* ActivityShareSheet.swift */; };
 		B1B2C3D4E5F6000000000234 /* ParticipantSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000134 /* ParticipantSelectionView.swift */; };
 		B1B2C3D4E5F6000000000235 /* ReceiptItemTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000135 /* ReceiptItemTranslator.swift */; };
+		B1B2C3D4E5F600000000029A /* ReceiptCategoryClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019A /* ReceiptCategoryClassifier.swift */; };
 		B1B2C3D4E5F6000000000236 /* ReceiptItemTranslatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */; };
 		B1B2C3D4E5F6000000000237 /* DeepSeekConnectionTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */; };
 		B1B2C3D4E5F6000000000238 /* SpendStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000138 /* SpendStatsView.swift */; };
+		B1B2C3D4E5F6000000000292 /* StockTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000192 /* StockTimeline.swift */; };
+		B1B2C3D4E5F6000000000291 /* FridgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000191 /* FridgeView.swift */; };
 		B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */; };
 		F0D358306FCA44D4C3A5FCC2 /* Pods_ReceiptSplitterApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */; };
 /* End PBXBuildFile section */
@@ -76,15 +84,15 @@
 		32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.debug.xcconfig"; sourceTree = "<group>"; };
 		3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.release.xcconfig"; sourceTree = "<group>"; };
-		B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.debug.xcconfig"; sourceTree = "<group>"; };
-		EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.release.xcconfig"; sourceTree = "<group>"; };
-		F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterAppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptSplitterApp.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000102 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000103 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000104 /* LedgerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000105 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000190 /* PantryProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PantryProfileView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptSplitterAppTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000198 /* UISnapshotHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UISnapshotHarnessTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000199 /* OCRPreprocessingBenchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRPreprocessingBenchTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModelMapperTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000108 /* PersistentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentModels.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModelMapper.swift; sourceTree = "<group>"; };
@@ -100,10 +108,12 @@
 		A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainAPIKeyStore.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRLayoutSortingTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LazyRepairScaleTriggerTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptOCRService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionReceiptOCRService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekReceiptParserTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekReceiptParser.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000193 /* NutritionEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionEstimator.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptReviewViewModelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000121 /* ReceiptReviewViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptReviewViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000122 /* ReceiptReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptReviewView.swift; sourceTree = "<group>"; };
@@ -126,10 +136,16 @@
 		A1B2C3D4E5F6000000000133 /* ActivityShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityShareSheet.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000134 /* ParticipantSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParticipantSelectionView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000135 /* ReceiptItemTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptItemTranslator.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000019A /* ReceiptCategoryClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptCategoryClassifier.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptItemTranslatorTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekConnectionTester.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000138 /* SpendStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpendStatsView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000192 /* StockTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockTimeline.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000191 /* FridgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FridgeView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MLKitReceiptOCRService.swift; sourceTree = "<group>"; };
+		B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.debug.xcconfig"; sourceTree = "<group>"; };
+		EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.release.xcconfig"; sourceTree = "<group>"; };
+		F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterAppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -245,6 +261,8 @@
 			children = (
 				A1B2C3D4E5F6000000000104 /* LedgerView.swift */,
 				A1B2C3D4E5F6000000000138 /* SpendStatsView.swift */,
+				A1B2C3D4E5F6000000000192 /* StockTimeline.swift */,
+				A1B2C3D4E5F6000000000191 /* FridgeView.swift */,
 				A1B2C3D4E5F6000000000113 /* PersonBalanceCard.swift */,
 				A1B2C3D4E5F6000000000126 /* PersonDetailView.swift */,
 				A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */,
@@ -256,6 +274,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000105 /* SettingsView.swift */,
+				A1B2C3D4E5F6000000000190 /* PantryProfileView.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -264,10 +283,13 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */,
+				A1B2C3D4E5F6000000000198 /* UISnapshotHarnessTests.swift */,
+				A1B2C3D4E5F6000000000199 /* OCRPreprocessingBenchTests.swift */,
 				A1B2C3D4E5F6000000000107 /* CoreModelMapperTests.swift */,
 				A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */,
 				A1B2C3D4E5F6000000000118 /* SettingsViewModelTests.swift */,
 				A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */,
+				A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */,
 				A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */,
 				A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */,
 				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
@@ -330,9 +352,11 @@
 				A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */,
 				A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */,
+				A1B2C3D4E5F6000000000193 /* NutritionEstimator.swift */,
 				A1B2C3D4E5F600000000012B /* PhotoImportService.swift */,
 				A1B2C3D4E5F6000000000132 /* LedgerExcelExporter.swift */,
 				A1B2C3D4E5F6000000000135 /* ReceiptItemTranslator.swift */,
+				A1B2C3D4E5F600000000019A /* ReceiptCategoryClassifier.swift */,
 				A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */,
 			);
 			path = Services;
@@ -521,7 +545,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode's dependency analysis.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 		EBA436555B010DC41B880A29 /* [CP] Copy Pods Resources */ = {
@@ -568,15 +592,20 @@
 				B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021F /* DeepSeekReceiptParser.swift in Sources */,
+				B1B2C3D4E5F6000000000293 /* NutritionEstimator.swift in Sources */,
 				B1B2C3D4E5F6000000000232 /* LedgerExcelExporter.swift in Sources */,
 				B1B2C3D4E5F6000000000235 /* ReceiptItemTranslator.swift in Sources */,
+				B1B2C3D4E5F600000000029A /* ReceiptCategoryClassifier.swift in Sources */,
 				B1B2C3D4E5F6000000000237 /* DeepSeekConnectionTester.swift in Sources */,
 				B1B2C3D4E5F6000000000238 /* SpendStatsView.swift in Sources */,
+				B1B2C3D4E5F6000000000292 /* StockTimeline.swift in Sources */,
+				B1B2C3D4E5F6000000000291 /* FridgeView.swift in Sources */,
 				B1B2C3D4E5F600000000022A /* RecordViewModel.swift in Sources */,
 				B1B2C3D4E5F600000000022E /* CameraCaptureView.swift in Sources */,
 				B1B2C3D4E5F600000000022B /* PhotoImportService.swift in Sources */,
 				B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
+				B1B2C3D4E5F6000000000290 /* PantryProfileView.swift in Sources */,
 				B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */,
 				B1B2C3D4E5F6000000000222 /* ReceiptReviewView.swift in Sources */,
 				B1B2C3D4E5F600000000022C /* ManualReceiptEntryViewModel.swift in Sources */,
@@ -592,10 +621,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */,
+				B1B2C3D4E5F6000000000298 /* UISnapshotHarnessTests.swift in Sources */,
+				B1B2C3D4E5F6000000000299 /* OCRPreprocessingBenchTests.swift in Sources */,
 				B1B2C3D4E5F6000000000207 /* CoreModelMapperTests.swift in Sources */,
 				B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000218 /* SettingsViewModelTests.swift in Sources */,
 				B1B2C3D4E5F600000000021B /* OCRLayoutSortingTests.swift in Sources */,
+				B1B2C3D4E5F600000000029B /* LazyRepairScaleTriggerTests.swift in Sources */,
 				B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */,
 				B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,

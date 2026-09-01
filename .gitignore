@@ -7,3 +7,4 @@ xcuserdata/
 *.xcuserstate
 # CocoaPods: reproducible from Podfile.lock (pod install). Restore steps in memory.
 ReceiptSplitterApp/Pods/
+DerivedData/

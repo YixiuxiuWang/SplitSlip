@@ -4,6 +4,10 @@ import UIKit
 
 typealias DeepSeekReceiptParsing = (String, OCRLayout, Currency) async throws -> ParsedReceipt
 typealias ReceiptItemNamesTranslating = (String, ParsedReceipt) async -> ParsedReceipt
+/// 本地分类（同步、免费、可离线）。命中就不必起任何网络任务。
+typealias ReceiptCategoryLocalResolving = @Sendable (ParsedReceipt, [String]) -> ReceiptCategoryGuess?
+/// 兜底的模型分类。必须是 @Sendable：它要被送进一个脱离 MainActor 的子任务。
+typealias ReceiptCategoryRemoteResolving = @Sendable (String, ParsedReceipt) async -> ReceiptCategory?
 
 @MainActor
 @Observable
@@ -25,6 +29,8 @@ final class RecordViewModel {
     /// screen can export the raw OCR for debugging (pendingOCRLayout is cleared
     /// once parsing succeeds). Reset on a new capture / after a receipt is saved.
     private(set) var lastOCRLayout: OCRLayout?
+    /// 上一次识别的几何矫正结果，只喂给调试导出。
+    private(set) var lastOCRDiagnostics: ReceiptOCRDiagnostics?
 
     var canRetryParse: Bool {
         pendingOCRLayout != nil && parsedReceipt == nil && !isProcessing
@@ -34,6 +40,8 @@ final class RecordViewModel {
     private let apiKeyStore: APIKeyStoring
     private let deepSeekReceiptParser: DeepSeekReceiptParsing
     private let receiptItemNamesTranslator: ReceiptItemNamesTranslating
+    private let localCategoryResolver: ReceiptCategoryLocalResolving
+    private let remoteCategoryResolver: ReceiptCategoryRemoteResolving
 
     init(
         selectedCurrency: Currency = UserDefaultsAppSettingsStore().loadDefaultCurrency(),
@@ -47,6 +55,18 @@ final class RecordViewModel {
                 translator: DeepSeekReceiptItemTranslator(apiKey: apiKey),
                 cache: UserDefaultsReceiptItemTranslationCache()
             ).translatingItemNames(in: receipt)
+        },
+        localCategoryResolver: @escaping ReceiptCategoryLocalResolving = { receipt, ocrTextLines in
+            ReceiptCategoryResolver(
+                classifier: DeepSeekReceiptCategoryClassifier(apiKey: ""),
+                memory: UserDefaultsMerchantCategoryMemory()
+            ).localCategory(for: receipt, ocrTextLines: ocrTextLines)
+        },
+        remoteCategoryResolver: @escaping ReceiptCategoryRemoteResolving = { apiKey, receipt in
+            await ReceiptCategoryResolver(
+                classifier: DeepSeekReceiptCategoryClassifier(apiKey: apiKey),
+                memory: UserDefaultsMerchantCategoryMemory()
+            ).remoteCategory(for: receipt)
         }
     ) {
         self.selectedCurrency = selectedCurrency
@@ -54,9 +74,14 @@ final class RecordViewModel {
         self.apiKeyStore = apiKeyStore
         self.deepSeekReceiptParser = deepSeekReceiptParser
         self.receiptItemNamesTranslator = receiptItemNamesTranslator
+        self.localCategoryResolver = localCategoryResolver
+        self.remoteCategoryResolver = remoteCategoryResolver
     }
 
     func process(image: UIImage) async {
+        // 上一张还在识别时再拍一张，两条流程会交叉写同一批状态：A 的解析结果配上
+        // B 的 OCR 版式，最后谁后写谁赢。直接挡住重入。
+        guard !isProcessing else { return }
         // Keeps the parse request alive for ~30s if the user briefly switches
         // away; without this iOS suspends the app and kills the connection.
         let backgroundKeeper = BackgroundTaskKeeper(name: "receipt-parse")
@@ -67,6 +92,7 @@ final class RecordViewModel {
         parsedReceipt = nil
         pendingOCRLayout = nil
         lastOCRLayout = nil
+        lastOCRDiagnostics = nil
         defer {
             isProcessing = false
             processingStatusText = nil
@@ -84,6 +110,7 @@ final class RecordViewModel {
 
         pendingOCRLayout = layout
         lastOCRLayout = layout
+        lastOCRDiagnostics = ocrService.lastDiagnostics
         await parse(layout: layout)
     }
 
@@ -108,6 +135,7 @@ final class RecordViewModel {
         errorMessage = nil
         pendingOCRLayout = nil
         lastOCRLayout = nil
+        lastOCRDiagnostics = nil
     }
 
     private func parse(layout: OCRLayout) async {
@@ -128,9 +156,30 @@ final class RecordViewModel {
             processingStatusText = "正在解析项目和金额…"
             processingStage = .parsing
             let receipt = try await deepSeekReceiptParser(apiKey, layout, selectedCurrency)
+
+            // 分类只影响一个下拉框，不该让任何人多等：本地词表先跑（同步、免费），
+            // 落空了才起一个子任务去问模型，然后和翻译并发，墙钟时间取两者较大者。
+            // 不新增进度段——它藏在"翻译商品名"这一步里。
+            let ocrTextLines = OCRRowComposer.composedRows(from: layout.lines)
+            let localGuess = localCategoryResolver(receipt, ocrTextLines)
+            // 只有"商家名/版式/用户记忆"这三种判据够硬，可以跳过模型。靠商品名蒙出来的
+            // （.itemVote）不算：餐馆菜名几乎都在生鲜词表里，一碗牛肉面会被判成买菜，
+            // 而且一旦当成结论就把模型兜底彻底堵死。这种情况照样问，模型有话说就听模型的。
+            let isConfidentLocalGuess = localGuess.map { $0.source != .itemVote } ?? false
+            let resolveRemotely = remoteCategoryResolver
+            let remoteTask: Task<ReceiptCategory?, Never>? = isConfidentLocalGuess
+                ? nil
+                : Task { await resolveRemotely(apiKey, receipt) }
+
             processingStatusText = "正在翻译商品名…"
             processingStage = .translating
-            parsedReceipt = await receiptItemNamesTranslator(apiKey, receipt)
+            var translated = await receiptItemNamesTranslator(apiKey, receipt)
+            if isConfidentLocalGuess {
+                translated.category = localGuess?.category
+            } else if let remoteTask {
+                translated.category = await remoteTask.value ?? localGuess?.category
+            }
+            parsedReceipt = translated
             pendingOCRLayout = nil
         } catch {
             errorMessage = Self.parseFailureMessage(for: error)

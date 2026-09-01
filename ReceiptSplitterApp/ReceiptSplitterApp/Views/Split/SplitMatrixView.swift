@@ -1,46 +1,81 @@
 import SwiftUI
+import UIKit
 import ReceiptSplitterCore
 
+/// Split editor. Interaction model:
+/// - Tap a cell to toggle one person for one item. The whole cell is the target,
+///   金额那颗胶囊也算在内——点按只有"勾选/取消"一个意思，不会误开金额编辑。
+/// - Long-press (0.3s) then drag to paint: every cell the finger crosses is set
+///   to the first cell's flipped state. Until the long press fires, all drags
+///   belong to the scroll view, so scrolling can never flip cells by accident.
+///   涂抹期间会临时按住"边缘拖拽返回"，否则从最左列往右涂会一边勾选一边退出。
+/// - Long-press directly on a share amount opens the manual amount editor
+///   instead of painting. 两者共用同一个长按，按坐标分流——再加一个 SwiftUI 手势
+///   只会把滚动饿死（这块的历史教训见 PaintGestureHost）。
+/// - The person header row is pinned while scrolling and shows each person's
+///   running total, so long receipts never lose track of which column is whom.
 struct SplitMatrixView: View {
     @State var viewModel: SplitMatrixViewModel
     let ledgerViewModel: LedgerViewModel
     let onReceiptSaved: () -> Void
     @State private var manualShareDraft: ManualShareDraft?
     @State private var showAddPerson = false
-    @State private var dragSelection: SplitDragSelection?
+    @State private var cellStripFrames: [UUID: CGRect] = [:]
+    /// 每个已勾选格子里那颗金额胶囊的位置，用来判断长按是"改金额"还是"涂抹"。
+    @State private var amountChipFrames: [ShareCellKey: CGRect] = [:]
+    /// 吸顶人头栏和网格各自的全局位置，用来算出人头栏当前盖住了网格的哪一带。
+    @State private var headerBarGlobalFrame: CGRect = .zero
+    @State private var gridGlobalOrigin: CGPoint = .zero
+    /// 刚被涂抹翻过的格子，短暂屏蔽点按，避免抬手那一下把它又翻回去。
+    @State private var justPaintedKeys: Set<PaintKey> = []
+    @State private var paintState: PaintState?
+    @State private var isPaintEngaged = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private static let gridSpaceName = "splitGrid"
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 22, pinnedViews: [.sectionHeaders]) {
                 splitHeader
 
                 participantSection
 
-                matrixCard
+                suggestionBanner
 
-                if !summaryText.isEmpty {
-                    Text(summaryText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 16)
-                        .background(AppTheme.chipTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(AppTheme.line, lineWidth: 1)
-                        }
+                Section {
+                    matrixRows
+
+                    if !summaryText.isEmpty {
+                        Text(summaryText)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 16)
+                            .background(AppTheme.chipTint)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(AppTheme.line, lineWidth: 1)
+                            }
+                    }
+
+                    saveButton
+                } header: {
+                    if !viewModel.activePeople.isEmpty {
+                        personHeaderBar
+                    }
                 }
-
-                saveButton
             }
             .padding(24)
         }
+        .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle("分账")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.selection, trigger: viewModel.shares)
+        .sensoryFeedback(.impact(weight: .medium), trigger: isPaintEngaged) { _, engaged in engaged }
         .sheet(isPresented: $showAddPerson) {
             AddPersonSheet { name, themeColorHex in
                 guard let person = ledgerViewModel.addPerson(name: name, themeColorHex: themeColorHex) else {
@@ -61,16 +96,16 @@ struct SplitMatrixView: View {
         }
     }
 
-    @ScaledMetric(relativeTo: .subheadline) private var itemColumnWidth: CGFloat = 124
-    @ScaledMetric(relativeTo: .caption) private var personColumnWidth: CGFloat = 78
-    @ScaledMetric(relativeTo: .caption) private var headerHeight: CGFloat = 76
-    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 92
-
     private var splitHeader: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Text("选择每个项目由谁承担")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.muted)
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("选择每个项目由谁承担")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+                Text("点按勾选 · 长按拖动可批量勾选 · 长按金额可改钱")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.quiet)
+            }
             Spacer()
             Button {
                 showAddPerson = true
@@ -87,6 +122,46 @@ struct SplitMatrixView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("添加成员")
+        }
+    }
+
+    /// 预填必须自报家门。开局就替用户把钱分到了具体的人头上，这条提示（加上每行的
+    /// "按上次"标签）是让人复核的入口，"全部均摊"是一键反悔的退路。
+    @ViewBuilder
+    private var suggestionBanner: some View {
+        if let summary = viewModel.suggestionSummary {
+            // 无障碍字号下换轴："全部均摊"四个字并排时会把提示语挤成一列两个字
+            // （"已按 / 最近 / 几次…"）——这条提示是让人读懂预填干了什么的，读不通
+            // 就等于没有。
+            AdaptiveHStack(spacing: 10, alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.primary)
+                        .accessibilityHidden(true)
+                    Text(summary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("全部均摊") {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.applyEqualSplitToAllItems()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppTheme.primary)
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(AppTheme.chipTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.line, lineWidth: 1)
+            }
         }
     }
 
@@ -155,190 +230,385 @@ struct SplitMatrixView: View {
         .accessibilityLabel(isActive ? "\(person.name)已参与本次分账" : "\(person.name)未参与本次分账")
     }
 
-    /// One shared horizontal scroll keeps every person column vertically
-    /// aligned across the header and all item rows.
-    private var matrixCard: some View {
-        HStack(alignment: .top, spacing: 0) {
-            itemColumn
-            Divider()
-                .overlay(AppTheme.lineSoft)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(viewModel.activePeople) { person in
-                        personColumn(person)
-                    }
-                }
+    // MARK: - Pinned person header
+
+    /// Sticky bar of the active people. Columns line up with the cell columns in
+    /// every row below (same even distribution and horizontal padding), each
+    /// showing a live running total. Tapping a person toggles them for all items.
+    private var personHeaderBar: some View {
+        HStack(spacing: 0) {
+            ForEach(viewModel.activePeople) { person in
+                personHeaderCell(person)
             }
         }
-        .appCard(cornerRadius: 24, padding: 14)
-    }
-
-    private var itemColumn: some View {
-        VStack(spacing: 0) {
-            Text("项目")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppTheme.muted)
-                .frame(width: itemColumnWidth, height: headerHeight, alignment: .leading)
-            ForEach(viewModel.items) { item in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(item.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.ink)
-                        .lineLimit(2)
-                    if let originalText = viewModel.itemOriginalText(for: item) {
-                        Text(originalText)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(AppTheme.quiet)
-                            .lineLimit(1)
-                    }
-                    Text(viewModel.itemAmountDisplayString(for: item))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppTheme.muted)
-                        .monospacedDigit()
-                }
-                .frame(width: itemColumnWidth, height: rowHeight, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(AppTheme.line.opacity(0.7), lineWidth: 1)
+        }
+        .shadow(color: AppTheme.cardShadow, radius: 12, x: 0, y: 6)
+        // 吸顶后它会浮在网格上方，涂抹必须避开这一带——底下的格子用户看不见。
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: HeaderBarFramePreference.self, value: proxy.frame(in: .global))
             }
         }
-        .padding(.trailing, 8)
+        .onPreferenceChange(HeaderBarFramePreference.self) { headerBarGlobalFrame = $0 }
     }
 
-    private func personColumn(_ person: Person) -> some View {
-        VStack(spacing: 0) {
-            personHeader(person)
-            VStack(spacing: 0) {
-                ForEach(viewModel.items) { item in
-                    shareCell(person: person, item: item)
-                        .frame(width: personColumnWidth, height: rowHeight)
-                }
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(columnDragGesture(for: person))
-        }
-        .frame(width: personColumnWidth)
-    }
-
-    private func personHeader(_ person: Person) -> some View {
+    private func personHeaderCell(_ person: Person) -> some View {
         let isAllSelected = viewModel.isParticipatingInAllItems(person: person)
+        let totalMinor = viewModel.totalShareAmount(for: person.id)
         return Button {
             withAnimation(.snappy(duration: 0.25)) {
                 viewModel.toggleAllItems(for: person)
             }
         } label: {
-            VStack(spacing: 6) {
-                Circle()
-                    .fill(isAllSelected ? Color(hex: person.themeColorHex) : AppTheme.surfaceTint)
-                    .frame(width: 34, height: 34)
-                    .overlay {
-                        Text(String(person.name.prefix(1)))
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(isAllSelected ? .white : AppTheme.muted)
-                    }
-                    .overlay {
-                        Circle().stroke(isAllSelected ? Color(hex: person.themeColorHex) : AppTheme.line, lineWidth: 1)
+            VStack(spacing: 3) {
+                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        if isAllSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white, Color(hex: person.themeColorHex))
+                                .background(Circle().fill(AppTheme.surface).padding(1))
+                        }
                     }
                 Text(person.name)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isAllSelected ? AppTheme.ink : AppTheme.muted)
+                    .foregroundStyle(AppTheme.ink)
                     .lineLimit(1)
+                    // 名字超长就截断，不缩字号：一排四个人本来是平级的，只有名字长
+                    // 的那个被缩掉一号，整排字号参差反而更显脏。全名在上方的参与人
+                    // 胶囊里还有，读屏也照旧念全名。
+                    .truncationMode(.tail)
+                Text(totalMinor != 0 ? Money(minorUnits: totalMinor, currency: viewModel.currency).displayString : "–")
+                    .font(.caption2)
+                    .foregroundStyle(totalMinor != 0 ? AppTheme.muted : AppTheme.quiet)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
-            .frame(width: personColumnWidth, height: headerHeight)
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("切换\(person.name)所有项目")
     }
 
-    private func shareCell(person: Person, item: ReceiptItem) -> some View {
-        let amount = viewModel.shareAmountDisplayString(itemId: item.id, personId: person.id)
-        let isSelected = amount != nil
-        return VStack(spacing: 5) {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) {
-                    viewModel.toggle(person: person, for: item)
-                }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(isSelected ? Color(hex: person.themeColorHex) : AppTheme.surfaceTint)
-                        .frame(width: 36, height: 36)
-                        .overlay {
-                            Circle().stroke(isSelected ? Color(hex: person.themeColorHex) : AppTheme.line, lineWidth: 1)
-                        }
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .transition(.scale.combined(with: .opacity))
-                    }
+    // MARK: - Item rows
+
+    private var matrixRows: some View {
+        VStack(spacing: 10) {
+            if viewModel.activePeople.isEmpty {
+                Text("先在上方选择本次参与人")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                ForEach(viewModel.items) { item in
+                    itemRow(item)
                 }
             }
-            .buttonStyle(.plain)
-
-            Button {
-                if let amount {
-                    manualShareDraft = ManualShareDraft(item: item, person: person, amountText: amount)
-                } else {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        viewModel.toggle(person: person, for: item)
+        }
+        .coordinateSpace(name: Self.gridSpaceName)
+        .onPreferenceChange(CellStripFramePreference.self) { cellStripFrames = $0 }
+        // SwiftUI gestures (long-press or zero-distance drag, exclusive or
+        // simultaneous) all starve the ScrollView pan on this grid. The paint
+        // gesture therefore lives in UIKit: a UILongPressGestureRecognizer
+        // attached to the enclosing UIScrollView, which UIKit arbitrates
+        // against its own pan natively — scroll wins on movement, paint wins
+        // on a 0.3s stationary hold.
+        .onPreferenceChange(AmountChipFramePreference.self) { amountChipFrames = $0 }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: GridOriginPreference.self, value: proxy.frame(in: .global).origin)
+            }
+        }
+        .onPreferenceChange(GridOriginPreference.self) { gridGlobalOrigin = $0 }
+        .background {
+            PaintGestureHost(
+                onBegan: { point in
+                    // 吸顶的人头栏浮在网格上方：手指按在它上面时，底下那一行是看不见
+                    // 的，涂抹会改到用户根本没看到的格子。这一带不归涂抹管。
+                    guard !isCoveredByChrome(point) else { return false }
+                    // 按住金额＝改这一格的钱。它和涂抹共用同一个长按，靠"手指底下
+                    // 是什么"分流，避免再引进一个会互相饿死的手势。
+                    if let hit = amountChipHit(at: point) {
+                        manualShareDraft = hit
+                        return false
+                    }
+                    viewModel.beginPaintSession()
+                    isPaintEngaged = true
+                    paint(at: point)
+                    return true
+                },
+                onMoved: { point in
+                    guard isPaintEngaged, !isCoveredByChrome(point) else { return }
+                    paint(at: point)
+                },
+                onFinished: {
+                    isPaintEngaged = false
+                    // 这一笔涂过的格子先记下来：同一次触摸抬手时 SwiftUI 的点按还会再
+                    // 触发一次，不挡住的话刚涂好的第一格会被当场翻回去，操作等于没做。
+                    justPaintedKeys = paintState?.painted ?? []
+                    paintState = nil
+                    viewModel.endPaintSession()
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(120))
+                        justPaintedKeys = []
                     }
                 }
-            } label: {
-                Text(amount ?? "-")
+            )
+        }
+    }
+
+    /// 吸顶人头栏在网格坐标里的位置。两个 frame 都取自 SwiftUI 的 `.global`，
+    /// 相减得到的是纯 SwiftUI 空间的偏移，不依赖"SwiftUI global 等于 UIKit window"。
+    /// 人头栏没吸顶（滚到网格上方）时 y 为负。
+    private var pinnedHeaderRect: CGRect {
+        guard headerBarGlobalFrame != .zero else { return .zero }
+        return headerBarGlobalFrame.offsetBy(dx: -gridGlobalOrigin.x, dy: -gridGlobalOrigin.y)
+    }
+
+    /// 这个点是不是落在"用户看不见"的那一片。
+    ///
+    /// 判的是天花板而不是矩形包含：人头栏底沿以上不止有人头栏本身，还有导航栏、
+    /// 状态栏，以及已经滚上去被它们盖住的那几行网格。长按一旦 began，之后的
+    /// `.changed` 不再做 hit-test，手指拖到屏幕最顶上照样报坐标——只挡住栏那一条，
+    /// 栏上方那些同样看不见的格子还是会被静默刷掉。
+    /// 人头栏没吸顶时 maxY 是负数，网格内的点一律大于它，不会误伤。
+    private func isCoveredByChrome(_ point: CGPoint) -> Bool {
+        let header = pinnedHeaderRect
+        guard header != .zero else { return false }
+        // 贴着下沿的半格也别涂。
+        return point.y <= header.maxY + 4
+    }
+
+    private func itemRow(_ item: ReceiptItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 无障碍字号下换轴：名字、"按上次"徽章、金额三样并排时，名字只剩一个字
+            // （"手 …"），徽章竖成"按 / 上 / 次"，金额还会从中间断开成 "$13 / .49"。
+            // 徽章留在名字这一侧，标准字号下的排布和以前一模一样。
+            AdaptiveHStack(spacing: 10, alignment: .center) {
+                HStack(alignment: .center, spacing: 10) {
+                    Text(ItemIconProvider.icon(forName: item.name, sourceLine: item.sourceLineReference))
+                        .font(.system(size: 16))
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.surfaceTint, in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.ink)
+                            .lineLimit(2)
+                        if let originalText = viewModel.itemOriginalText(for: item) {
+                            Text(originalText)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(AppTheme.quiet)
+                                .lineLimit(1)
+                        }
+                        // 无障碍字号下徽章落到名字下面：跟名字并排的话，"按上次"
+                        // 三个字要吃掉一半宽度，名字只剩"手冲咖…"。
+                        if dynamicTypeSize.isAccessibilitySize {
+                            prefillBadge(for: item)
+                        }
+                    }
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        prefillBadge(for: item)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(viewModel.itemAmountDisplayString(for: item))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.muted)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            cellStrip(for: item)
+        }
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.lineSoft, lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func prefillBadge(for item: ReceiptItem) -> some View {
+        if viewModel.isPrefilledFromHistory(item) {
+            Text("按上次")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppTheme.primary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(AppTheme.chipTint, in: Capsule())
+                .fixedSize()
+                .accessibilityLabel("按上次的分法预填，请核对")
+        }
+    }
+
+    private func cellStrip(for item: ReceiptItem) -> some View {
+        HStack(spacing: 0) {
+            ForEach(viewModel.activePeople) { person in
+                shareCell(person: person, item: item)
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: CellStripFramePreference.self,
+                    value: [item.id: proxy.frame(in: .named(Self.gridSpaceName))]
+                )
+            }
+        }
+    }
+
+    private func shareCell(person: Person, item: ReceiptItem) -> some View {
+        let isSelected = viewModel.isParticipating(person: person, in: item)
+        let amountText = viewModel.shareAmountDisplayString(itemId: item.id, personId: person.id)
+        let color = Color(hex: person.themeColorHex)
+
+        return VStack(spacing: 4) {
+            ZStack {
+                Circle()
+                    .fill(isSelected ? color : AppTheme.surfaceTint)
+                    .frame(width: 36, height: 36)
+                    .overlay {
+                        Circle().stroke(isSelected ? color : AppTheme.line, lineWidth: 1)
+                    }
+                Text(String(person.name.prefix(1)).uppercased())
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(isSelected ? .white : AppTheme.quiet)
+            }
+            // Underdamped spring: selecting pops the circle slightly past its
+            // resting size, the small overshoot reads as tactile confirmation.
+            .scaleEffect(isSelected ? 1.06 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isSelected)
+
+            if isSelected, let amountText {
+                // 人物色移到胶囊底色上，数字本身用 ink。原来是拿人物色当 11pt 的
+                // 字色铺在近白的 surfaceTint 上，实测对比度 1.97:1（"我"的 #4AC7A1）
+                // 到 3.63:1，六个人全都过不了 AA 的 4.5:1——而这个数字正是分账页
+                // 最该看清的东西。换成淡底 + 深字后最差也有 12:1，人物色的区分度
+                // 反而更强（色块比字大），而且成员可以自定义任意颜色，这种写法对
+                // 任何色相都成立。
+                Text(amountText)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color(hex: person.themeColorHex) : AppTheme.quiet)
+                    .foregroundStyle(AppTheme.ink)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: personColumnWidth - 8, height: 22)
-                    .contentShape(Rectangle())
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(color.opacity(0.18), in: Capsule())
+                    // 这里不再挂点按：整格都是"勾选/取消"，点在数字上也一样。
+                    // 改金额改成长按，由 PaintGestureHost 按坐标分流。
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: AmountChipFramePreference.self,
+                                value: [
+                                    ShareCellKey(itemId: item.id, personId: person.id):
+                                        proxy.frame(in: .named(Self.gridSpaceName))
+                                ]
+                            )
+                        }
+                    }
+                    .accessibilityHidden(true)
+            } else {
+                Text("–")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppTheme.quiet)
+                    .padding(.vertical, 2)
             }
-            .buttonStyle(.plain)
         }
-        .accessibilityLabel("\(person.name), \(item.name)")
+        .frame(maxWidth: .infinity)
+        .frame(height: 62)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            // 长按一格原地松手时，UIKit 那边已经把它涂翻了，SwiftUI 的点按还会再
+            // 触发一次——不挡住就等于白涂一场（震了、闪了、状态没变）。
+            guard !justPaintedKeys.contains(PaintKey(itemId: item.id, personId: person.id)) else { return }
+            withAnimation(.snappy(duration: 0.25)) {
+                viewModel.toggle(person: person, for: item)
+            }
+        }
+        .accessibilityLabel("\(person.name)，\(item.name)")
+        // 金额胶囊本身已经 accessibilityHidden，把数字并进这里，否则读屏听不到钱。
+        .accessibilityValue(isSelected ? "已选择\(amountText.map { "，\($0)" } ?? "")" : "未选择")
+        .accessibilityAddTraits(.isButton)
+        // 长按改金额对 VoiceOver 是不可发现的，给它一个显式动作。
+        .accessibilityActions {
+            if isSelected, let amountText {
+                Button("编辑金额") {
+                    manualShareDraft = ManualShareDraft(item: item, person: person, amountText: amountText)
+                }
+            }
+        }
     }
 
-    private func columnDragGesture(for person: Person) -> some Gesture {
-        DragGesture(minimumDistance: 18, coordinateSpace: .local)
-            .onChanged { value in
-                // Only an intentional vertical drag batch-selects: the vertical
-                // travel must be sizable and clearly dominant over horizontal.
-                // Otherwise it's a sideways swipe to browse people — let the
-                // scroll view have it, so glancing across no longer flips cells.
-                let horizontal = abs(value.translation.width)
-                let vertical = abs(value.translation.height)
-                guard vertical >= 18, vertical > horizontal * 1.5 else { return }
-                updateDragSelection(for: person, locationY: value.location.y)
-            }
-            .onEnded { _ in
-                dragSelection = nil
-            }
-    }
+    // MARK: - Paint gesture
 
-    private func updateDragSelection(for person: Person, locationY: CGFloat) {
-        guard rowHeight > 0, locationY >= 0 else { return }
-        let index = Int(locationY / rowHeight)
-        guard viewModel.items.indices.contains(index) else { return }
-        let item = viewModel.items[index]
+    private func paint(at location: CGPoint) {
+        guard let hit = cellHit(at: location) else { return }
+        let key = PaintKey(itemId: hit.item.id, personId: hit.person.id)
 
-        if dragSelection?.personId != person.id {
-            dragSelection = SplitDragSelection(
-                personId: person.id,
-                targetSelection: !viewModel.isParticipating(person: person, in: item),
-                touchedItemIds: []
-            )
+        // The first cell decides the direction: painting always applies the
+        // inverse of that cell's state to everything the finger crosses.
+        if paintState == nil {
+            paintState = PaintState(target: !viewModel.isParticipating(person: hit.person, in: hit.item))
         }
-
-        guard var selection = dragSelection,
-              selection.personId == person.id,
-              !selection.touchedItemIds.contains(item.id) else { return }
+        guard var state = paintState, !state.painted.contains(key) else { return }
 
         withAnimation(.snappy(duration: 0.18)) {
-            viewModel.setParticipation(person: person, for: item, isSelected: selection.targetSelection)
+            viewModel.setParticipation(person: hit.person, for: hit.item, isSelected: state.target)
         }
-        selection.touchedItemIds.insert(item.id)
-        dragSelection = selection
+        state.painted.insert(key)
+        paintState = state
     }
+
+    /// 手指底下是不是某个已勾选格子的金额胶囊。胶囊很小，向外放宽一点点，
+    /// 免得"明明按在数字上"却掉进涂抹。
+    ///
+    /// 先用和涂抹同一套列算法定出手指所在的那一格，再只认那一格的胶囊：放宽框
+    /// 在窄列/大字号下会和邻列重叠，遍历字典"取第一个命中"是随机的——改到隔壁人
+    /// 的钱，而等分时两人金额一模一样，界面上根本看不出来。
+    private func amountChipHit(at location: CGPoint) -> ManualShareDraft? {
+        guard let hit = cellHit(at: location) else { return nil }
+        let key = ShareCellKey(itemId: hit.item.id, personId: hit.person.id)
+        guard let frame = amountChipFrames[key], frame.insetBy(dx: -6, dy: -6).contains(location),
+              let amountText = viewModel.shareAmountDisplayString(itemId: hit.item.id, personId: hit.person.id)
+        else { return nil }
+        return ManualShareDraft(item: hit.item, person: hit.person, amountText: amountText)
+    }
+
+    private func cellHit(at location: CGPoint) -> (item: ReceiptItem, person: Person)? {
+        let people = viewModel.activePeople
+        guard !people.isEmpty else { return nil }
+
+        for (itemId, frame) in cellStripFrames {
+            guard frame.width > 0,
+                  location.y >= frame.minY, location.y <= frame.maxY,
+                  location.x >= frame.minX, location.x <= frame.maxX,
+                  let item = viewModel.items.first(where: { $0.id == itemId }) else { continue }
+            let columnWidth = frame.width / CGFloat(people.count)
+            let column = min(people.count - 1, max(0, Int((location.x - frame.minX) / columnWidth)))
+            return (item, people[column])
+        }
+        return nil
+    }
+
+    // MARK: - Summary & save
 
     private var summaryText: String {
         viewModel.activePeople
@@ -383,6 +653,7 @@ struct SplitMatrixView: View {
 
     private func saveSplit() {
         guard let receipt = viewModel.receipt else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         if viewModel.isEditingExistingReceipt {
             var updatedReceipt = receipt
             updatedReceipt.updatedAt = .now
@@ -394,6 +665,235 @@ struct SplitMatrixView: View {
     }
 }
 
+// MARK: - Paint gesture (UIKit)
+
+/// Invisible coordinate anchor for the paint gesture. It attaches a
+/// UILongPressGestureRecognizer to the enclosing UIScrollView (not to itself),
+/// letting UIKit arbitrate hold-vs-scroll natively. Locations are reported in
+/// this view's coordinates, which match the grid space the cell frames use.
+private struct PaintGestureHost: UIViewRepresentable {
+    /// 返回 false 表示这一次长按不归涂抹管（例如按在金额上要改钱），
+    /// 手势会立刻放手，滚动照常。
+    let onBegan: (CGPoint) -> Bool
+    let onMoved: (CGPoint) -> Void
+    let onFinished: () -> Void
+
+    func makeUIView(context: Context) -> PaintGestureAnchorView {
+        let view = PaintGestureAnchorView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.onBegan = onBegan
+        view.onMoved = onMoved
+        view.onFinished = onFinished
+        return view
+    }
+
+    func updateUIView(_ uiView: PaintGestureAnchorView, context: Context) {
+        uiView.onBegan = onBegan
+        uiView.onMoved = onMoved
+        uiView.onFinished = onFinished
+    }
+}
+
+private final class PaintGestureAnchorView: UIView, UIGestureRecognizerDelegate {
+    var onBegan: ((CGPoint) -> Bool)?
+    var onMoved: ((CGPoint) -> Void)?
+    var onFinished: (() -> Void)?
+
+    private weak var scrollView: UIScrollView?
+    private var recognizer: UILongPressGestureRecognizer?
+    private var isPainting = false
+    /// 涂抹期间被我们按住的手势（返回上一页的边缘拖拽）。只记我们真正关掉的那些，
+    /// 结束时才不会把本来就禁用的手势误开回来。
+    private var suspendedRecognizers: [UIGestureRecognizer] = []
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            teardown()
+        } else {
+            attachIfNeeded()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        attachIfNeeded()
+    }
+
+    private func attachIfNeeded() {
+        guard recognizer == nil, window != nil else { return }
+        var candidate = superview
+        while let view = candidate, !(view is UIScrollView) {
+            candidate = view.superview
+        }
+        guard let scroll = candidate as? UIScrollView else { return }
+
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
+        press.minimumPressDuration = 0.3
+        press.allowableMovement = 12
+        // Never cancel SwiftUI's own touches: buttons and cell taps elsewhere
+        // keep working even when a hold is recognized outside the grid.
+        press.cancelsTouchesInView = false
+        press.delegate = self
+        scroll.addGestureRecognizer(press)
+        scrollView = scroll
+        recognizer = press
+    }
+
+    private func teardown() {
+        if let recognizer, let scrollView {
+            scrollView.removeGestureRecognizer(recognizer)
+        }
+        endPaintingIfNeeded()
+        recognizer = nil
+        scrollView = nil
+    }
+
+    @objc private func handlePress(_ press: UILongPressGestureRecognizer) {
+        let point = press.location(in: self)
+        switch press.state {
+        case .began:
+            // Holds outside the grid (save button, chips…) are not ours: reset
+            // the recognizer and stay out of the way.
+            guard bounds.contains(point) else {
+                press.isEnabled = false
+                press.isEnabled = true
+                return
+            }
+            // 按在金额上是"改这一格的钱"，不是涂抹起手：让上层决定，它说不接管
+            // 就立刻把滚动还回去，别占着这一轮手势。
+            guard onBegan?(point) == true else {
+                press.isEnabled = false
+                press.isEnabled = true
+                return
+            }
+            isPainting = true
+            scrollView?.isScrollEnabled = false
+            suspendCompetingRecognizers()
+        case .changed:
+            guard isPainting else { return }
+            onMoved?(point)
+        case .ended, .cancelled, .failed:
+            endPaintingIfNeeded()
+        default:
+            break
+        }
+    }
+
+    private func endPaintingIfNeeded() {
+        guard isPainting else { return }
+        isPainting = false
+        scrollView?.isScrollEnabled = true
+        resumeCompetingRecognizers()
+        onFinished?()
+    }
+
+    /// 从最左边一列开始往右涂时，手指的横向位移同时喂给了导航控制器的"边缘拖拽
+    /// 返回"，于是勾选和退出上一页同时发生。涂抹期间把它按住，松手再放开——
+    /// 没在涂的时候右滑返回照常可用。
+    private func suspendCompetingRecognizers() {
+        var competing: [UIGestureRecognizer] = []
+        if let popRecognizer = enclosingNavigationController?.interactivePopGestureRecognizer {
+            competing.append(popRecognizer)
+        }
+        var ancestor: UIView? = self
+        while let view = ancestor {
+            competing.append(contentsOf: view.gestureRecognizers?.filter { $0 is UIScreenEdgePanGestureRecognizer } ?? [])
+            ancestor = view.superview
+        }
+        suspendedRecognizers = competing.filter(\.isEnabled)
+        for recognizer in suspendedRecognizers {
+            recognizer.isEnabled = false
+        }
+    }
+
+    private func resumeCompetingRecognizers() {
+        for recognizer in suspendedRecognizers {
+            recognizer.isEnabled = true
+        }
+        suspendedRecognizers = []
+    }
+
+    private var enclosingNavigationController: UINavigationController? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let controller = current as? UIViewController {
+                return controller.navigationController
+            }
+            responder = current.next
+        }
+        return nil
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // 和滚动、点击都可以并存；唯独不能和"边缘拖拽返回"并存——那是同一个横向
+        // 位移被解读成了两件事。
+        !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+    }
+}
+
+// MARK: - Paint bookkeeping
+
+private struct PaintKey: Hashable {
+    let itemId: UUID
+    let personId: UUID
+}
+
+/// 定位一个格子（哪个项目 × 哪个人）。
+private struct ShareCellKey: Hashable {
+    let itemId: UUID
+    let personId: UUID
+}
+
+/// 每颗金额胶囊在网格坐标里的位置，长按分流要用。
+private struct AmountChipFramePreference: PreferenceKey {
+    static let defaultValue: [ShareCellKey: CGRect] = [:]
+
+    static func reduce(value: inout [ShareCellKey: CGRect], nextValue: () -> [ShareCellKey: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// 吸顶人头栏的全局位置。它不在网格那个命名坐标空间里（是 Section header，
+/// 不是 Section 内容的后代），所以只能走 `.global` 再和网格原点相减。
+private struct HeaderBarFramePreference: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// 网格自身的全局原点，用来把人头栏的全局矩形换算进网格坐标。
+private struct GridOriginPreference: PreferenceKey {
+    static let defaultValue: CGPoint = .zero
+
+    static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct PaintState {
+    let target: Bool
+    var painted: Set<PaintKey> = []
+}
+
+/// Reports each item row's cell-strip frame (in grid space) so the paint
+/// gesture can map a finger location to a (item, person) cell.
+private struct CellStripFramePreference: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 private struct ManualShareDraft: Identifiable {
     let item: ReceiptItem
     let person: Person
@@ -402,12 +902,6 @@ private struct ManualShareDraft: Identifiable {
     var id: String {
         "\(item.id.uuidString)-\(person.id.uuidString)"
     }
-}
-
-private struct SplitDragSelection {
-    let personId: UUID
-    let targetSelection: Bool
-    var touchedItemIds: Set<UUID>
 }
 
 private struct ManualShareAmountSheet: View {

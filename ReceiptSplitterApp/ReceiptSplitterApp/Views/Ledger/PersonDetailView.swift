@@ -21,6 +21,7 @@ struct PersonDetailView: View {
             }
             .padding(24)
         }
+        .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle(person.name)
         .sensoryFeedback(.success, trigger: viewModel.settlements.count)
@@ -144,10 +145,11 @@ struct PersonDetailView: View {
 
     private var activitySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            // 同设置页：货币胶囊在无障碍字号下要 350pt 开外，和标题并排会顶穿整页。
+            AdaptiveHStack(alignment: .center) {
                 Text("明细")
                     .font(.title3.weight(.bold))
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 CurrencySegmentedControl(selection: $selectedActivityCurrency)
             }
 

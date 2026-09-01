@@ -16,8 +16,8 @@ struct SettingsView: View {
     @State private var backupErrorMessage: String?
     @State private var backupFeedback: String?
     @State private var budgetTexts: [String: String] = [:]
+    @State private var showPantryProfiles = false
     @FocusState private var apiKeyFieldFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var currencyPickerWidth: CGFloat = 150
 
     private struct SaveFeedback: Equatable {
         let text: String
@@ -33,18 +33,17 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("设置")
-                            .font(.largeTitle.weight(.bold))
-                        Text("解析服务、偏好和成员管理")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.muted)
+                    // 英雄面板自带水平内缩，抵掉外层的 24pt。
+                    HeroPanel {
+                        HeroPanelTitle(title: "设置", subtitle: "解析服务、偏好和成员管理")
                     }
+                    .padding(.horizontal, -24)
 
                     apiSection
                     preferencesSection
                     budgetSection
                     membersSection
+                    pantrySection
                     dataBackupSection
                     aboutFooter
                 }
@@ -54,6 +53,11 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear { syncBudgetTexts() }
             .sensoryFeedback(.success, trigger: saveSuccessCount)
+            .sheet(isPresented: $showPantryProfiles) {
+                if let ledgerViewModel {
+                    PantryProfileView(ledgerViewModel: ledgerViewModel)
+                }
+            }
             .sheet(item: $editingPerson) { person in
                 EditPersonSheet(
                     person: person,
@@ -95,11 +99,15 @@ struct SettingsView: View {
 
     private var apiSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                sectionIcon("sparkles")
-                Text("DeepSeek 解析")
-                    .font(.title3.weight(.bold))
-                Spacer()
+            // 无障碍字号下把状态徽章挪到下一行：并排时标题只剩三四个字的宽度，
+            // "DeepSeek" 会被硬拆成 "Dee / pSeek / k"，徽章自己也竖成一列。
+            AdaptiveHStack(spacing: 10, alignment: .center) {
+                HStack(spacing: 10) {
+                    sectionIcon("sparkles", tint: Color(hex: AppTheme.alexHex))
+                    Text("DeepSeek 解析")
+                        .font(.title3.weight(.bold))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 apiKeyStatusChip
             }
 
@@ -229,36 +237,34 @@ struct SettingsView: View {
     private var preferencesSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                sectionIcon("slider.horizontal.3")
+                sectionIcon("slider.horizontal.3", tint: AppTheme.primary)
                 Text("偏好")
                     .font(.title3.weight(.bold))
             }
 
             VStack(spacing: 0) {
-                HStack {
+                // 无障碍字号下换轴：USD/RMB 两段的段宽是 @ScaledMetric，AX5 下整个
+                // 胶囊要 350pt 开外，和标签并排就顶穿了卡片——而且撑破的是整页宽度，
+                // 标题和别的卡片会跟着一起被裁。
+                AdaptiveHStack(alignment: .center) {
                     Text("默认货币")
                         .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Picker("默认货币", selection: Binding(
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CurrencySegmentedControl(selection: Binding(
                         get: { viewModel.defaultCurrency },
                         set: { viewModel.updateDefaultCurrency($0) }
-                    )) {
-                        ForEach(Currency.allCases, id: \.self) { currency in
-                            Text(currency.rawValue).tag(currency)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: currencyPickerWidth)
+                    ))
+                    .accessibilityLabel("默认货币")
                 }
                 .padding(.vertical, 12)
 
                 if let ledgerViewModel {
                     Divider()
                         .overlay(AppTheme.lineSoft)
-                    HStack {
+                    AdaptiveHStack(alignment: .center) {
                         Text("默认付款人")
                             .font(.subheadline.weight(.semibold))
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Picker("默认付款人", selection: Binding(
                             get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
                             set: { viewModel.updateDefaultPayer($0) }
@@ -277,6 +283,52 @@ struct SettingsView: View {
         .appCard(cornerRadius: 24, padding: 20)
     }
 
+    // MARK: - 商品档案
+
+    /// 商品档案入口。小票只有价格，重量和营养得自己填一次。
+    @ViewBuilder
+    private var pantrySection: some View {
+        if let ledgerViewModel {
+            let gapCount = ledgerViewModel.pantryProfileGaps.count
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    sectionIcon("scalemass", tint: Color(hex: AppTheme.selfHex))
+                    Text("商品档案")
+                        .font(.title3.weight(.bold))
+                    Spacer()
+                }
+
+                Text("填一次重量和营养，以后每次买同一样东西都自动算。按花钱多少排序，从上往下填。")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+
+                Button {
+                    showPantryProfiles = true
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(gapCount > 0 ? "还有 \(gapCount) 个商品没填" : "都填齐了")
+                                .font(.subheadline.weight(.semibold))
+                            Text("已填 \(ledgerViewModel.pantryProfiles.count) 条")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(AppTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     // MARK: - 成员
 
     @ViewBuilder
@@ -284,7 +336,7 @@ struct SettingsView: View {
         if let ledgerViewModel {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("person.2")
+                    sectionIcon("person.2", tint: Color(hex: AppTheme.miaHex))
                     Text("成员")
                         .font(.title3.weight(.bold))
                     Spacer()
@@ -355,7 +407,7 @@ struct SettingsView: View {
     private var budgetSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                sectionIcon("target")
+                sectionIcon("target", tint: Color(hex: AppTheme.warmHex))
                 Text("月度预算")
                     .font(.title3.weight(.bold))
             }
@@ -367,10 +419,12 @@ struct SettingsView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(Currency.allCases.enumerated()), id: \.element) { index, currency in
-                    HStack {
+                    // 输入框给宽度上限而不是定值，换行交给 AdaptiveHStack——和校对页
+                    // 的汇总行同一套写法。
+                    AdaptiveHStack(alignment: .center) {
                         Text(currency.rawValue)
                             .font(.subheadline.weight(.semibold))
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         TextField("不限", text: Binding(
                             get: { budgetTexts[currency.rawValue] ?? "" },
                             set: { newValue in
@@ -381,7 +435,7 @@ struct SettingsView: View {
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .monospacedDigit()
-                        .frame(width: 120)
+                        .frame(maxWidth: 120, alignment: .trailing)
                     }
                     .padding(.vertical, 12)
 
@@ -420,7 +474,7 @@ struct SettingsView: View {
         if ledgerViewModel != nil {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("externaldrive")
+                    sectionIcon("externaldrive", tint: Color(hex: AppTheme.benHex))
                     Text("数据备份")
                         .font(.title3.weight(.bold))
                 }
@@ -556,12 +610,18 @@ struct SettingsView: View {
         return version
     }()
 
-    private func sectionIcon(_ systemName: String) -> some View {
+    /// 每个 section 一个颜色，而不是六个一样的绿圆。
+    ///
+    /// 调色板里本来就有六个色，之前全app只用了主题绿一个，白白浪费。
+    /// 设置页是最适合上色的地方：六个 section 彼此无关、需要快速定位，
+    /// 颜色在这儿是**导航线索**而不是装饰——扫一眼就知道「橙色那块是预算」。
+    /// 取值仍然全部来自既有调色板，不新增色相。
+    private func sectionIcon(_ systemName: String, tint: Color) -> some View {
         Image(systemName: systemName)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(AppTheme.primary)
+            .foregroundStyle(tint)
             .frame(width: 30, height: 30)
-            .background(AppTheme.chipTint)
+            .background(tint.opacity(0.16))
             .clipShape(Circle())
     }
 

@@ -27,7 +27,7 @@ struct ParticipantSelectionView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("谁参与这单？")
                         .font(.largeTitle.weight(.bold))
-                    Text("选中的人默认均摊所有项目，下一步可以逐项调整")
+                    Text("选中的人参与本单，下一步可以逐项调整")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.muted)
                 }

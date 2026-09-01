@@ -57,6 +57,7 @@ struct ManualReceiptEntryView: View {
                 }
             }
         }
+        .glassTabBarClearance()
         .navigationTitle("手动录入")
         .toolbar {
             Button("校对") {

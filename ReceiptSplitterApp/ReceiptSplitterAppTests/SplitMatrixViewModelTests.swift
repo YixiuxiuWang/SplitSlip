@@ -367,7 +367,8 @@ final class SplitMatrixViewModelTests: XCTestCase {
             existingShares: [
                 ItemShare(id: UUID(), receiptItemId: itemId, personId: alice.id, amountMinor: 700, isManualOverride: false),
                 ItemShare(id: UUID(), receiptItemId: itemId, personId: bob.id, amountMinor: 700, isManualOverride: false)
-            ]
+            ],
+            itemRowIdentifiers: [itemId]
         )
 
         let receipt = try XCTUnwrap(vm.receipt)
@@ -381,6 +382,254 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.map(\.name), ["Coffee Large"])
         XCTAssertEqual(vm.shareAmount(itemId: itemId, personId: alice.id), 800)
         XCTAssertEqual(vm.shareAmount(itemId: itemId, personId: bob.id), 800)
+    }
+
+    // MARK: - 按上次的分法预填
+
+    /// 每周买的东西固定：连着两周咖啡都记在 Alice 头上，第三周开局就该已经分好，
+    /// 用户只需要复核。没历史的项目照旧均摊，两种可以同处一张票。
+    func testNewSplitPrefillsHabitualItemsFromHistory() {
+        let (alice, bob) = (Self.alice, Self.bob)
+        let history = Self.historyWhereCoffeeIsAlwaysAlices(alice: alice, bob: bob)
+        let parsedReceipt = Self.parsedReceipt(items: [("咖啡", 1_000), ("面包", 600), ("头一回买的酸奶", 400)], totalMinor: 2_000)
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: alice,
+            people: [alice, bob],
+            source: .photo,
+            defaultParticipants: [alice, bob],
+            history: history
+        )
+
+        let (coffee, bread, yogurt) = (vm.items[0], vm.items[1], vm.items[2])
+        XCTAssertEqual(vm.shareAmount(itemId: coffee.id, personId: alice.id), 1_000, "咖啡按上次：Alice 独担")
+        XCTAssertNil(vm.shareAmount(itemId: coffee.id, personId: bob.id))
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: alice.id), 300, "面包上次两人分，金额按本次的价现算")
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: bob.id), 300)
+        XCTAssertEqual(vm.shareAmount(itemId: yogurt.id, personId: alice.id), 200, "没见过的项目回落到均摊")
+        XCTAssertEqual(vm.shareAmount(itemId: yogurt.id, personId: bob.id), 200)
+    }
+
+    /// 预填要自报家门，而且只标注和"全员均摊"不一样的那几行——面包本来就是均摊，
+    /// 再挂个"按上次"只会把真正要看的咖啡淹掉。
+    func testOnlyPrefillsThatDifferFromEqualSplitAreFlaggedForReview() {
+        let (alice, bob) = (Self.alice, Self.bob)
+        let history = Self.historyWhereCoffeeIsAlwaysAlices(alice: alice, bob: bob)
+        let parsedReceipt = Self.parsedReceipt(items: [("咖啡", 1_000), ("面包", 600)], totalMinor: 1_600)
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: alice,
+            people: [alice, bob],
+            source: .photo,
+            defaultParticipants: [alice, bob],
+            history: history
+        )
+
+        XCTAssertTrue(vm.isPrefilledFromHistory(vm.items[0]))
+        XCTAssertFalse(vm.isPrefilledFromHistory(vm.items[1]), "面包的预填就等于均摊，不值得占用户的注意力")
+        XCTAssertEqual(vm.suggestionSummary, "已按最近几次的分法预填 1 项，请核对")
+
+        // 用户自己动过这一行之后，"按上次"就过期了。
+        vm.toggle(person: bob, for: vm.items[0])
+        XCTAssertFalse(vm.isPrefilledFromHistory(vm.items[0]))
+        XCTAssertNil(vm.suggestionSummary)
+    }
+
+    /// 猜错时的退路：一键推平回均摊，不用一行行点回去。
+    func testApplyEqualSplitToAllItemsUndoesEveryPrefill() {
+        let (alice, bob) = (Self.alice, Self.bob)
+        let history = Self.historyWhereCoffeeIsAlwaysAlices(alice: alice, bob: bob)
+        let parsedReceipt = Self.parsedReceipt(items: [("咖啡", 1_000), ("面包", 600)], totalMinor: 1_600)
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: alice,
+            people: [alice, bob],
+            source: .photo,
+            defaultParticipants: [alice, bob],
+            history: history
+        )
+
+        vm.applyEqualSplitToAllItems()
+
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 500)
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: bob.id), 500)
+        XCTAssertNil(vm.suggestionSummary)
+        XCTAssertFalse(vm.isPrefilledFromHistory(vm.items[0]))
+    }
+
+    /// 没历史就是现在这套：选中的人均摊所有项目，一个字都没变。
+    func testWithoutHistoryEveryItemStillFallsBackToEqualSplit() {
+        let (alice, bob) = (Self.alice, Self.bob)
+        let parsedReceipt = Self.parsedReceipt(items: [("咖啡", 1_000)], totalMinor: 1_000)
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: parsedReceipt,
+            payer: alice,
+            people: [alice, bob],
+            source: .photo,
+            defaultParticipants: [alice, bob]
+        )
+
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 500)
+        XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: bob.id), 500)
+        XCTAssertNil(vm.suggestionSummary)
+    }
+
+    private static let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: true, createdAt: Date(timeIntervalSince1970: 1))
+    private static let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+
+    /// 两周的历史：咖啡都是 Alice 一个人的，面包都是两人分。
+    private static func historyWhereCoffeeIsAlwaysAlices(alice: Person, bob: Person) -> SplitHistory {
+        var receipts: [Receipt] = []
+        var items: [ReceiptItem] = []
+        var shares: [ItemShare] = []
+        for weeksAgo in 1...2 {
+            let receiptId = UUID()
+            let date = Date(timeIntervalSince1970: 1_800_000_000).addingTimeInterval(-Double(weeksAgo) * 7 * 86_400)
+            receipts.append(
+                Receipt(
+                    id: receiptId,
+                    merchantName: "Market",
+                    date: date,
+                    currency: .usd,
+                    payerPersonId: alice.id,
+                    source: .photo,
+                    rawTotalMinor: 1_500,
+                    taxMinor: 0,
+                    tipMinor: 0,
+                    discountMinor: 0,
+                    rawOCRLayout: nil,
+                    createdAt: date,
+                    updatedAt: date
+                )
+            )
+            let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "咖啡", quantity: 1, amountMinor: 900, sourceLineReference: nil)
+            let bread = ReceiptItem(id: UUID(), receiptId: receiptId, name: "面包", quantity: 1, amountMinor: 600, sourceLineReference: nil)
+            items.append(contentsOf: [coffee, bread])
+            shares.append(contentsOf: SplitAllocator.equalSplit(itemId: coffee.id, amountMinor: 900, people: [alice]))
+            shares.append(contentsOf: SplitAllocator.equalSplit(itemId: bread.id, amountMinor: 600, people: [alice, bob]))
+        }
+        return SplitHistory(receipts: receipts, items: items, shares: shares)
+    }
+
+    private static func parsedReceipt(items: [(String, Int)], totalMinor: Int) -> ParsedReceipt {
+        ParsedReceipt(
+            merchantName: "Market",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: items.map { ParsedReceiptItem(name: $0.0, quantity: 1, amountMinor: $0.1, sourceLine: $0.0) },
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: totalMinor,
+            unassignedAmountLines: []
+        )
+    }
+
+    /// 编辑已入账的账单、在校对页删掉中间某一项之后，剩下的项目必须还挂在原来的
+    /// 承担人头上。这里曾经按数组下标把新项目和旧项目配对：删掉第一项后面的项整体
+    /// 前移，每一行认领上一项的 id 和承担人，钱被静默记到了别人头上。
+    func testDeletingAnItemWhileEditingKeepsRemainingItemsWithTheirOwners() {
+        let (receipt, items, shares, people) = Self.editableThreeItemReceipt()
+        let (payer, alice, bob) = (people[0], people[1], people[2])
+        let (cake, bread) = (items[1], items[2])
+
+        // 走一遍真实路径：详情页「编辑账单」→ 校对页减号删掉「咖啡」→ 改总额 → 继续分账。
+        let review = ReceiptReviewViewModel(receipt: receipt, items: items)
+        review.removeItem(at: 0)
+        review.updateTotalAmount(text: "26.00")
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: review.parsedReceipt,
+            payer: payer,
+            people: people,
+            source: .manual,
+            existingReceipt: receipt,
+            existingItems: items,
+            existingShares: shares,
+            itemRowIdentifiers: review.itemRowIdentifiers
+        )
+
+        XCTAssertEqual(vm.items.map(\.id), [cake.id, bread.id], "剩下的项目要保住自己的身份，不能顺位认领前一项的 id")
+        XCTAssertEqual(vm.items.map(\.name), ["蛋糕", "面包"])
+        XCTAssertNil(vm.shareAmount(itemId: cake.id, personId: alice.id), "蛋糕本来就跟 Alice 无关")
+        XCTAssertEqual(vm.shareAmount(itemId: cake.id, personId: bob.id), 2_000)
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: alice.id), 300)
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: bob.id), 300)
+        XCTAssertEqual(vm.totalShareAmount(for: alice.id), 300)
+        XCTAssertEqual(vm.totalShareAmount(for: bob.id), 2_300)
+    }
+
+    /// 编辑时新加的一行是全新的项目，不该继承任何人的分账——宁可让保存按钮拦住
+    /// （"每个项目至少选择一个承担人"），也不能替用户猜一个承担人。这里先删一项
+    /// 再补一行，行数回到 3：按下标配对时新行会顶着「面包」的身份，连人带钱一起
+    /// 继承过来。
+    func testItemAddedAfterADeletionDoesNotInheritAnyonesSplit() {
+        let (receipt, items, shares, people) = Self.editableThreeItemReceipt()
+        let (payer, alice, bob) = (people[0], people[1], people[2])
+        let (cake, bread) = (items[1], items[2])
+
+        let review = ReceiptReviewViewModel(receipt: receipt, items: items)
+        review.removeItem(at: 0)
+        review.addItem()
+        review.updateItemAmount(at: 2, text: "4.00")
+        review.updateTotalAmount(text: "30.00")
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: review.parsedReceipt,
+            payer: payer,
+            people: people,
+            source: .manual,
+            existingReceipt: receipt,
+            existingItems: items,
+            existingShares: shares,
+            itemRowIdentifiers: review.itemRowIdentifiers
+        )
+
+        let addedItem = vm.items[2]
+        XCTAssertEqual(Array(vm.items.map(\.id).prefix(2)), [cake.id, bread.id], "留下来的两项身份不变")
+        XCTAssertFalse(items.map(\.id).contains(addedItem.id), "新增行拿到的是新 id")
+        XCTAssertNil(vm.shareAmount(itemId: addedItem.id, personId: alice.id))
+        XCTAssertNil(vm.shareAmount(itemId: addedItem.id, personId: bob.id))
+        XCTAssertNil(vm.shareAmount(itemId: addedItem.id, personId: payer.id))
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: alice.id), 300)
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: bob.id), 300)
+    }
+
+    /// 咖啡 $10（Alice 独担）、蛋糕 $20（Bob 独担）、面包 $6（两人各 $3），合计 $36。
+    /// 返回的 people 依次是 付款人 / Alice / Bob。
+    private static func editableThreeItemReceipt() -> (Receipt, [ReceiptItem], [ItemShare], [Person]) {
+        let receiptId = UUID()
+        let payer = Person(id: UUID(), name: "我", themeColorHex: "#5B7F75", isSelf: true, createdAt: Date(timeIntervalSince1970: 0))
+        let alice = Person(id: UUID(), name: "Alice", themeColorHex: "#FF3B30", isSelf: false, createdAt: Date(timeIntervalSince1970: 1))
+        let bob = Person(id: UUID(), name: "Bob", themeColorHex: "#34C759", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
+        let receipt = Receipt(
+            id: receiptId,
+            merchantName: "Cafe",
+            date: Date(timeIntervalSince1970: 100),
+            currency: .usd,
+            payerPersonId: payer.id,
+            source: .manual,
+            rawTotalMinor: 3_600,
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            rawOCRLayout: nil,
+            createdAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+        let coffee = ReceiptItem(id: UUID(), receiptId: receiptId, name: "咖啡", quantity: 1, amountMinor: 1_000, sourceLineReference: nil)
+        let cake = ReceiptItem(id: UUID(), receiptId: receiptId, name: "蛋糕", quantity: 1, amountMinor: 2_000, sourceLineReference: nil)
+        let bread = ReceiptItem(id: UUID(), receiptId: receiptId, name: "面包", quantity: 1, amountMinor: 600, sourceLineReference: nil)
+        let shares = [
+            ItemShare(id: UUID(), receiptItemId: coffee.id, personId: alice.id, amountMinor: 1_000, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: cake.id, personId: bob.id, amountMinor: 2_000, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: bread.id, personId: alice.id, amountMinor: 300, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: bread.id, personId: bob.id, amountMinor: 300, isManualOverride: false)
+        ]
+        return (receipt, [coffee, cake, bread], shares, [payer, alice, bob])
     }
 
     func testParsedReceiptInitializerWithDefaultParticipantsSplitsOnlyAmongThem() {
@@ -443,5 +692,37 @@ final class SplitMatrixViewModelTests: XCTestCase {
 
         XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: payer.id), 375)
         XCTAssertEqual(vm.shareAmount(itemId: vm.items[0].id, personId: alice.id), 375)
+    }
+
+    /// 手填过的分账金额是用户明确指定的钱。重新编辑一次账单（哪怕只改了商家名）
+    /// 不能把它静默推平回均摊——那是把钱记到别人头上。
+    func testEditingAReceiptKeepsManuallyEnteredShareAmounts() {
+        let (receipt, items, shares, people) = Self.editableThreeItemReceipt()
+        let (payer, alice, bob) = (people[0], people[1], people[2])
+        let bread = items[2]
+
+        // 面包 $6.00 原本 Alice/Bob 各 $3.00，用户把 Alice 手改成 $1.00
+        var manualShares = shares
+        manualShares.removeAll { $0.receiptItemId == bread.id }
+        manualShares.append(ItemShare(id: UUID(), receiptItemId: bread.id, personId: alice.id, amountMinor: 100, isManualOverride: true))
+        manualShares.append(ItemShare(id: UUID(), receiptItemId: bread.id, personId: bob.id, amountMinor: 500, isManualOverride: false))
+
+        // 详情页「编辑账单」→ 只改商家名 → 继续分账
+        let review = ReceiptReviewViewModel(receipt: receipt, items: items)
+        review.parsedReceipt.merchantName = "改了个名字"
+
+        let vm = SplitMatrixViewModel(
+            parsedReceipt: review.parsedReceipt,
+            payer: payer,
+            people: people,
+            source: .manual,
+            existingReceipt: receipt,
+            existingItems: items,
+            existingShares: manualShares,
+            itemRowIdentifiers: review.itemRowIdentifiers
+        )
+
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: alice.id), 100, "手填的份额必须原样保住")
+        XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: bob.id), 500, "剩下的才按新价重分")
     }
 }

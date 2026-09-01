@@ -1,0 +1,630 @@
+import XCTest
+import SwiftUI
+@testable import ReceiptSplitterApp
+import ReceiptSplitterCore
+
+/// Dev-only 视觉快照工具：用 `ImageRenderer` 把各界面渲染成 PNG，供 UI 打磨时
+/// 做前后对比。比驱动模拟器点按更确定，还能覆盖手点不到的状态——空态、超长
+/// 文本、Dynamic Type 放大、SE 窄屏。
+///
+/// 默认跳过（未设 `UI_SNAPSHOT_OUT` 时直接 return），不拖慢日常测试。
+///
+/// 跑法——`TEST_RUNNER_` 前缀在这套工程里不生效（xcodebuild 把它当成构建设置，
+/// 进程里读不到，测试会一声不响地 skip 掉），要用 simctl 往模拟器里塞环境变量：
+///   xcrun simctl spawn <UDID> launchctl setenv UI_SNAPSHOT_OUT /path/dir
+///   xcrun simctl spawn <UDID> launchctl setenv UI_SNAPSHOT_CASES light   # 可选
+///   xcrun simctl spawn <UDID> launchctl setenv UI_SNAPSHOT_SCREENS settings  # 可选
+///   xcodebuild test -workspace ... -destination 'id=<UDID>' \
+///     -only-testing:ReceiptSplitterAppTests/UISnapshotHarnessTests
+/// 截完记得 `launchctl unsetenv` 收拾干净，否则以后每次跑测试都会顺手写一遍图。
+///
+/// 已知不稳：材质模糊（`.ultraThinMaterial` 那类）每次截出来深浅略有出入——同一份
+/// 代码连跑两遍，统计页空态那个圆的像素就对不上（单通道能差 140+）。做前后对比时
+/// 这类圆形色块的差异不算回归，看几何位置有没有动就行。
+@MainActor
+final class UISnapshotHarnessTests: XCTestCase {
+    private var outputDirectory: URL?
+
+    override func setUp() async throws {
+        guard let path = ProcessInfo.processInfo.environment["UI_SNAPSHOT_OUT"] else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        outputDirectory = url
+    }
+
+    func testRenderAllScreens() throws {
+        guard let outputDirectory else { throw XCTSkip("未设 UI_SNAPSHOT_OUT") }
+
+        // 只渲染环境变量点名的用例，省时间；不指定就全渲。
+        let requested = ProcessInfo.processInfo.environment["UI_SNAPSHOT_CASES"]?
+            .split(separator: ",").map(String.init)
+        // 同理再按界面名筛一道：盯着一个界面来回改的时候，全渲一轮九个界面要一分半，
+        // 单渲一个十几秒。名字对应 `screens()` 里的 `Screen.name`。
+        let requestedScreens = ProcessInfo.processInfo.environment["UI_SNAPSHOT_SCREENS"]?
+            .split(separator: ",").map(String.init)
+        let cases: [(name: String, size: CGSize, style: UIUserInterfaceStyle, type: UIContentSizeCategory)] = [
+            ("light", Self.iPhone15, .light, .large),
+            ("dark", Self.iPhone15, .dark, .large),
+            ("se", Self.iPhoneSE, .dark, .large),
+            ("xxl", Self.iPhone15, .dark, .accessibilityExtraLarge),
+            // 系统能调到的最大字号。固定宽度的输入框在这一档才会撑破卡片，
+            // 被圆角裁掉的恰好是右对齐的金额本身。
+            ("ax5", Self.iPhone15, .light, .accessibilityExtraExtraExtraLarge),
+        ].filter { requested?.contains($0.name) ?? true }
+
+        for testCase in cases {
+            // 每个用例重新建一遍界面：`screens()` 里的 view model 是可变的，跨用例
+            // 复用同一批实例会把上一张图留下的状态带进下一张。
+            let screens = Self.screens().filter { requestedScreens?.contains($0.name) ?? true }
+            for screen in screens {
+                // 每张单独一个 autorelease pool：高画布那几页一张位图就是
+                // 1179×10200×4 ≈ 48MB，攒到测试方法结束才释放会被模拟器
+                // 直接 jetsam 掉（报"Test crashed with signal kill"）。
+                autoreleasepool {
+                    let size = CGSize(width: testCase.size.width, height: screen.height ?? testCase.size.height)
+                    guard let image = Self.snapshot(
+                        screen.content,
+                        size: size,
+                        style: testCase.style,
+                        contentSize: testCase.type
+                    ) else {
+                        print("⚠️ 渲染失败：\(screen.name)-\(testCase.name)")
+                        return
+                    }
+                    let url = outputDirectory.appendingPathComponent("\(screen.name)-\(testCase.name).png")
+                    try? image.pngData()?.write(to: url)
+                }
+            }
+        }
+        print("UI snapshots written to \(outputDirectory.path)")
+    }
+
+    /// 用真实 `UIWindow` 承载再截图：`ImageRenderer` 遇到 `NavigationStack` 会
+    /// 直接崩（"No interface idiom was found"），而且拿不到真实安全区。
+    private static func snapshot(
+        _ view: AnyView,
+        size: CGSize,
+        style: UIUserInterfaceStyle,
+        contentSize: UIContentSizeCategory
+    ) -> UIImage? {
+        let host = UIHostingController(rootView: view)
+        // 必须挂到宿主 App 真实的 UIWindowScene 上：脱离 scene 的窗口
+        // `drawHierarchy` 只会画出一片空白。
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: .zero)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.traitOverrides.preferredContentSizeCategory = contentSize
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        // 让 onAppear / 异步布局落定，否则会截到半成品。
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let drawn = renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        // drawHierarchy 在某些环境下仍会给空白图；退回图层渲染（少了材质模糊，
+        // 但布局是准的）。
+        if isBlank(drawn) {
+            return renderer.image { context in
+                window.layer.render(in: context.cgContext)
+            }
+        }
+        return drawn
+    }
+
+    /// 采样几个点判断是不是整张同色（即渲染失败）。
+    private static func isBlank(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return true }
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let first = Array(pixels[0..<4])
+        for y in stride(from: 0, to: height, by: max(1, height / 40)) {
+            for x in stride(from: 0, to: width, by: max(1, width / 20)) {
+                let offset = (y * width + x) * 4
+                if Array(pixels[offset..<(offset + 4)]) != first { return false }
+            }
+        }
+        return true
+    }
+
+    // MARK: - 尺寸
+
+    private static let iPhone15 = CGSize(width: 393, height: 852)
+    private static let iPhoneSE = CGSize(width: 320, height: 568)
+
+    // MARK: - 各界面
+
+    private struct Screen {
+        let name: String
+        let content: AnyView
+        /// 覆盖画布高度：长滚动页只截首屏看不到下半截，给个高画布一次拍全。
+        var height: CGFloat?
+
+        init(name: String, content: AnyView, height: CGFloat? = nil) {
+            self.name = name
+            self.content = content
+            self.height = height
+        }
+    }
+
+    private static func screens() -> [Screen] {
+        let ledger = demoLedgerViewModel()
+        let settings = SettingsViewModel()
+        return [
+            Screen(name: "record", content: AnyView(
+                RecordView(ledgerViewModel: ledger, defaultCurrency: .usd, onReceiptSaved: {})
+            )),
+            // 录入页「刚记的」那一节只在账本里有小票时出现，
+            // 而上面那个 record 用的是空账本——两个状态都得渲。
+            Screen(name: "record-recent", content: AnyView(
+                RecordView(ledgerViewModel: demoProteinLedgerViewModel(),
+                           defaultCurrency: .usd, onReceiptSaved: {})
+            )),
+            Screen(name: "ledger", content: AnyView(LedgerView(viewModel: ledger))),
+            // 净额为负：英雄卡走另一条配色分支（浅玫瑰），跟正数那条是两套颜色，
+            // 只渲正数等于只测了一半。
+            Screen(name: "ledger-negative", content: AnyView(
+                LedgerView(viewModel: demoNegativeLedgerViewModel())
+            )),
+            // 成员详情：余额卡 + 明细列表。它的「明细 + 货币切换」和设置页是同一种
+            // 并排行，之前没有快照兜着，坏了也看不见。
+            Screen(name: "person", content: AnyView(
+                NavigationStack {
+                    PersonDetailView(person: ledger.people[0], viewModel: ledger)
+                }
+            )),
+            // 分账网格：看格子里的金额胶囊、顶部人头栏和交互提示那一行。
+            Screen(name: "split", content: AnyView(
+                SplitMatrixView(
+                    viewModel: demoSplitMatrixViewModel(ledger: ledger),
+                    ledgerViewModel: ledger,
+                    onReceiptSaved: {}
+                )
+            )),
+            Screen(name: "stats", content: AnyView(
+                SpendStatsView(viewModel: ledger, settingsViewModel: settings)
+            )),
+            Screen(name: "settings", content: AnyView(
+                SettingsView(viewModel: settings, ledgerViewModel: ledger)
+            )),
+            // 商品档案：缺口列表（按花费排序）+ 已填列表。手点不到的状态——
+            // 得先有小票才有缺口，所以拿一份带真实小票行的账本来渲。
+            Screen(name: "pantry", content: AnyView(
+                PantryProfileView(ledgerViewModel: demoPantryLedgerViewModel())
+            ), height: 1400),
+            // 档案填写表单。两个用例分别是「按重量卖的」（只问营养）和
+            // 「包装商品」（还要问每件净含量），盯的是输入框有没有被标题挤没。
+            Screen(name: "pantry-edit-weighed", content: AnyView(
+                PantryProfileEditSheet(
+                    target: .init(id: "k", strictKey: "BEEF BANANA SHANK", looseKey: "BEEF SHANK",
+                                  displayName: "牛香蕉腱", packSize: nil, missing: [.nutrition],
+                                  existing: nil),
+                    onSave: { _ in }, onDelete: {}
+                )
+            ), height: 900),
+            Screen(name: "pantry-edit-packaged", content: AnyView(
+                PantryProfileEditSheet(
+                    target: .init(id: "k2", strictKey: "HAVISTA SOY TOFU", looseKey: "TOFU",
+                                  displayName: "豆腐切片", packSize: nil, missing: [.grams, .nutrition],
+                                  existing: nil),
+                    onSave: { _ in }, onDelete: {}
+                )
+            ), height: 900),
+            // 冰箱甘特时间轴。手点不到这个状态（要好几周采购记录），
+            // 而且它是横向滚动画布 + 网格，布局最容易出岔子，必须能单独渲。
+            Screen(name: "fridge", content: AnyView(
+                ScrollView {
+                    FridgeView(viewModel: demoProteinLedgerViewModel())
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                }
+                .appScreenBackground()
+            ), height: 2200),
+            // 结局浮层：压在时间轴上的卡片 + 背景虚化。两个用例分别是
+            // 「吃完了」（滑杆收着）和「扔了一些」（滑杆展开）。
+            Screen(name: "outcome-panel", content: AnyView(
+                ZStack {
+                    ScrollView {
+                        FridgeView(viewModel: demoProteinLedgerViewModel())
+                            .padding(.horizontal, 24)
+                    }
+                    .appScreenBackground()
+                    StockOutcomePanel(batch: demoStockBatch(wasted: 0), onSave: { _ in }, onClear: {})
+                }
+            ), height: 900),
+            Screen(name: "outcome-panel-wasted", content: AnyView(
+                ZStack {
+                    ScrollView {
+                        FridgeView(viewModel: demoProteinLedgerViewModel())
+                            .padding(.horizontal, 24)
+                    }
+                    .appScreenBackground()
+                    StockOutcomePanel(batch: demoStockBatch(wasted: 0.35), onSave: { _ in }, onClear: {})
+                }
+            ), height: 900),
+            // 蛋白质趋势卡：得有好几周的买菜记录 + 填好的档案才画得出来，
+            // 手点根本到不了这个状态。
+            Screen(name: "stats-protein", content: AnyView(
+                SpendStatsView(viewModel: demoProteinLedgerViewModel(), settingsViewModel: SettingsViewModel())
+            ), height: 3000),
+            // 高画布：无障碍字号下光是标题加小票卡片就撑满一屏，项目行全在折线以下，
+            // 只截首屏根本看不到要查的那几行。
+            Screen(name: "review", content: AnyView(
+                ReceiptReviewView(
+                    viewModel: ReceiptReviewViewModel(parsedReceipt: demoParsedReceipt()),
+                    ledgerViewModel: ledger,
+                    source: .photo,
+                    onReceiptSaved: {}
+                )
+            ), height: 3_400),
+            // 未归类金额行：那一段只有 OCR 漏认时才出现，之前一直没进快照。
+            Screen(name: "review-unassigned", content: AnyView(
+                ReceiptReviewView(
+                    viewModel: ReceiptReviewViewModel(parsedReceipt: demoUnassignedReceipt()),
+                    ledgerViewModel: ledger,
+                    source: .photo,
+                    onReceiptSaved: {}
+                )
+            ), height: 3_400),
+            // 餐厅票 + 已选 20% 小费：看小费卡片选中态、算式行和实付合计。
+            Screen(name: "review-tip", content: AnyView(
+                ReceiptReviewView(
+                    viewModel: demoRestaurantReviewViewModel(),
+                    ledgerViewModel: ledger,
+                    source: .photo,
+                    onReceiptSaved: {}
+                )
+            ), height: 3_400),
+            // 同一张票走"按金额"：直接给 $20。
+            Screen(name: "review-tip-amount", content: AnyView(
+                ReceiptReviewView(
+                    viewModel: demoRestaurantReviewViewModel(flatTipMinor: 2_000),
+                    ledgerViewModel: ledger,
+                    source: .photo,
+                    onReceiptSaved: {}
+                )
+            ), height: 3_400),
+            // 分账页 + 按历史预填：看提示条、"按上次"标签，以及被预填的那两行。
+            Screen(name: "split-prefill", content: AnyView(
+                SplitMatrixView(
+                    viewModel: demoPrefilledSplitViewModel(ledger: ledger),
+                    ledgerViewModel: ledger,
+                    onReceiptSaved: {}
+                )
+            ), height: 1_900),
+        ]
+    }
+
+    // MARK: - 样例数据
+
+    /// `createdAt` 必须各不相同：`SplitAllocator.equalSplit` 按 createdAt 排序、
+    /// createdAt 相同就退到比 `id.uuidString`，而这里的 id 每次跑都是新随机 UUID。
+    /// 于是奇数分的那一分钱（$5.99 分两个人）每次落到不同的人头上，同一份代码连拍
+    /// 两张图都对不上，白白污染前后对比。真机上每个人的 createdAt 本来就不一样。
+    private static func person(_ name: String, hex: String, isSelf: Bool = false, order: Int = 0) -> Person {
+        Person(
+            id: UUID(),
+            name: name,
+            themeColorHex: hex,
+            isSelf: isSelf,
+            createdAt: Date(timeIntervalSince1970: TimeInterval(order))
+        )
+    }
+
+    /// 带小票的账本，专供商品档案页——那个界面的内容全是从小票行算出来的缺口，
+    /// 空账本只能渲出空态。商品行文本取自真实小票的 composed rows。
+    private static func demoPantryLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let receiptId = UUID()
+        let receipt = Receipt(
+            id: receiptId, merchantName: "99 Ranch Market #208", date: Date(),
+            currency: .usd, payerPersonId: me.id, source: .photo,
+            rawTotalMinor: 9647, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+            rawOCRLayout: nil, createdAt: Date(), updatedAt: Date()
+        )
+        // name 是 DeepSeek 翻译过的中文，sourceLine 是原始英文行——线上就是这个组合，
+        // 拿原文当名字渲会把界面渲得比实际难看。
+        func line(_ name: String, _ sourceLine: String, _ amount: Int, weight: PackSize? = nil) -> ReceiptItem {
+            ReceiptItem(id: UUID(), receiptId: receiptId, name: name, quantity: 1,
+                        amountMinor: amount, sourceLineReference: sourceLine, weight: weight)
+        }
+        let items = [
+            line("牛香蕉腱", "BEEF BANANA SHANK $35.40 F", 3540, weight: PackSize(value: 2.1, unit: .lb)),
+            line("牛香蕉腱", "BEEF BANANA SHANK $28.27 F", 2827),
+            line("带骨烤肉", "MEAT ROAST-BONE $9.63 F", 963),
+            line("冷冻奶油鸡汤", "FROZEN CRM-CKSN CRM $6.99 F", 699),
+            line("豆腐切片", "TOFU SLICES RG $5.49 F", 549),
+            line("熟食卷五福", "DELI ROLL FIVE F $5.49 F", 549),
+            line("全脂牛奶", "MILK 1 GAL", 429),
+            line("菠菜", "SPINACH 1.29", 129),
+            line("香菜", "CILANTRO 0,49", 49),
+        ]
+        let ledger = LedgerViewModel(
+            selfPerson: me, people: [], initialBalances: [:],
+            receipts: [receipt], receiptItems: items
+        )
+        // 填好一条，让「已填」那一节也有东西可看。
+        let tofuKey = PantryItemKeyBuilder.make(sourceLine: "TOFU SLICES RG $5.49 F", fallbackName: "")
+        ledger.upsertPantryProfile(PantryProfile(
+            strictKey: tofuKey.strict, looseKey: tofuKey.loose, displayName: "豆腐切片",
+            unitGrams: 397, nutrition: PantryNutrition(proteinGramsPer100g: 8.1, kcalPer100g: 76)
+        ))
+        return ledger
+    }
+
+    /// 八周的买菜记录 + 填好的档案，专供蛋白质趋势卡。
+    /// 鸡胸每周买、牛腱两周一次、米四周一次——低频商品正是让单周数字乱跳、
+    /// 需要滚动平均的原因，图上要能看出这个对比。
+    /// 结局浮层用的一批货。带上确认记录才能看到「撤销」那一行。
+    private static func demoStockBatch(wasted: Decimal) -> PantryStockBatch {
+        let id = UUID()
+        let calendar = Calendar.current
+        let purchased = calendar.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+        return PantryStockBatch(
+            id: id, key: "SPINACH", displayName: "菠菜",
+            purchasedAt: purchased, grams: 454, amountMinor: 129,
+            projectedFinishAt: calendar.date(byAdding: .day, value: 1, to: Date()),
+            record: PantryStockRecord(receiptItemId: id, finishedAt: Date(), wastedFraction: wasted),
+            state: .confirmed
+        )
+    }
+
+    private static func demoProteinLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        var receipts: [Receipt] = []
+        var items: [ReceiptItem] = []
+        let calendar = Calendar.current
+
+        func visit(weeksAgo: Int, category: ReceiptCategory, lines: [(String, String, Int, PackSize?)]) {
+            let date = calendar.date(byAdding: .day, value: -weeksAgo * 7 - 1, to: Date()) ?? Date()
+            let id = UUID()
+            receipts.append(Receipt(
+                id: id, merchantName: category == .dining ? "Pho 99" : "99 Ranch Market #208",
+                date: date, currency: .usd, payerPersonId: me.id, source: .photo,
+                rawTotalMinor: lines.reduce(0) { $0 + $1.2 }, taxMinor: 0, tipMinor: 0,
+                discountMinor: 0, rawOCRLayout: nil, createdAt: date, updatedAt: date,
+                category: category
+            ))
+            for (name, sourceLine, amount, weight) in lines {
+                items.append(ReceiptItem(id: UUID(), receiptId: id, name: name, quantity: 1,
+                                         amountMinor: amount, sourceLineReference: sourceLine,
+                                         weight: weight))
+            }
+        }
+
+        for week in 0..<8 {
+            var lines: [(String, String, Int, PackSize?)] = [
+                ("鸡胸肉", "KS CHKN BRST", 1299, PackSize(value: 3, unit: .lb)),
+                ("菠菜", "SPINACH 1.29", 129, nil),
+            ]
+            if week % 2 == 0 {
+                lines.append(("牛香蕉腱", "BEEF BANANA SHANK", 2827, PackSize(value: 2.1, unit: .lb)))
+            }
+            if week % 4 == 1 {
+                lines.append(("大米", "RICE 5 LB", 1499, nil))
+            }
+            visit(weeksAgo: week, category: .groceries, lines: lines)
+            if week == 1 || week == 2 {
+                visit(weeksAgo: week, category: .dining, lines: [("越南粉", "PHO TAI", 1650, nil)])
+            }
+        }
+
+        // 统计页算的是「我那份」，没有分账记录就全是 0——
+        // 之前这个用例渲出来满屏 $0.00，等于什么都没测到。
+        // 单人账本的语义就是每项全归自己。
+        let shares = items.map {
+            ItemShare(id: UUID(), receiptItemId: $0.id, personId: me.id,
+                      amountMinor: $0.amountMinor, isManualOverride: false)
+        }
+        let ledger = LedgerViewModel(
+            selfPerson: me, people: [], initialBalances: [:],
+            receipts: receipts, receiptItems: items, itemShares: shares
+        )
+        func profile(_ sourceLine: String, _ name: String, protein: Decimal, unitGrams: Decimal? = nil) {
+            let key = PantryItemKeyBuilder.make(sourceLine: sourceLine, fallbackName: "")
+            ledger.upsertPantryProfile(PantryProfile(
+                strictKey: key.strict, looseKey: key.loose, displayName: name,
+                unitGrams: unitGrams, nutrition: PantryNutrition(proteinGramsPer100g: protein)
+            ))
+        }
+        profile("KS CHKN BRST", "鸡胸肉", protein: 22.5)
+        profile("BEEF BANANA SHANK", "牛香蕉腱", protein: 21.6)
+        // 菠菜和米故意不填——好让覆盖率不是 100%，看看那行提示长什么样。
+        return ledger
+    }
+
+    /// 我欠别人更多的账本，专供英雄卡负数配色。
+    private static func demoNegativeLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let alex = person("Alex", hex: AppTheme.alexHex, order: 1)
+        let mia = person("Mia", hex: AppTheme.miaHex, order: 2)
+        return LedgerViewModel(
+            selfPerson: me,
+            people: [alex, mia],
+            initialBalances: [
+                alex.id: .init(usd: -4210, rmb: 0),
+                mia.id: .init(usd: 900, rmb: 0),
+            ]
+        )
+    }
+
+    private static func demoLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let alex = person("Alex", hex: AppTheme.alexHex, order: 1)
+        let mia = person("Mia", hex: AppTheme.miaHex, order: 2)
+        let ben = person("Ben Longnameson", hex: AppTheme.benHex, order: 3)
+
+        return LedgerViewModel(
+            selfPerson: me,
+            people: [alex, mia, ben],
+            initialBalances: [
+                alex.id: .init(usd: 2630, rmb: 0),
+                mia.id: .init(usd: -1240, rmb: 0),
+                ben.id: .init(usd: 0, rmb: 8800),
+            ]
+        )
+    }
+
+    private static func demoParsedReceipt() -> ParsedReceipt {
+        ParsedReceipt(
+            merchantName: "HAWAII SUPERMARKET",
+            dateISO8601: "2026-07-18",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "KK 钠盐酱油", quantity: 1, amountMinor: 399, sourceLine: "KK SODIUM SOY SAUCE 3.99 A"),
+                ParsedReceiptItem(name: "日本面条", quantity: 1, amountMinor: 699, sourceLine: "JAPAN NO0DLE 25.39 OZ 6.99"),
+                ParsedReceiptItem(name: "一个名字特别长的商品用来测试截断行为", quantity: 1, amountMinor: 359, sourceLine: "A VERY LONG PRODUCT NAME 3.59"),
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 1457,
+            unassignedAmountLines: []
+        )
+    }
+
+    /// 带「未归类金额行」的票。这一段平时被 demo 数据绕过去，界面坏了也看不见——
+    /// 那几行是 OCR 认出金额但没认出项目时的兜底入口，真机上很常见。
+    private static func demoUnassignedReceipt() -> ParsedReceipt {
+        ParsedReceipt(
+            merchantName: "COSTCO WHOLESALE",
+            dateISO8601: "2026-07-22",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "厨房纸", quantity: 1, amountMinor: 2199, sourceLine: "KS PAPER TOWEL 21.99"),
+            ],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 4498,
+            unassignedAmountLines: [
+                "E 1234567 ORGANIC WHOLE MILK 2GAL 8.99",
+                "TPD/1234567 3.00-",
+                "SUBTOTAL 44.98",
+            ]
+        )
+    }
+
+    private static func demoSplitMatrixViewModel(ledger: LedgerViewModel) -> SplitMatrixViewModel {
+        let receiptId = UUID()
+        let items = [
+            ("刺身拼盘", 4_200), ("天妇罗乌冬", 2_400), ("生啤", 1_800), ("茶碗蒸", 900)
+        ].map { name, amountMinor in
+            ReceiptItem(
+                id: UUID(),
+                receiptId: receiptId,
+                name: name,
+                quantity: 1,
+                amountMinor: amountMinor,
+                sourceLineReference: name
+            )
+        }
+        return SplitMatrixViewModel(
+            items: items,
+            people: [ledger.selfPerson] + ledger.people,
+            currency: .usd
+        )
+    }
+
+    /// 传 flatTipMinor 就走"按金额"，否则走 20% 的"按比例"。
+    private static func demoRestaurantReviewViewModel(flatTipMinor: Int? = nil) -> ReceiptReviewViewModel {
+        let viewModel = ReceiptReviewViewModel(parsedReceipt: ParsedReceipt(
+            merchantName: "SUSHI GEN",
+            dateISO8601: "2026-07-20",
+            currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "刺身拼盘", quantity: 1, amountMinor: 4_200, sourceLine: "SASHIMI DELUXE 42.00"),
+                ParsedReceiptItem(name: "天妇罗乌冬", quantity: 1, amountMinor: 2_400, sourceLine: "TEMPURA UDON 24.00"),
+                ParsedReceiptItem(name: "生啤", quantity: 2, amountMinor: 1_800, sourceLine: "DRAFT BEER 2 @ 9.00 18.00"),
+            ],
+            taxMinor: 774,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 9_174,
+            unassignedAmountLines: [],
+            category: .dining
+        ))
+        if let flatTipMinor {
+            viewModel.selectTipAmount(flatTipMinor)
+        } else {
+            viewModel.selectTipBasisPoints(2_000)
+        }
+        return viewModel
+    }
+
+    /// 每周固定采购：咖啡一直记在我头上、猫粮一直是 Alex 的、其余两人分。
+    /// 历史直接拼出来，不落库，免得快照工具污染宿主 App 的存档。
+    private static func demoPrefilledSplitViewModel(ledger: LedgerViewModel) -> SplitMatrixViewModel {
+        let me = ledger.selfPerson
+        let alex = ledger.people[0]
+        let habits: [(name: String, amountMinor: Int, owners: [Person])] = [
+            ("手冲咖啡豆", 1_299, [me]),
+            ("猫粮", 2_450, [alex]),
+            ("鸡蛋", 599, [me, alex]),
+        ]
+        var receipts: [Receipt] = []
+        var items: [ReceiptItem] = []
+        var shares: [ItemShare] = []
+        for weeksAgo in 1...2 {
+            let receiptId = UUID()
+            let date = Date(timeIntervalSince1970: 1_800_000_000).addingTimeInterval(-Double(weeksAgo) * 7 * 86_400)
+            receipts.append(
+                Receipt(
+                    id: receiptId, merchantName: "TRADER JOE'S", date: date, currency: .usd,
+                    payerPersonId: me.id, source: .photo,
+                    rawTotalMinor: habits.reduce(0) { $0 + $1.amountMinor },
+                    taxMinor: 0, tipMinor: 0, discountMinor: 0, rawOCRLayout: nil,
+                    createdAt: date, updatedAt: date
+                )
+            )
+            for habit in habits {
+                let item = ReceiptItem(
+                    id: UUID(), receiptId: receiptId, name: habit.name, quantity: 1,
+                    amountMinor: habit.amountMinor, sourceLineReference: nil
+                )
+                items.append(item)
+                shares.append(contentsOf: SplitAllocator.equalSplit(itemId: item.id, amountMinor: habit.amountMinor, people: habit.owners))
+            }
+        }
+
+        return SplitMatrixViewModel(
+            parsedReceipt: ParsedReceipt(
+                merchantName: "TRADER JOE'S",
+                dateISO8601: "2026-07-25",
+                currency: .usd,
+                items: [
+                    ParsedReceiptItem(name: "手冲咖啡豆", quantity: 1, amountMinor: 1_349, sourceLine: "POUR OVER COFFEE 13.49"),
+                    ParsedReceiptItem(name: "猫粮", quantity: 1, amountMinor: 2_450, sourceLine: "CAT FOOD 24.50"),
+                    ParsedReceiptItem(name: "鸡蛋", quantity: 1, amountMinor: 599, sourceLine: "EGGS DOZEN 5.99"),
+                    ParsedReceiptItem(name: "头一回买的希腊酸奶", quantity: 1, amountMinor: 749, sourceLine: "GREEK YOGURT 7.49"),
+                ],
+                taxMinor: 0,
+                tipMinor: 0,
+                discountMinor: 0,
+                totalMinor: 5_147,
+                unassignedAmountLines: []
+            ),
+            payer: me,
+            people: [me, alex],
+            source: .photo,
+            defaultParticipants: [me, alex],
+            history: SplitHistory(receipts: receipts, items: items, shares: shares)
+        )
+    }
+}

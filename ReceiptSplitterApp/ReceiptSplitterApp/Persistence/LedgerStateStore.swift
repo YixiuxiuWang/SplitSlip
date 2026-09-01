@@ -11,6 +11,49 @@ struct LedgerSnapshot: Codable, Equatable {
     var receipts: [Receipt]
     var receiptItems: [ReceiptItem]
     var itemShares: [ItemShare]
+    /// 商品档案：票面给不出、但同一商品永远不变的那些数（单位重量、每 100g 营养）。
+    /// 填一次永久复用，见 `PantryProfile`。
+    var pantryProfiles: [PantryProfile]
+    /// 冰箱库存里用户确认过的结局（什么时候吃完的、扔了多少）。
+    /// 这是整套估算里唯一拿不到自动信号的一环，见 `PantryStockRecord`。
+    var pantryStockRecords: [PantryStockRecord]
+
+    init(
+        selfPerson: Person,
+        people: [Person],
+        balanceBasis: [UUID: CurrencyBalanceTotals],
+        settlements: [Settlement],
+        receipts: [Receipt],
+        receiptItems: [ReceiptItem],
+        itemShares: [ItemShare],
+        pantryProfiles: [PantryProfile] = [],
+        pantryStockRecords: [PantryStockRecord] = []
+    ) {
+        self.selfPerson = selfPerson
+        self.people = people
+        self.balanceBasis = balanceBasis
+        self.settlements = settlements
+        self.receipts = receipts
+        self.receiptItems = receiptItems
+        self.itemShares = itemShares
+        self.pantryProfiles = pantryProfiles
+        self.pantryStockRecords = pantryStockRecords
+    }
+
+    // 自定义解码：加 pantryProfiles 之前存的快照没有这个键。合成的解码器
+    // 遇到缺键会直接抛错——而账本是一个整块 blob，抛错就是整本打不开。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        selfPerson = try c.decode(Person.self, forKey: .selfPerson)
+        people = try c.decode([Person].self, forKey: .people)
+        balanceBasis = try c.decode([UUID: CurrencyBalanceTotals].self, forKey: .balanceBasis)
+        settlements = try c.decode([Settlement].self, forKey: .settlements)
+        receipts = try c.decode([Receipt].self, forKey: .receipts)
+        receiptItems = try c.decode([ReceiptItem].self, forKey: .receiptItems)
+        itemShares = try c.decode([ItemShare].self, forKey: .itemShares)
+        pantryProfiles = (try? c.decodeIfPresent([PantryProfile].self, forKey: .pantryProfiles)) ?? []
+        pantryStockRecords = (try? c.decodeIfPresent([PantryStockRecord].self, forKey: .pantryStockRecords)) ?? []
+    }
 }
 
 /// Versioned envelope around a full `LedgerSnapshot` for manual file backups.
