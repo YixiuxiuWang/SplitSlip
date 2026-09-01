@@ -11,7 +11,12 @@ import Foundation
 /// 独立副尺度达成一致。
 public enum MultiScaleAmountMerger {
     /// 价格列的左边界（归一化 x）。
-    private static let amountColumnMinX = 0.5
+    ///
+    /// 可见性从 `private` 放开到 internal，**不是**给生产路径当配置旋钮用的。
+    /// App 侧 `OCRRepairScaleTrigger` 复刻了同一份 `0.5`；两边各存一份时，把这里
+    /// 改成 `0.4`，Core 和 App 的测试曾经全部仍绿——判据会漏掉合并器其实能修的
+    /// token。对齐测试必须读这份真正驱动 `isInAmountColumn` 的阈值。
+    static let amountColumnMinX = 0.5
     /// 同一打印行的归一化 y 容差，只吸收重采样造成的亚像素抖动。
     private static let rowTolerance = 0.008
     /// 基准漏读时，补入金额所需的独立副尺度票数。
@@ -223,6 +228,8 @@ public enum MultiScaleAmountMerger {
         return occupiedRows
     }
 
+    /// 规范金额形态。internal 是因为 App 侧 `OCRRepairScaleTrigger` 复刻了同一条
+    /// 正则；对齐测试必须调用这里，不能只拿硬编码字符串测判据自己那份拷贝。
     static func canonicalAmount(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.range(of: "^\\$?\\d{1,3}[.,]\\d{2}$", options: .regularExpression) != nil else {
@@ -232,12 +239,19 @@ public enum MultiScaleAmountMerger {
         return unsigned.replacingOccurrences(of: ",", with: ".")
     }
 
-    private static func looksLikeAmountAttempt(_ text: String) -> Bool {
+    /// 「像是想写个金额」：短且含数字。
+    ///
+    /// 可见性从 `private` 放开到 internal，理由同 `amountColumnMinX`：判据复刻了
+    /// `trimmed.count <= 7`。把上限改成 `9` 时 Core/App 测试曾全部仍绿，漏网的正是
+    /// `OCRRepairScaleTrigger` 设计要挡住的那种 token。对齐测试必须调用这里。
+    static func looksLikeAmountAttempt(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.count <= 7 && trimmed.contains(where: \.isNumber)
     }
 
-    private static func isInAmountColumn(_ line: OCRLine) -> Bool {
+    /// 价格列成员判定。仅供判据对齐测试对照 `OCRRepairScaleTrigger` 的同款边界
+    ///（严格 `>`，不是 `>=`）。
+    static func isInAmountColumn(_ line: OCRLine) -> Bool {
         line.x > amountColumnMinX
     }
 }

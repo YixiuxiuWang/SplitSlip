@@ -1,6 +1,6 @@
 import XCTest
 @testable import ReceiptSplitterApp
-import ReceiptSplitterCore
+@testable import ReceiptSplitterCore
 
 /// 惰性副尺度的判据测试。
 ///
@@ -50,6 +50,24 @@ final class LazyRepairScaleTriggerTests: XCTestCase {
     private static func priceLine(_ text: String, y: Double, height: Double = 0.02) -> OCRLine {
         OCRLine(text: text, x: 0.72, y: y, width: 0.012 * Double(text.count), height: height)
     }
+
+    /// 对齐样本：覆盖合并器 / 判据复刻的形态、长度、空白、货币前缀边界。
+    /// 不断言各自的 true/false，只断言两边逐个相同——期望值来自 Core 的真实实现。
+    private static let alignmentTokenSamples: [String] = [
+        "59", "E,99", ".59", "3.5", "3.599", "1234.56", "$12.34",
+        "SUBTOTAL26.30", "0,49",
+        "3.99", "$3.99", "126.30", "0.00", "$0,00", "3. 99",
+        "", " ", "   ", "\n", "\t",
+        "59 ", " 59", " 59 ", "\n59\n", " 3.99 ",
+        "123456", "1234567", "12345678",
+        "abcdefg", "abcdef1", "abcdef12",
+        "$", "$$", "0", "1",
+        "$12.345", "$123.45", "$$12.34", "12.34$",
+        " 1234567", " 12345678",
+        "SUBTOT1", "SUBTOTAL",
+        "1.2.3.4", "1.2.3.45",
+        "€5.00", "1000.00", "999.99", "$.99",
+    ]
 
     // MARK: - 干净票：跳过
 
@@ -164,20 +182,71 @@ final class LazyRepairScaleTriggerTests: XCTestCase {
         XCTAssertTrue(OCRRepairScaleTrigger.verdict(forBaseLines: base).reasons.contains(.malformedAmountToken))
     }
 
-    func testLongPriceColumnTokensAreNotAmountAttempts() {
-        // 合并器只把 ≤7 字符且含数字的 token 当金额候选，判据同款。
-        XCTAssertFalse(OCRRepairScaleTrigger.looksLikeAmountAttempt("SUBTOTAL26.30"))
-        XCTAssertTrue(OCRRepairScaleTrigger.looksLikeAmountAttempt("59"))
-        XCTAssertTrue(OCRRepairScaleTrigger.looksLikeAmountAttempt("$12.34"))
+    func testLooksLikeAmountAttemptMatchesTheMerger() {
+        for text in Self.alignmentTokenSamples {
+            XCTAssertEqual(
+                OCRRepairScaleTrigger.looksLikeAmountAttempt(text),
+                MultiScaleAmountMerger.looksLikeAmountAttempt(text),
+                "looksLikeAmountAttempt 与合并器不一致：\(text.debugDescription)"
+            )
+        }
     }
 
     func testCanonicalFormMatchesTheMergerDefinition() {
-        for wellFormed in ["3.99", "$3.99", "0,49", "126.30", "0.00"] {
-            XCTAssertTrue(OCRRepairScaleTrigger.isCanonicalAmount(wellFormed), wellFormed)
+        for text in Self.alignmentTokenSamples {
+            XCTAssertEqual(
+                OCRRepairScaleTrigger.isCanonicalAmount(text),
+                MultiScaleAmountMerger.canonicalAmount(text) != nil,
+                "isCanonicalAmount 与合并器不一致：\(text.debugDescription)"
+            )
         }
-        for malformed in ["59", "E,99", ".59", "3.5", "3.599", "1234.56", "3. 99"] {
-            XCTAssertFalse(OCRRepairScaleTrigger.isCanonicalAmount(malformed), malformed)
+    }
+
+    func testAmountColumnBoundaryMatchesTheMerger() {
+        let threshold = MultiScaleAmountMerger.amountColumnMinX
+        let xs: [Double] = [
+            -0.1,
+            0,
+            0.4,
+            0.45,
+            threshold.nextDown,
+            threshold,
+            threshold.nextUp,
+            0.72,
+            1.0,
+        ]
+        for x in xs {
+            let line = OCRLine(text: "59", x: x, y: 0.5, width: 0.05, height: 0.02)
+            XCTAssertEqual(
+                OCRRepairScaleTrigger.verdict(forBaseLines: [line]).shouldRunRepairScales,
+                MultiScaleAmountMerger.isInAmountColumn(line),
+                "价格列边界与合并器不一致：x=\(x) threshold=\(threshold)"
+            )
         }
+        XCTAssertFalse(
+            MultiScaleAmountMerger.isInAmountColumn(OCRLine(text: "59", x: threshold, y: 0.5, width: 0.05, height: 0.02)),
+            "x == amountColumnMinX 必须被排除（严格 >）"
+        )
+        XCTAssertFalse(
+            MultiScaleAmountMerger.isInAmountColumn(OCRLine(text: "59", x: threshold.nextDown, y: 0.5, width: 0.05, height: 0.02)),
+            "x == amountColumnMinX.nextDown 必须被排除（严格 >）"
+        )
+        XCTAssertTrue(
+            MultiScaleAmountMerger.isInAmountColumn(OCRLine(text: "59", x: threshold.nextUp, y: 0.5, width: 0.05, height: 0.02)),
+            "x == amountColumnMinX.nextUp 必须落入价格列（严格 >）"
+        )
+        XCTAssertFalse(
+            OCRRepairScaleTrigger.verdict(forBaseLines: [
+                OCRLine(text: "59", x: threshold, y: 0.5, width: 0.05, height: 0.02)
+            ]).shouldRunRepairScales,
+            "判据也必须用严格 >：x == threshold 不在价格列"
+        )
+        XCTAssertTrue(
+            OCRRepairScaleTrigger.verdict(forBaseLines: [
+                OCRLine(text: "59", x: threshold.nextUp, y: 0.5, width: 0.05, height: 0.02)
+            ]).shouldRunRepairScales,
+            "判据也必须用严格 >：x == threshold.nextUp 在价格列"
+        )
     }
 
     // MARK: - 核心不变量：跳过 ⟹ 合并是空操作

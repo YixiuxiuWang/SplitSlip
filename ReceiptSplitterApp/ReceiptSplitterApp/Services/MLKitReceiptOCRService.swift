@@ -226,10 +226,13 @@ enum OCRRepairScaleTrigger {
     }
 
     /// 价格列左边界。与 `MultiScaleAmountMerger.amountColumnMinX` 同值。
+    /// 对齐由 `LazyRepairScaleTriggerTests` 对着合并器真实实现锁定。
     private static let amountColumnMinX = 0.5
     /// 规范金额形态。与 `MultiScaleAmountMerger.canonicalAmount` 的正则同源。
+    /// 对齐由 `LazyRepairScaleTriggerTests` 对着合并器真实实现锁定。
     private static let canonicalAmountPattern = #"^\$?\d{1,3}[.,]\d{2}$"#
     /// 「像是想写个金额」的上限字符数。与 `MultiScaleAmountMerger.looksLikeAmountAttempt` 同值。
+    /// 对齐由 `LazyRepairScaleTriggerTests` 对着合并器真实实现锁定。
     private static let amountAttemptMaximumCharacters = 7
     /// 少于这么多价格行就围不出一个价格块，判据退回不设限的版本。
     private static let minimumPricedRows = 3
