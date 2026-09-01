@@ -544,3 +544,218 @@ final class ScaleSetSweepBenchTests: XCTestCase {
         print(report)
     }
 }
+
+/// 惰性副尺度 vs 三尺度全跑：**同一批输入上比对结果是否逐字节相同**，顺带量耗时
+/// 和触发率。
+///
+/// 硬约束是"正确性不能降"，所以这里不满足于"两边都读对了 9 个金额"——直接比
+/// `OCRLayout` 全等。相同才敢说惰性没有偷偷改变行为。跑法同上，设 BENCH_IMAGE。
+final class LazyRepairScaleBenchTests: XCTestCase {
+    private static let expected = ["3.99", "2.99", "6.99", "3.59", "2.99", "3.59", "0.38", "1.29", "0.49"]
+
+    func testLazyMatchesEagerAcrossInputScales() async throws {
+        guard let imageList = ProcessInfo.processInfo.environment["BENCH_IMAGE"] else {
+            throw XCTSkip("未设 BENCH_IMAGE")
+        }
+        let lazyService = MLKitReceiptOCRService(usesLazyRepairScales: true)
+        let eagerService = MLKitReceiptOCRService(usesLazyRepairScales: false)
+
+        var report = "\n# 惰性副尺度 vs 三尺度全跑\n\n"
+        report += "| 输入 | 补跑副尺度 | 判据 | 结果一致 | 9金额全对(惰性/激进) | 惰性(s) | 激进(s) | 省下 |\n"
+        report += "|---|---|---|---|---|---|---|---|\n"
+
+        var triggered = 0
+        var inputs = 0
+        var lazyTotal = 0.0
+        var eagerTotal = 0.0
+        var mismatches: [String] = []
+
+        for imagePath in imageList.split(separator: ",").map(String.init) {
+            guard let data = FileManager.default.contents(atPath: imagePath),
+                  let image = UIImage(data: data) else { continue }
+            inputs += 1
+            let name = URL(fileURLWithPath: imagePath).lastPathComponent
+
+            // 顺序固定：先激进再惰性，两次都是冷调用，ML Kit 的模型早在前面的用例里
+            // 加载过了，不会把首次加载算进任何一边。
+            let eagerStarted = Date()
+            let eagerLayout = try await eagerService.recognizeReceipt(in: image)
+            let eagerElapsed = Date().timeIntervalSince(eagerStarted)
+
+            let lazyStarted = Date()
+            let lazyLayout = try await lazyService.recognizeReceipt(in: image)
+            let lazyElapsed = Date().timeIntervalSince(lazyStarted)
+
+            lazyTotal += lazyElapsed
+            eagerTotal += eagerElapsed
+
+            let note = lazyService.lastDiagnostics?.note ?? ""
+            let didRepair = note.contains("副尺度=补跑")
+            if didRepair { triggered += 1 }
+            let reasons = note.range(of: #"副尺度=补跑（([^）]*)）"#, options: .regularExpression)
+                .map { String(note[$0]).replacingOccurrences(of: "副尺度=补跑（", with: "").replacingOccurrences(of: "）", with: "") }
+                ?? "—"
+
+            let identical = lazyLayout.lines == eagerLayout.lines
+            if !identical { mismatches.append(name) }
+
+            let saved = eagerElapsed > 0 ? (1 - lazyElapsed / eagerElapsed) * 100 : 0
+            report += "| \(name) | \(didRepair ? "是" : "否") | \(reasons) | \(identical ? "✓" : "✗") |"
+            report += " \(Self.readsAllAmounts(lazyLayout) ? "✓" : "✗")/\(Self.readsAllAmounts(eagerLayout) ? "✓" : "✗") |"
+            report += " \(String(format: "%.2f", lazyElapsed)) | \(String(format: "%.2f", eagerElapsed)) |"
+            report += " \(String(format: "%.0f%%", saved)) |\n"
+
+            if !identical {
+                report += "    ↳ 惰性: \(Self.amounts(lazyLayout).joined(separator: " "))\n"
+                report += "    ↳ 激进: \(Self.amounts(eagerLayout).joined(separator: " "))\n"
+            }
+        }
+
+        if inputs > 0 {
+            report += "\n**触发率 \(triggered)/\(inputs)；平均耗时 惰性 "
+            report += "\(String(format: "%.2f", lazyTotal / Double(inputs)))s vs 激进 "
+            report += "\(String(format: "%.2f", eagerTotal / Double(inputs)))s**\n"
+        }
+        print(report)
+
+        XCTAssertTrue(mismatches.isEmpty, "惰性与激进结果不一致：\(mismatches.joined(separator: ", "))")
+    }
+
+    /// 三个尺度分别读到了什么，以及合并器到底动了哪一手（修补 vs 补入）。
+    /// 用来回答"insert 分支在这些输入上究竟有没有真的触发过"。
+    func testMergerBranchBreakdown() async throws {
+        guard let imageList = ProcessInfo.processInfo.environment["BENCH_IMAGE"] else {
+            throw XCTSkip("未设 BENCH_IMAGE")
+        }
+        var report = "\n# 合并器分支拆解（主 3000 / 副 2500+3500）\n\n"
+        report += "| 输入 | 主尺度畸形 token | 判据 | 修补 | 补入 | 主(s) | 副低(s) | 副高(s) | 跳过可省 |\n"
+        report += "|---|---|---|---|---|---|---|---|---|\n"
+
+        for imagePath in imageList.split(separator: ",").map(String.init) {
+            guard let data = FileManager.default.contents(atPath: imagePath),
+                  let image = UIImage(data: data) else { continue }
+            var runs: [[OCRLine]] = []
+            // 单独计每个尺度的时间。判据一旦命中，惰性和激进跑的活是一样的，端到端
+            // 耗时自然也一样——「跳过能省多少」只能这样量：副尺度那两次占三次的多少。
+            var elapsedByScale: [Double] = []
+            for longEdge in [3000, 2500, 3500] as [CGFloat] {
+                let scaled = OCRPreprocessingBenchTests.normalizedLongEdge(image, to: longEdge) ?? image
+                let started = Date()
+                runs.append(try await OCRPreprocessingBenchTests.recognizeLinesPublic(in: scaled))
+                elapsedByScale.append(Date().timeIntervalSince(started))
+            }
+            guard let base = runs.first else { continue }
+            let merged = MultiScaleAmountMerger.repairingAmountTokens(base: base, alternates: Array(runs.dropFirst()))
+
+            let verdict = OCRRepairScaleTrigger.verdict(forBaseLines: base)
+            let malformed = base
+                .filter { $0.x > 0.5 && OCRRepairScaleTrigger.looksLikeAmountAttempt($0.text) && !OCRRepairScaleTrigger.isCanonicalAmount($0.text) }
+                .map(\.text)
+            // 补入是往尾部 append，修补是就地替换，所以数量差就是补入数。
+            let inserted = merged.count - base.count
+            let repaired = zip(base, merged.prefix(base.count)).filter { $0 != $1 }.count
+
+            report += "| \(URL(fileURLWithPath: imagePath).lastPathComponent) |"
+            report += " \(malformed.isEmpty ? "—" : malformed.joined(separator: " ")) |"
+            report += " \(verdict.reasons.map(\.rawValue).joined(separator: "+").isEmpty ? "跳过" : verdict.reasons.map(\.rawValue).joined(separator: "+")) |"
+            report += " \(repaired) | \(inserted) |"
+            let total = elapsedByScale.reduce(0, +)
+            for elapsed in elapsedByScale {
+                report += " \(String(format: "%.2f", elapsed)) |"
+            }
+            let savable = total > 0 ? (elapsedByScale.dropFirst().reduce(0, +) / total) * 100 : 0
+            report += " \(String(format: "%.0f%%", savable)) |\n"
+        }
+        print(report)
+    }
+
+    private static func amounts(_ layout: OCRLayout) -> [String] {
+        layout.lines
+            .filter { $0.x > 0.5 && $0.y > 0.42 }
+            .sorted { $0.y > $1.y }
+            .map(\.text)
+            .filter { $0.range(of: #"^\d{1,3}[.,]\d{2}$"#, options: .regularExpression) != nil }
+            .map { $0.replacingOccurrences(of: ",", with: ".") }
+    }
+
+    private static func readsAllAmounts(_ layout: OCRLayout) -> Bool {
+        Array(amounts(layout).prefix(expected.count)) == expected
+    }
+}
+
+/// 拿**真机导出的 OCR dump** 直接喂判据，量触发率。
+///
+/// 不跑 ML Kit，所以不受"这张票在哪个尺度下读成什么"影响，量的是判据本身面对真实
+/// 小票的价格列会不会动不动就报。dump 格式见 App 里的「导出原始 OCR」按钮：
+/// `  12 | TEXT | x=0.1 y=0.2 w=0.3 h=0.4`。
+/// 跑法：`TEST_RUNNER_BENCH_OCR_DUMP=/path/a.txt,/path/b.txt`。
+final class LazyRepairScaleDumpBenchTests: XCTestCase {
+    func testTriggerVerdictOnRecordedOCRDumps() throws {
+        guard let dumpList = ProcessInfo.processInfo.environment["BENCH_OCR_DUMP"] else {
+            throw XCTSkip("未设 BENCH_OCR_DUMP")
+        }
+        var report = "\n# 判据在真机 OCR dump 上的表现\n\n"
+        report += "| dump | 行数 | 价格列规范金额 | 判据（原样） | 判据（价格列洗干净后） | 畸形 token |\n"
+        report += "|---|---|---|---|---|---|\n"
+
+        for path in dumpList.split(separator: ",").map(String.init) {
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+                report += "| \(path) | 读不出来 | — | — | — |\n"
+                continue
+            }
+            let lines = Self.parseDump(text)
+            let verdict = OCRRepairScaleTrigger.verdict(forBaseLines: lines)
+            let wellFormed = lines.filter { $0.x > 0.5 && OCRRepairScaleTrigger.isCanonicalAmount($0.text) }
+            let malformed = lines
+                .filter { $0.x > 0.5 && OCRRepairScaleTrigger.looksLikeAmountAttempt($0.text) && !OCRRepairScaleTrigger.isCanonicalAmount($0.text) }
+                .map(\.text)
+            // 对照组：把**价格块之内**读坏的金额换成规范金额，模拟"同一张票、同样的
+            // 版面，但价格列这次全读对了"。这是回答"干净票会不会也被判成要补跑"的唯一
+            // 办法——手上没有第二张真票，就拿这张票的真实几何造一个干净版本。
+            // 表头邮编、页脚件数这些价格块外的数字**故意留着不动**，正是要看它们会不会
+            // 把判据顶成恒真。
+            let cleaned = Self.cleaningPriceBlock(lines)
+            let cleanedVerdict = OCRRepairScaleTrigger.verdict(forBaseLines: cleaned)
+
+            report += "| \(URL(fileURLWithPath: path).lastPathComponent) | \(lines.count) | \(wellFormed.count) |"
+            report += " \(verdict.reasons.isEmpty ? "跳过" : verdict.reasons.map(\.rawValue).joined(separator: "+")) |"
+            report += " \(cleanedVerdict.reasons.isEmpty ? "跳过" : cleanedVerdict.reasons.map(\.rawValue).joined(separator: "+")) |"
+            report += " \(malformed.isEmpty ? "—" : malformed.prefix(12).joined(separator: " ")) |\n"
+        }
+        print(report)
+    }
+
+    /// 把价格块（有规范金额的行围出的竖直区间）之内、价格列里读坏的 token 换成规范
+    /// 金额。区间外的一概不动。
+    private static func cleaningPriceBlock(_ lines: [OCRLine]) -> [OCRLine] {
+        let centers = lines
+            .filter { $0.x > 0.5 && OCRRepairScaleTrigger.isCanonicalAmount($0.text) }
+            .map { $0.y + $0.height / 2 }
+        guard let top = centers.max(), let bottom = centers.min() else { return lines }
+
+        return lines.map { line in
+            let center = line.y + line.height / 2
+            guard line.x > 0.5,
+                  center <= top, center >= bottom,
+                  OCRRepairScaleTrigger.looksLikeAmountAttempt(line.text),
+                  !OCRRepairScaleTrigger.isCanonicalAmount(line.text) else { return line }
+            return OCRLine(text: "1.11", x: line.x, y: line.y, width: line.width, height: line.height, slope: line.slope)
+        }
+    }
+
+    private static func parseDump(_ text: String) -> [OCRLine] {
+        text.split(separator: "\n").compactMap { rawLine -> OCRLine? in
+            let parts = rawLine.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 3, Int(parts[0]) != nil else { return nil }
+            let geometry = parts[2]
+            func value(_ key: String) -> Double? {
+                guard let range = geometry.range(of: "\(key)=") else { return nil }
+                let rest = geometry[range.upperBound...]
+                let token = rest.prefix { !$0.isWhitespace }
+                return Double(token)
+            }
+            guard let x = value("x"), let y = value("y"), let w = value("w"), let h = value("h") else { return nil }
+            return OCRLine(text: parts[1], x: x, y: y, width: w, height: h)
+        }
+    }
+}

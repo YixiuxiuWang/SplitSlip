@@ -32,6 +32,7 @@
 		B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */; };
 		B1B2C3D4E5F600000000021A /* SettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */; };
 		B1B2C3D4E5F600000000021B /* OCRLayoutSortingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */; };
+		B1B2C3D4E5F600000000029B /* LazyRepairScaleTriggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */; };
 		B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */; };
 		B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */; };
 		B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */; };
@@ -107,6 +108,7 @@
 		A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainAPIKeyStore.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011A /* SettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRLayoutSortingTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LazyRepairScaleTriggerTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptOCRService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionReceiptOCRService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekReceiptParserTests.swift; sourceTree = "<group>"; };
@@ -287,6 +289,7 @@
 				A1B2C3D4E5F6000000000115 /* SplitMatrixViewModelTests.swift */,
 				A1B2C3D4E5F6000000000118 /* SettingsViewModelTests.swift */,
 				A1B2C3D4E5F600000000011B /* OCRLayoutSortingTests.swift */,
+				A1B2C3D4E5F600000000019B /* LazyRepairScaleTriggerTests.swift */,
 				A1B2C3D4E5F600000000011E /* DeepSeekReceiptParserTests.swift */,
 				A1B2C3D4E5F6000000000120 /* ReceiptReviewViewModelTests.swift */,
 				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
@@ -624,6 +627,7 @@
 				B1B2C3D4E5F6000000000215 /* SplitMatrixViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000218 /* SettingsViewModelTests.swift in Sources */,
 				B1B2C3D4E5F600000000021B /* OCRLayoutSortingTests.swift in Sources */,
+				B1B2C3D4E5F600000000029B /* LazyRepairScaleTriggerTests.swift in Sources */,
 				B1B2C3D4E5F600000000021E /* DeepSeekReceiptParserTests.swift in Sources */,
 				B1B2C3D4E5F6000000000220 /* ReceiptReviewViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,
