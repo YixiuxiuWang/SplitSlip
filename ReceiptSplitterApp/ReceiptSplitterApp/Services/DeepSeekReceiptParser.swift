@@ -320,21 +320,30 @@ final class DeepSeekReceiptParser: Sendable {
 
     /// Merges chunk results: items are kept only by the chunk that owns their
     /// line (context lines are someone else's responsibility), inline charges
-    /// (CRV deposits, instant savings) sum across chunks, and footer-only
-    /// fields (tax, total) take the largest reported value.
+    /// (CRV deposits, instant savings) sum across chunks, and total delegates
+    /// conflicting footer copies to Core's printed-label selector.
     private static func mergedReceipt(chunks: [(ClosedRange<Int>, ModelReceiptPayload)], rows: [String]) -> ParsedReceipt {
         var merchantName = ""
         var dateISO8601 = ""
         var taxMinor = 0
         var tipMinor = 0
         var discountMinor = 0
-        var totalMinor = 0
         var unassignedAmountLines: [String] = []
         var taxRateBasisPoints: Int?
         var taxableBaseMinor: Int?
         var orderedItems: [(line: Int?, order: Int, item: ParsedReceiptItem)] = []
         var keylessItemKeys = Set<String>()
         var seenLines = Set<Int>()
+
+        let totalDecision = ReceiptTotalSelector.select(
+            composedRows: rows,
+            candidates: chunks.map {
+                ReceiptTotalSelector.Candidate(valueMinor: $0.1.totalMinor, ownedRowRange: $0.0)
+            }
+        )
+        // An unresolved conflict remains 0 so validation/repair exposes it; do
+        // not replace uncertainty with an arbitrary numeric winner.
+        let totalMinor = totalDecision.selectedValueMinor ?? 0
 
         for (range, payload) in chunks {
             if merchantName.isEmpty {
@@ -343,8 +352,10 @@ final class DeepSeekReceiptParser: Sendable {
             if dateISO8601.isEmpty {
                 dateISO8601 = payload.dateISO8601
             }
+            // Tax is normally printed once and has no card-footer duplicate.
+            // Keep its existing non-zero merge until a conflicting-tax fixture
+            // gives us evidence for a safer policy.
             taxMinor = max(taxMinor, payload.taxMinor)
-            totalMinor = max(totalMinor, payload.totalMinor)
             tipMinor += payload.tipMinor
             discountMinor += payload.discountMinor
             unassignedAmountLines.append(contentsOf: payload.unassignedAmountLines ?? [])

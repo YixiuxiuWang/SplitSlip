@@ -263,7 +263,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertEqual(DeepSeekReceiptParser.chunkOwnedRanges(totalRows: 0, chunkSize: 12), [])
     }
 
-    func testParseSplitsLongReceiptIntoParallelChunksAndMergesByLineNumber() async throws {
+    func testParseSplitsLongReceiptAndPrefersPrintedTotalOverCardAmount() async throws {
         let parser = makeStubbedParser()
         var lines: [OCRLine] = []
         for index in 0..<24 {
@@ -271,6 +271,10 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         }
         lines.append(OCRLine(text: "SUBTOTAL 24.00", x: 0, y: 1.0 - 24.0 * 0.03, width: 1, height: 0.02))
         lines.append(OCRLine(text: "**** TOTAL 24.00", x: 0, y: 1.0 - 25.0 * 0.03, width: 1, height: 0.02))
+        for index in 26..<36 {
+            lines.append(OCRLine(text: "FOOTER \(index + 1)", x: 0, y: 1.0 - Double(index) * 0.03, width: 1, height: 0.02))
+        }
+        lines.append(OCRLine(text: "CARD AMOUNT: 25.00", x: 0, y: 1.0 - 36.0 * 0.03, width: 1, height: 0.02))
 
         func chunkContent(range: ClosedRange<Int>?, contextLine: Int?, merchant: String, totalMinor: Int) -> String {
             var itemParts: [String] = []
@@ -290,6 +294,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         let chunk1 = chunkContent(range: 1...12, contextLine: 13, merchant: "Costco Wholesale", totalMinor: 0)
         let chunk2 = chunkContent(range: 13...24, contextLine: 12, merchant: "", totalMinor: 0)
         let chunk3 = chunkContent(range: nil, contextLine: nil, merchant: "", totalMinor: 2400)
+        let chunk4 = chunkContent(range: nil, contextLine: nil, merchant: "", totalMinor: 2500)
 
         let lock = NSLock()
         nonisolated(unsafe) var requestCount = 0
@@ -303,8 +308,10 @@ final class DeepSeekReceiptParserTests: XCTestCase {
                 content = chunk1
             } else if body.contains("lines 13 through 24") {
                 content = chunk2
-            } else if body.contains("lines 25 through 26") {
+            } else if body.contains("lines 25 through 36") {
                 content = chunk3
+            } else if body.contains("lines 37 through 37") {
+                content = chunk4
             } else {
                 throw URLError(.unsupportedURL)
             }
@@ -314,7 +321,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         let receipt = try await parser.parse(layout: OCRLayout(lines: lines), currency: .usd)
 
         // parse 已返回，所有分片请求结束，无并发写入，可直接读
-        XCTAssertEqual(requestCount, 3, "26 行应切成 3 个并行分片，且合并结果有效时不触发修复轮")
+        XCTAssertEqual(requestCount, 4, "37 行应切成 4 个并行分片，且合并结果有效时不触发修复轮")
         XCTAssertEqual(receipt.items.count, 24)
         XCTAssertEqual(receipt.items.first?.name, "商品1")
         XCTAssertEqual(receipt.items.first?.sourceLine, "ITEM1 1.00")
@@ -323,7 +330,7 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertFalse(receipt.items.contains { $0.name == "越界商品" }, "上下文行的 item 必须被归属分片过滤掉")
         XCTAssertFalse(receipt.items.contains { $0.name == "重复商品" }, "重复引用同一打印行的 item 必须去重")
         XCTAssertEqual(receipt.merchantName, "Costco Wholesale")
-        XCTAssertEqual(receipt.totalMinor, 2400)
+        XCTAssertEqual(receipt.totalMinor, 2400, "明确 TOTAL 不能被票尾 CARD AMOUNT 的更大值覆盖")
         XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
     }
 

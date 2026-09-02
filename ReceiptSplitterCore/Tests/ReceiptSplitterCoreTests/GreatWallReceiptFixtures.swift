@@ -1,11 +1,12 @@
 import Foundation
 @testable import ReceiptSplitterCore
 
-/// 长城超市同一张票的两份真实 OCR dump，固化成 Core 回归 fixture。
+/// 长城超市同一张票的三份真实 OCR dump，固化成 Core 回归 fixture。
 ///
 /// 源文件（只读，未改动）：
 /// - `ocr-GreatWallSupermarker-1788299365.txt` → `file1`
 /// - `ocr-GreatWallSupermarket-1788299511.txt` → `file2`
+/// - `ocr-Great-Wall-SUPERMARKET-1788308871.txt` → `file3`
 ///
 /// `composedRows` / `parsed` 从 dump 的 COMPOSED ROWS 与 PARSED RECEIPT 段
 /// 原样照抄，包括 OCR 错别字（"Itei Lount: 15"、"S0.10"、"$B.05"、"5Ø0ML" 等）。
@@ -29,13 +30,17 @@ import Foundation
 ///   这是 post-normalize 把 CRV 折进单价后的结果。sourceLine 按
 ///   `amountMinor - crvMinor = 294` 落到 `"LAOSHAN COLA 5Ø0ML $2.94 FT"`。
 /// - file2 菠菜 `amountMinor=0`：该行没有金额，sourceLine 取名-only 行 `"SPINACH"`。
+/// - file3 的 KSF / UNIF 三项已折入 10/10/20 CRV，sourceLine 按折入前的
+///   150/150/600 金额匹配。崂山可乐 `amountMinor=309` 但 dump 的 `crvMinor=0`，
+///   composed 里没有 `$3.09`；按唯一商品行金额 294 落到
+///   `"LAOSHAN COLA 500ML $2.94 Fl"`，不擅自修改 dump 里的 CRV tag。
 struct GreatWallReceiptFixture: Equatable, Sendable {
     let composedRows: [String]
     let parsed: ParsedReceipt
     let groundTruth: GreatWallReceiptGroundTruth
 }
 
-/// 看着照片抄的票面真值。两张照片是同一张票，所以两个 fixture 共用这份。
+/// 看着照片抄的票面真值。三张照片是同一张票，所以三个 fixture 共用这份。
 /// dump 里没有这些数字。
 struct GreatWallReceiptGroundTruth: Equatable, Sendable {
     /// 行价（按票面顺序，单位分）。饮料行价不含单独印出的 CRV。
@@ -58,7 +63,7 @@ struct GreatWallReceiptGroundTruth: Equatable, Sendable {
 }
 
 enum GreatWallReceiptFixtures {
-    /// 两份 dump 是同一张票，groundTruth 相同。
+    /// 三份 dump 是同一张票，groundTruth 相同。
     ///
     /// 自检：6527 = 各行价之和（含 4 笔 CRV 共 55）；6527 + 29 = 6556 = Total。
     static let groundTruth = GreatWallReceiptGroundTruth(
@@ -261,6 +266,111 @@ enum GreatWallReceiptFixtures {
                 "1 @ 2/$3.00",
                 "M0M#200ZLAT",
                 "疑似误判为小费的金额 $0.10",
+            ],
+            taxRateBasisPoints: 0,
+            taxableBaseMinor: 0
+        ),
+        groundTruth: groundTruth
+    )
+
+    /// `ocr-Great-Wall-SUPERMARKET-1788308871.txt`（透视矫正后的纵向重叠切片）。
+    static let file3 = GreatWallReceiptFixture(
+        composedRows: [
+            "GreutWalSupernorket",
+            "Great. Wall SUPERMARKET",
+            "18475 Colima Rd",
+            "Rosland Hoights, CA 91748",
+            "(626)854-2908",
+            "Station 06 295224427659",
+            "08/30/2026 19:53:55",
+            "1071",
+            "2.67 1b @ $1.69/1b Tared.07",
+            "CHIN KONG CHOY $4.51",
+            "FiLR",
+            "PIG LOIN ROAST BONELESS $12,92",
+            "BEEF BANANA SHANK $24.69 7",
+            "14л8 $1.98 F",
+            "SPINACH",
+            "CUIHONG BBO POWER SPICY FLV 1 $2.69",
+            "Ф2009*9100%",
+            "G M BACKNHEAT NOODLE 3LB $5.99 г",
+            "HE t 3 4i318",
+            "1 @ 2/$3.00",
+            "KSF ICE BLACK TEA DRINK LEMON $1.50 F",
+            "R00000*1*",
+            "Oty Spi Disc. -50.49",
+            "$0.10 CRV $0.10 F",
+            "1 @2/$3.00",
+            "KSF ICE BLACK TEA DRINK LEMON $1.50",
+            "B3000R00КL41",
+            "Oty Spl Disc. -$0.49",
+            "$9.10 CRV $0.10 F",
+            "4 @ 2|$3.00",
+            "UNIF ASSAM JASMINE MILK GREEN $6.00 F",
+            "*d p62 *200AR500 #0/1",
+            "qLy -$1.96",
+            "S0.05 each",
+            "$0.05 CRV $0.20",
+            "3 (g $1.49 each",
+            "LAOSHAN COLA 500ML $2.94 Fl",
+            "M1L#Tx50041",
+            "D1S0. -$1.53",
+            "3 д $0.05 each",
+            "$0.05 CRV $0.16 F",
+            "Item Count: 15",
+            "Subtotal: $65.41",
+            "Tax: $0.29",
+            "Total: $65.56",
+            "Payment: $65,5a",
+            "Cash Change: $0.00",
+            "You Saved: $4.47",
+            "DEBIT SALE",
+            "VISA ************0888",
+            "ENTRY METHOD: CONTACTLESS",
+            "AUTH CODE: 128713",
+            "AMOUNT: $66.56",
+            "Thank You",
+            "Store merchandise can only be returned",
+            "or exchanged in the same store where",
+            "nnr cvrhanga",
+        ],
+        parsed: ParsedReceipt(
+            merchantName: "Great. Wall SUPERMARKET",
+            dateISO8601: "2026-08-30",
+            currency: .usd,
+            items: [
+                item("金港菜", 451, sourceLine: "CHIN KONG CHOY $4.51"),
+                item("无骨猪里脊烤肉", 1292, sourceLine: "PIG LOIN ROAST BONELESS $12,92"),
+                item("牛香蕉腱", 2469, sourceLine: "BEEF BANANA SHANK $24.69 7"),
+                item("菠菜", 198, sourceLine: "14л8 $1.98 F"),
+                item("翠宏烧烤味辣粉", 269, sourceLine: "CUIHONG BBO POWER SPICY FLV 1 $2.69"),
+                item("GM 背部热敷面 3磅", 599, sourceLine: "G M BACKNHEAT NOODLE 3LB $5.99 г"),
+                item("KSF冰红茶柠檬味", 160, sourceLine: "KSF ICE BLACK TEA DRINK LEMON $1.50 F", crvMinor: 10),
+                item("KSF冰红茶柠檬味", 160, sourceLine: "KSF ICE BLACK TEA DRINK LEMON $1.50", crvMinor: 10),
+                item("统一阿萨姆茉莉奶绿", 620, sourceLine: "UNIF ASSAM JASMINE MILK GREEN $6.00 F", crvMinor: 20),
+                item("崂山可乐500毫升", 309, sourceLine: "LAOSHAN COLA 500ML $2.94 Fl"),
+            ],
+            taxMinor: 29,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 6656,
+            unassignedAmountLines: [
+                "2.67 1b @ $1.69/1b Tared.07",
+                "14л8 $1.98 F",
+                "23| Oty Spi Disc. -50.49",
+                "24| $0.10 CRV $0.10 F",
+                "25| 1 @2/$3.00",
+                "27| B3000R00КL41",
+                "28| Oty Spl Disc. -$0.49",
+                "29| $9.10 CRV $0.10 F",
+                "30| 4 @ 2|$3.00",
+                "32| *d p62 *200AR500 #0/1",
+                "33| qLy -$1.96",
+                "34| S0.05 each",
+                "35| $0.05 CRV $0.20",
+                "36| 3 (g $1.49 each",
+                "38| M1L#Tx50041",
+                "疑似误判为小费的金额 $0.46",
             ],
             taxRateBasisPoints: 0,
             taxableBaseMinor: 0
