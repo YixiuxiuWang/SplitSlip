@@ -137,12 +137,36 @@ final class ReceiptReviewViewModel {
     var validationDetailMessage: String? {
         for issue in validationIssues {
             if case .totalMismatch = issue {
-                let itemTotal = parsedReceipt.items.reduce(0) { $0 + $1.amountMinor }
-                let expected = itemTotal + parsedReceipt.taxMinor + parsedReceipt.tipMinor - parsedReceipt.discountMinor
-                return "项目 \(moneyText(itemTotal)) - 优惠 \(moneyText(parsedReceipt.discountMinor)) + 税费 \(moneyText(parsedReceipt.taxMinor)) + 票面小费/费用 \(moneyText(parsedReceipt.tipMinor)) = \(moneyText(expected))，总额 \(moneyText(parsedReceipt.totalMinor))"
+                return mismatchBreakdownText()
             }
         }
         return nil
+    }
+
+    /// 对账等式只写真正有数的项。优惠/税费/小费为 0 时占半行却零信息量，
+    /// 有诊断价值的是「项目」和「总额」这两个对不上的数。
+    private func mismatchBreakdownText() -> String {
+        let itemTotal = parsedReceipt.items.reduce(0) { $0 + $1.amountMinor }
+        var terms: [(op: String, text: String)] = [("", "项目 \(moneyText(itemTotal))")]
+        if parsedReceipt.discountMinor != 0 {
+            terms.append(("-", "优惠 \(moneyText(parsedReceipt.discountMinor))"))
+        }
+        if parsedReceipt.taxMinor != 0 {
+            terms.append(("+", "税费 \(moneyText(parsedReceipt.taxMinor))"))
+        }
+        if parsedReceipt.tipMinor != 0 {
+            terms.append(("+", "票面小费/费用 \(moneyText(parsedReceipt.tipMinor))"))
+        }
+        let totalText = "总额 \(moneyText(parsedReceipt.totalMinor))"
+        guard terms.count > 1 else {
+            return "\(terms[0].text)，\(totalText)"
+        }
+        let expected = itemTotal + parsedReceipt.taxMinor + parsedReceipt.tipMinor - parsedReceipt.discountMinor
+        var equation = terms[0].text
+        for term in terms.dropFirst() {
+            equation += " \(term.op) \(term.text)"
+        }
+        return "\(equation) = \(moneyText(expected))，\(totalText)"
     }
 
     var hasTotalMismatch: Bool {
@@ -190,7 +214,10 @@ final class ReceiptReviewViewModel {
         if suspiciousItemCount > 0 {
             return "⚠️ 已标红 \(suspiciousItemCount) 项可疑金额（淡墨小票常把价格首位印虚），请照小票补填；改完若仍对不上，再逐项核对其余金额。"
         }
-        return "项目金额合计与总额对不上，请逐项核对金额（OCR 可能把某个数字读错），一致后才能继续分账。"
+        if !parsedReceipt.unassignedAmountLines.isEmpty {
+            return "没有标红的项目。下面还有未归类的金额行，点进去补成项目或忽略——差的钱常常在那里。"
+        }
+        return "没有标红的项目。差的钱可能是漏掉的一行，或汇总里的税费/优惠，对照小票从上往下核。"
     }
 
     func amountText(for minorUnits: Int) -> String {

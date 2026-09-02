@@ -17,7 +17,11 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         )
         let vm = ReceiptReviewViewModel(parsedReceipt: parsed)
         XCTAssertEqual(vm.validationMessage, "总额差 $1.00")
-        XCTAssertEqual(vm.validationDetailMessage, "项目 $5.00 - 优惠 $0.00 + 税费 $0.00 + 票面小费/费用 $0.00 = $5.00，总额 $6.00")
+        XCTAssertEqual(vm.validationDetailMessage, "项目 $5.00，总额 $6.00")
+        XCTAssertEqual(
+            vm.reconciliationHint,
+            "没有标红的项目。差的钱可能是漏掉的一行，或汇总里的税费/优惠，对照小票从上往下核。"
+        )
         XCTAssertFalse(vm.isValid)
     }
 

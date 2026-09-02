@@ -17,8 +17,11 @@ enum CircularIconButtonVariant {
     ///
     /// 主钮原来是一整块死平的实色圆盘，直径快 200pt，平铺开来很没质感；
     /// 现在给一道同色系的斜向渐变，还是一个色相，只是有了体积。
-    /// 次钮原来是白底 + 一圈发丝描边，在同样是白色的卡片背景上几乎看不出是个按钮，
-    /// 改成淡青填充——有存在感，又不至于抢主钮。
+    ///
+    /// 次钮曾经用身份色 16% 透明铺在页面底上，圆面跟底色只差约 1.09:1，
+    /// 圆形本身读不出来。R23 的结论是：一张表面之所以像物件，首先是因为它
+    /// 比身后的东西亮。所以次钮改走跟卡面同一套光（上亮下暗的浅渐变），
+    /// 身份色留给图标，不靠把圆面加深去抢主钮。
     var fill: LinearGradient {
         switch self {
         case .primary:
@@ -29,9 +32,9 @@ enum CircularIconButtonVariant {
             )
         case .secondary:
             LinearGradient(
-                colors: [AppTheme.chipTint, AppTheme.surfaceTint],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [AppTheme.surface, AppTheme.surfaceTint],
+                startPoint: .top,
+                endPoint: .bottom
             )
         }
     }
@@ -78,17 +81,14 @@ struct CircularIconLabel: View {
             Image(systemName: systemName)
                 .font(.system(size: size * 0.26, weight: .semibold))
                 .frame(width: size, height: size)
-                .background(tint.map { AnyShapeStyle($0.opacity(0.16)) } ?? AnyShapeStyle(variant.fill))
                 .foregroundStyle(tint ?? variant.iconColor)
+                .background(variant.fill)
                 .clipShape(Circle())
                 .overlay {
-                    // 内侧一道浅白描边：让圆钮在浅背景上有个干净的边，
-                    // 比外描边更含蓄，也不会跟阴影打架。
-                    Circle().strokeBorder(.white.opacity(variant == .primary ? 0.18 : 0.6), lineWidth: 1)
+                    Circle().strokeBorder(rimGradient, lineWidth: variant == .primary ? 1 : 0.5)
                 }
-                // 同样换成两层：近处咬边，远处托底。
-                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.12 : 0.05), radius: 4, x: 0, y: 2)
-                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.14 : 0.06), radius: 20, x: 0, y: 12)
+                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.12 : 0.06), radius: variant == .primary ? 4 : 3, x: 0, y: variant == .primary ? 2 : 1)
+                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.14 : 0.08), radius: variant == .primary ? 20 : 12, x: 0, y: variant == .primary ? 12 : 6)
             Text(title)
                 .font(.headline)
                 .foregroundStyle(AppTheme.ink)
@@ -101,5 +101,23 @@ struct CircularIconLabel: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// 主钮内侧浅白描边；次钮跟卡面同一套顶边高光 + 底边发丝，把圆从底色里咬出来。
+    private var rimGradient: LinearGradient {
+        switch variant {
+        case .primary:
+            LinearGradient(
+                colors: [.white.opacity(0.18), .white.opacity(0.18)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .secondary:
+            LinearGradient(
+                colors: [.white.opacity(0.75), AppTheme.line.opacity(0.55)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
     }
 }

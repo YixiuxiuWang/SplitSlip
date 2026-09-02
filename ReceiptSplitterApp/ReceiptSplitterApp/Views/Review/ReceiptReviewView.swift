@@ -224,9 +224,11 @@ struct ReceiptReviewView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let hint = viewModel.reconciliationHint {
+                        // 红色只留给「差多少」。差在哪、该做什么用墨色，
+                        // 三行都红就没有强调了。
                         Text(hint)
                             .font(.caption)
-                            .foregroundStyle(AppTheme.negative)
+                            .foregroundStyle(AppTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
