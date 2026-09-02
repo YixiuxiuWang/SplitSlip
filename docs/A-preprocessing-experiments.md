@@ -179,3 +179,53 @@ R3/R4 的数据里藏着真正的规律：
    `Subtotal:` 和 `Tax:`，右侧金额一个字符都没吐。
 3. **`nearestItemIndex` 要求 `sourceLine` 与 composed row 逐字相等**。DeepSeek 只要
    把 sourceLine 改一个字，整条 CRV 恢复链就静默失效。隐藏的脆弱点。
+
+## R10 — 分片合并：total 按标签择一，不按大小 ✅
+
+样本：`ocr-Great-Wall-SUPERMARKET-1788308871.txt`，同一张长城超市票的第三次拍摄，
+已固化为 `GreatWallReceiptFixtures.file3`（57 行逐字照抄）。
+**这是唯一一份「除 total 外全对」的样本**，前两份都是多个错误缠在一起。
+
+R9 之后这张票的 items 6527（正是票面 Subtotal）、tax 29、discount 0、CRV 已归属，
+`6527 + 29 = 6556` 正是票面 Total——却仍然对不平，差 +100。
+
+根因在 `DeepSeekReceiptParser.mergedReceipt`：长票按 12 行分片并行解析，
+合并时 `totalMinor = max(totalMinor, payload.totalMinor)`。
+
+| 分片 | 看到的行 | 报的 total |
+|---|---|---|
+| 37–48 | App row 45 `Total: $65.56` | 6556（**读对了**） |
+| 49–57 | App row 53 `AMOUNT: $66.56` | 6656（票尾刷卡单，5 读成 6） |
+
+`max` 的本意是「没看到 total 的分片报 0，别让 0 覆盖真值」——意图没问题。
+问题在两个分片**都报了 total 且互相矛盾**时，它不挑更可信的，只挑更大的。
+**于是任何把数字读大的 OCR 错误都必胜**：5→6、3→8、1→7 都赢过正确读数，
+读小的错误反而无害。这是有偏向性的 bug，不是随机的——值得记住这个形状，
+凡是「用 max/min 合并多个来源的同一字段」都可能有同样的偏向。
+
+改成 Core 里的 `ReceiptTotalSelector` 按标签择一，App 侧只做薄调用：
+
+- `explicitTotal`（`Total:` / `Balance Due`）优先于 `payment`（`AMOUNT:` / `Payment:`）；
+  票尾刷卡单只是同一笔钱的重复表示，不得覆盖明确的 Total 行。
+- 只有 `AMOUNT` 没有 `Total` 时仍然采信它——防止为了挡刷卡单把唯一的总额也丢了。
+- 标签同级而数值矛盾、或都没有可辨标签时**返回未决**，App 侧留 0 让校对页暴露，
+  不拿一个武断的数字冒充确定性。
+
+关键的架构约束：**选择器刻意不知道 items、tax、折扣，也不知道对账等式**。
+所以它结构上就不可能拿「哪个值能凑平」当判据——R4 那条教训在这里是被设计
+挡住的，不是靠自觉。`Candidate` 带 `ownedRowRange`，校验标签行确实来自
+报这个值的那个分片，防止跨片乱认。
+
+`taxMinor` 的 `max` 评估后**保留不动**：三份 fixture 每张只有一条 Tax 汇总行，
+chunk prompt 限制只报自己拥有的行，刷卡尾联不重复税；而且手上没有「税额冲突」
+的样本，多税种场景可能需要求和而非择一，贸然套 total 的规则风险更高。
+没有样本就别改——代码里留了注释说明。
+
+结果：file3 post-normalize 后 items 6527、tax 29、total 6556、**对账差 0**。
+
+### 顺带记一个协作上的坑
+
+dump 里 COMPOSED ROWS 是 **0-based 显示索引**，而 App 侧行号是 1-based
+（`userPrompt` 里 `"\(offset + 1)| ..."`）。派活时直接抄 dump 的显示索引会差一行。
+worker 发现后没有将就着做，也没自作主张删行——这正是「发现不一致要问、
+不要默默改」该起的作用。
