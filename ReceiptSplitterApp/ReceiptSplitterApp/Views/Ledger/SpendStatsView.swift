@@ -7,9 +7,20 @@ struct SpendStatsView: View {
     let settingsViewModel: SettingsViewModel
     @State private var selectedCurrency: Currency = .usd
     @State private var period: StatsPeriod = .week
-    @State private var section: StatsSection = .spending
+    @State private var section: StatsSection
     @State private var windowCount: Int = 8
     @ScaledMetric(relativeTo: .caption) private var trendChartHeight: CGFloat = 152
+
+    init(
+        viewModel: LedgerViewModel,
+        settingsViewModel: SettingsViewModel,
+        // 只给快照覆盖冰箱分支用。业务调用走默认值，不要当成产品切换入口。
+        initialSection: StatsSection = .spending
+    ) {
+        self.viewModel = viewModel
+        self.settingsViewModel = settingsViewModel
+        _section = State(initialValue: initialSection)
+    }
 
     enum StatsPeriod: String, CaseIterable {
         case week

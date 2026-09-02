@@ -200,6 +200,15 @@ final class UISnapshotHarnessTests: XCTestCase {
             Screen(name: "stats", content: AnyView(
                 SpendStatsView(viewModel: ledger, settingsViewModel: settings)
             )),
+            // 统计页切到冰箱——走 SpendStatsView 的 `if section == .fridge`，
+            // 标签栏净空也在。现有 `fridge` 用例直接渲 FridgeView，绕开了这层。
+            Screen(name: "stats-fridge", content: AnyView(
+                SpendStatsView(
+                    viewModel: demoProteinLedgerViewModel(),
+                    settingsViewModel: SettingsViewModel(),
+                    initialSection: .fridge
+                )
+            ), height: 2600),
             Screen(name: "settings", content: AnyView(
                 SettingsView(viewModel: settings, ledgerViewModel: ledger)
             )),

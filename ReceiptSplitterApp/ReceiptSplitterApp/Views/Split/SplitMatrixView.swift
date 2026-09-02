@@ -178,18 +178,25 @@ struct SplitMatrixView: View {
                     .monospacedDigit()
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(viewModel.people) { person in
-                        participantChip(person)
+            // 必须先量出行宽再给每颗 chip 设上限：横向 ScrollView 会给子视图
+            // 无限宽，光写 `lineLimit(1)` 从不截断，长名字就被屏幕边缘从字中间切断。
+            // 单颗最多占可见行宽的 1/3——长名字在胶囊里省略（跟下方人头栏一致），
+            // 短名字仍按字宽；人多时整行照旧横滑。
+            GeometryReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(viewModel.people) { person in
+                            participantChip(person, maxWidth: proxy.size.width / 3)
+                        }
                     }
+                    .padding(.vertical, 1)
                 }
-                .padding(.vertical, 1)
             }
+            .frame(height: 38)
         }
     }
 
-    private func participantChip(_ person: Person) -> some View {
+    private func participantChip(_ person: Person, maxWidth: CGFloat) -> some View {
         let isActive = viewModel.isParticipantActive(person)
         let color = Color(hex: person.themeColorHex)
 
@@ -216,9 +223,11 @@ struct SplitMatrixView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isActive ? AppTheme.ink : AppTheme.muted)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
+            .frame(maxWidth: maxWidth)
             .background {
                 Capsule().fill(isActive ? color.opacity(0.18) : AppTheme.surfaceTint)
             }

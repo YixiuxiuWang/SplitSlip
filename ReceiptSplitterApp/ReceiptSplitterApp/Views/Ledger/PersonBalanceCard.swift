@@ -17,16 +17,24 @@ struct PersonBalanceCard: View {
                 Text(person.name)
                     .font(.headline)
                     .foregroundStyle(AppTheme.ink)
+                    // 单行省略，不折行：名字折成两行时金额会对不齐整摞卡片的行高，
+                    // 跟分账 chip、人头栏的截断方式也一致。全名留给读屏。
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(balanceDescription)
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(displayAmount)
                 .font(.title3.weight(.bold))
                 .foregroundStyle(AppTheme.amountColor(minorUnits: selectedAmount))
                 .monospacedDigit()
                 .contentTransition(.numericText())
+                .lineLimit(1)
+                .layoutPriority(1)
         }
         .padding(.horizontal, showsCard ? 0 : Space.xl)
         .padding(.vertical, showsCard ? 0 : Space.lg)
