@@ -82,10 +82,10 @@ final class CRVFoldingBoundaryTests: XCTestCase {
         XCTAssertEqual(foldFirst.tipMinor, 0)
     }
 
-    /// 那张 Costco 票上折叠**故意不生效**：串行让三个商品丢了价格，
-    /// 总额差着 $39，折进去也平不了账。这时候硬折就是拿一个错的账面
-    /// 去凑另一个错的账面——代码里那句 "Anything else is ambiguous — don't guess" 就是这个意思。
-    func testCRVFoldingDeclinesWhenTotalIsAlreadyBroken() {
+    /// 串行让其他商品丢了价格时，这张 Costco 票仍然应恢复票面明印的
+    /// 两笔押金。折完继续对不上没关系：这会保留 totalMismatch，不会用 CRV
+    /// 去隐藏无关的丢价错误。
+    func testCRVFoldingUsesPrintedEvidenceWhenTotalIsAlreadyBroken() {
         let items = [
             ParsedReceiptItem(name: "KS WATER GAL", quantity: 1, amountMinor: 549,
                               sourceLine: "931484 KS WATER GAL 5.49"),
@@ -97,7 +97,11 @@ final class CRVFoldingBoundaryTests: XCTestCase {
         let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(
             receipt(items: items, tipMinor: 240, totalMinor: 13386), ocrTextLines: brokenRows)
 
-        XCTAssertEqual(out.items.map(\.crvMinor), [0, 0],
-                       "账本来就对不上，不该再猜押金归谁")
+        XCTAssertEqual(out.items.map(\.amountMinor), [609, 60])
+        XCTAssertEqual(out.items.map(\.crvMinor), [60, 60],
+                       "两行都有押金关键字、金额和上方精确匹配的商品行")
+        XCTAssertNotEqual(out.items.reduce(0) { $0 + $1.amountMinor } + out.tipMinor,
+                          out.totalMinor,
+                          "恢复 CRV 不应伪装已经对平")
     }
 }

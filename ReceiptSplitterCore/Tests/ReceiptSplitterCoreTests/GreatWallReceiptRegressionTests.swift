@@ -1,38 +1,40 @@
 import XCTest
 @testable import ReceiptSplitterCore
 
-/// 长城超市真实 dump 的现状快照。Characterization test：如实钉住**现在这个错误行为**，
-/// 不是钉住理想行为。下一条任务会来改这些期望值。
+/// 长城超市真实 dump 的 normalizer 快照。Characterization test 只钉住
+/// 能从 OCR 文本直接证明的恢复；其他错误继续保留为 totalMismatch 交给校对页。
 ///
 /// 每条断言旁边注明：当前数字为什么是错的、正确值应该是多少。
 final class GreatWallReceiptRegressionTests: XCTestCase {
-    func testFile1CurrentNormalizerSnapshot() {
-        // file1 dump 没读到 Tax 行金额、CRV 全部掉在 unassigned、discount 误记 600。
-        assertCurrentSnapshot(
+    func testFile1NormalizerSnapshot() {
+        // file1 的四行 CRV 文本能直接读出 10+10+20+5=45。末行票面真值
+        // 是 15，但 OCR 只留下 "S0.05 CRV"，所以不猜缺失的 10。Tax 与假 discount 也保持原样。
+        assertSnapshot(
             GreatWallReceiptFixtures.file1,
-            itemTotal: 6472,   // 错：应为 6527（行价之和，含 4 笔 CRV 共 55）
+            itemTotal: 6517,   // 6472 + 有文本证据的 CRV 45；仍比真值 6527 少 10
             tax: 0,            // 错：应为 29
             discount: 600,     // 错：应为 0（You Saved / Disc. 行是已含在行价里的省钱提示）
-            crv: 0,            // 错：应为 55（10+10+20+15）
-            delta: -684        // 错：应为 0（6527+29-0=6556）
+            crv: 45,           // 10+10+20+5；不把 OCR 的 5 猜成票面真值 15
+            delta: -639        // 6517+0-600-6556；折叠后仍不对平是可见、可接受的
         )
     }
 
-    func testFile2CurrentNormalizerSnapshot() {
-        // file2 读到了 Tax $0.29，可乐 CRV 被误读成 $0.16 并已折入；其余 CRV 仍未折。
+    func testFile2NormalizerSnapshot() {
+        // file2 读到了 Tax $0.29，可乐 CRV 被误读成 $0.16 且已折入。
+        // 按商品跳过这一笔，另外三行独立恢复 10+10+20=40。
         // 金港菜 OCR 成 $4.57（应为 $4.51），菠菜金额挂到了上一行 "14-12"。
-        assertCurrentSnapshot(
+        assertSnapshot(
             GreatWallReceiptFixtures.file2,
-            itemTotal: 6494,   // 错：应为 6527（当前 6494 = 错价金港菜 457 + 菠菜 0 挂到 14-12 + 可乐 310，且缺 10+10+20 三笔 CRV）
+            itemTotal: 6534,   // 6494 + 新恢复的 CRV 40；其他 OCR 错误仍在
             tax: 29,           // 对：票面 Tax $0.29
             discount: 600,     // 错：应为 0
-            crv: 16,           // 错：应为 55（当前只折了误读的可乐 CRV 16，应为 10+10+20+15）
-            delta: -633        // 错：应为 0（6494+29-600-6556=-633）
+            crv: 56,           // 既有误读 16 + 文本证据 40；不为凑真值 55 篡改
+            delta: -593        // 6534+29-600-6556；保留 mismatch 暴露其他错误
         )
     }
 
     /// 对账差 = items合计 + tax + tip - discount - total。负值表示算出来比票面 Total 少。
-    private func assertCurrentSnapshot(
+    private func assertSnapshot(
         _ fixture: GreatWallReceiptFixture,
         itemTotal: Int,
         tax: Int,

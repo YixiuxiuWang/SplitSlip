@@ -109,15 +109,92 @@ final class ReceiptTaxAndCRVTests: XCTestCase {
         XCTAssertEqual(out.items[2].crvMinor, 0)
     }
 
-    func testDoesNotTouchCRVWhenTipHoldsAGenuineFee() {
-        // Tip is 1.00 (a real fee, not the 0.05 deposit) and the total already
-        // reconciles: ambiguous, so leave everything untouched.
+    func testFoldsPrintedCRVWithoutConsumingAnUnrelatedFee() {
+        // The $1 fee is unrelated to the printed 5¢ CRV. Keep the fee, but the
+        // fee and receipt-level reconciliation must not veto the locally evidenced CRV.
         let receipt = hawaiiReceipt(items: teaGlovesSpinach, tipMinor: 100, totalMinor: 804)
         let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(receipt, ocrTextLines: hawaiiRows)
 
+        XCTAssertEqual(out.items[2].amountMinor, 84)
+        XCTAssertEqual(out.items[2].crvMinor, 5)
+        XCTAssertEqual(out.tipMinor, 100)
+        XCTAssertNotEqual(out.items.reduce(0) { $0 + $1.amountMinor } + out.taxMinor + out.tipMinor,
+                          out.totalMinor,
+                          "折完仍对不平也不应撤销有证据的 CRV")
+    }
+
+    func testSkipsOnlyTheItemThatAlreadyHasAttributedCRV() {
+        let firstTeaRow = "KSF ICE BLK TEA FIRST 0.79 F"
+        let secondTeaRow = "KSF ICE BLK TEA SECOND 0.79 F"
+        let receipt = ParsedReceipt(
+            merchantName: "HAWAII", dateISO8601: "2026-06-27", currency: .usd,
+            items: [
+                ParsedReceiptItem(name: "FIRST TEA", quantity: 1, amountMinor: 84,
+                                  sourceLine: firstTeaRow, crvMinor: 5),
+                ParsedReceiptItem(name: "SECOND TEA", quantity: 1, amountMinor: 79,
+                                  sourceLine: secondTeaRow)
+            ],
+            taxMinor: 0, tipMinor: 0, discountMinor: 0, totalMinor: 168,
+            unassignedAmountLines: []
+        )
+        let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(receipt, ocrTextLines: [
+            firstTeaRow,
+            "CRV BEVERAGES 0.05 F",
+            secondTeaRow,
+            "CRV BEVERAGES 0.05 F"
+        ])
+
+        XCTAssertEqual(out.items.map(\.amountMinor), [84, 84],
+                       "第一件已有 CRV 不应重复折，第二件仍应恢复")
+        XCTAssertEqual(out.items.map(\.crvMinor), [5, 5])
+    }
+
+    func testDoesNotFoldAnAmountRowWithoutCRVKeyword() {
+        let receipt = hawaiiReceipt(items: teaGlovesSpinach, tipMinor: 0, totalMinor: 709)
+        let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(receipt, ocrTextLines: [
+            hawaiiTeaRow,
+            "ENVIRONMENTAL FEE 0.05 F"
+        ])
+
         XCTAssertEqual(out.items[2].amountMinor, 79)
         XCTAssertEqual(out.items[2].crvMinor, 0)
-        XCTAssertEqual(out.tipMinor, 100)
+    }
+
+    func testLeavesCRVRowWithConflictingAmountsForReview() {
+        let receipt = hawaiiReceipt(items: teaGlovesSpinach, tipMinor: 0, totalMinor: 709)
+        let ambiguousRow = "CRV BEVERAGES 0.05 0.10 F"
+        var withUnassigned = receipt
+        withUnassigned.unassignedAmountLines = [ambiguousRow]
+        let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(withUnassigned, ocrTextLines: [
+            hawaiiTeaRow,
+            ambiguousRow
+        ])
+
+        XCTAssertEqual(out.items[2].amountMinor, 79)
+        XCTAssertEqual(out.items[2].crvMinor, 0)
+        XCTAssertEqual(out.unassignedAmountLines, [ambiguousRow],
+                       "关键字后有两个不同金额时不替用户选")
+    }
+
+    func testDoesNotFoldCRVWithoutAMatchingItemRowAboveIt() {
+        let receipt = hawaiiReceipt(items: teaGlovesSpinach, tipMinor: 0, totalMinor: 709)
+        let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(receipt, ocrTextLines: [
+            hawaiiCRVRow,
+            hawaiiTeaRow
+        ])
+
+        XCTAssertEqual(out.items[2].amountMinor, 79)
+        XCTAssertEqual(out.items[2].crvMinor, 0)
+    }
+
+    func testKeepsPrintedTipWhenItEqualsRecoveredCRV() {
+        let receipt = hawaiiReceipt(items: teaGlovesSpinach, tipMinor: 5, totalMinor: 714)
+        let rows = hawaiiRows + ["TIP 0.05"]
+        let out = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(receipt, ocrTextLines: rows)
+
+        XCTAssertEqual(out.items[2].crvMinor, 5)
+        XCTAssertEqual(out.tipMinor, 5,
+                       "票面有 tip 文本证据时，金额恰好相等也不能当成误分类清掉")
     }
 
     // MARK: - Rate-only attribution + printed tax line fallback

@@ -164,68 +164,81 @@ public enum ParsedReceiptNormalizer {
     }
 
     /// Recovers CRV / container-deposit lines that the model did not return as
-    /// items: folds each printed CRV row into the nearest preceding item row,
-    /// gated on the receipt total so an already-counted deposit is never added
-    /// twice. Handles both failure modes — the deposit dropped outright (total
-    /// short by exactly its amount) and the deposit misfiled as a fee/tip
-    /// (total reconciled, tip holding the amount).
+    /// items: folds each printed CRV row into the nearest preceding item row.
+    ///
+    /// The evidence is local to the printed rows: an unambiguous amount on a
+    /// CRV/deposit row and an exact source-row match above it. Receipt-level
+    /// reconciliation is deliberately not a gate here; unrelated OCR/model
+    /// errors must not make a visible deposit disappear. Any remaining total
+    /// mismatch stays visible for review.
     private static func foldingDroppedCRVLines(_ receipt: ParsedReceipt, ocrTextLines: [String]) -> ParsedReceipt {
-        guard receipt.totalMinor > 0, !receipt.items.isEmpty,
+        guard !receipt.items.isEmpty,
               // Already an item — mergingCRVIntoBeverages will take it from here.
-              !receipt.items.contains(where: { isCRVLine("\($0.name) \($0.sourceLine)") }),
-              // Already attributed by an earlier folding pass — never fold twice.
-              !receipt.items.contains(where: { $0.crvMinor > 0 })
+              !receipt.items.contains(where: { isCRVLine("\($0.name) \($0.sourceLine)") })
         else { return receipt }
 
-        // Printed CRV rows with a resolvable amount and an item row above them.
-        var folds: [(targetIndex: Int, amount: Int, line: String)] = []
+        var normalized = receipt
+        var recoveredSum = 0
         for (rowIndex, rawLine) in ocrTextLines.enumerated() {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard isCRVLine(line),
-                  let amount = trailingAmountMinor(in: line) ?? lastDecimalAmountMinor(in: line),
+                  let amount = unambiguousCRVAmountMinor(in: line),
                   amount > 0,
-                  let targetIndex = nearestItemIndex(above: rowIndex, rows: ocrTextLines, items: receipt.items)
+                  let targetIndex = nearestItemIndex(above: rowIndex, rows: ocrTextLines, items: normalized.items),
+                  // A prior pass or the parser had already attributed this item
+                  // at function entry. Multiple evidenced rows for one item may
+                  // still accumulate during this pass.
+                  receipt.items[targetIndex].crvMinor == 0
             else { continue }
-            folds.append((targetIndex, amount, line))
-        }
-        guard !folds.isEmpty else { return receipt }
 
-        let foldSum = folds.reduce(0) { $0 + $1.amount }
-        let computedTotal = receipt.items.reduce(0) { $0 + $1.amountMinor }
-            + receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
-
-        var normalized = receipt
-        if computedTotal + foldSum == receipt.totalMinor {
-            // Deposits were dropped outright; folding them in reconciles the total.
-        } else if computedTotal == receipt.totalMinor, receipt.tipMinor == foldSum {
-            // Deposits were misfiled as a fee: the tip holds exactly their sum.
-            normalized.tipMinor = 0
-        } else {
-            // Anything else is ambiguous (e.g. a genuine fee in the tip) — don't guess.
-            return receipt
-        }
-        for fold in folds {
-            normalized.items[fold.targetIndex].amountMinor += fold.amount
-            normalized.items[fold.targetIndex].crvMinor += fold.amount
+            normalized.items[targetIndex].amountMinor += amount
+            normalized.items[targetIndex].crvMinor += amount
+            recoveredSum += amount
             normalized.unassignedAmountLines.removeAll {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines) == fold.line
+                $0.trimmingCharacters(in: .whitespacesAndNewlines) == line
             }
+        }
+
+        // Preserve the existing "CRV misfiled as tip" recovery without using
+        // the receipt total as a judge. An unprinted tip bucket that exactly
+        // mirrors the locally evidenced rows is the duplicate representation;
+        // an actual printed tip/service-charge row always wins and stays put.
+        if recoveredSum > 0,
+           normalized.tipMinor == recoveredSum,
+           !PhantomTipRejector.mentionsTip(in: ocrTextLines) {
+            normalized.tipMinor = 0
         }
         return normalized
     }
 
-    /// Receipt rows often end with a tax flag after the price ("CRV BEVERAGES
-    /// 0.05 F"), which the strict end-anchored parser rejects; take the last
-    /// printed decimal amount instead.
-    private static func lastDecimalAmountMinor(in line: String) -> Int? {
-        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})"#) else { return nil }
+    /// Returns a CRV amount only when the row itself has a single defensible
+    /// interpretation. Amounts printed after the CRV/deposit keyword take
+    /// precedence over unit-rate text before it ("$0.05 CRV $0.20 F"). If the
+    /// relevant side contains conflicting values, leave the row for review.
+    private static func unambiguousCRVAmountMinor(in line: String) -> Int? {
+        guard let keywordRange = firstCRVKeywordRange(in: line) else { return nil }
+        let amounts = decimalAmounts(in: line)
+        if amounts.isEmpty {
+            return trailingAmountMinor(in: line)
+        }
+
+        let amountsAfterKeyword = amounts.filter { $0.range.location >= NSMaxRange(keywordRange) }
+        let candidates = amountsAfterKeyword.isEmpty ? amounts : amountsAfterKeyword
+        let uniqueAmounts = Set(candidates.map(\.amountMinor))
+        guard uniqueAmounts.count == 1 else { return nil }
+        return uniqueAmounts.first
+    }
+
+    private static func decimalAmounts(in line: String) -> [(amountMinor: Int, range: NSRange)] {
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})"#) else { return [] }
         let range = NSRange(line.startIndex..., in: line)
-        guard let match = regex.matches(in: line, range: range).last,
-              let wholeRange = Range(match.range(at: 1), in: line),
-              let fractionRange = Range(match.range(at: 2), in: line),
-              let whole = Int(line[wholeRange].replacingOccurrences(of: ",", with: "")),
-              let fraction = Int(line[fractionRange]) else { return nil }
-        return whole * 100 + fraction
+        return regex.matches(in: line, range: range).compactMap { match in
+            guard let wholeRange = Range(match.range(at: 1), in: line),
+                  let fractionRange = Range(match.range(at: 2), in: line),
+                  let whole = Int(line[wholeRange].replacingOccurrences(of: ",", with: "")),
+                  let fraction = Int(line[fractionRange]) else { return nil }
+            return (whole * 100 + fraction, match.range)
+        }
     }
 
     /// The item whose source row sits closest above `rowIndex` — receipts print
@@ -298,10 +311,24 @@ public enum ParsedReceiptNormalizer {
         return normalized
     }
 
+    private static let crvKeywords = [
+        "crv", "ca redemp", "redemp va", "redemp val", "bottle deposit", "container deposit", "瓶罐押金", "容器押金"
+    ]
+
     private static func isCRVLine(_ text: String) -> Bool {
         let lowercased = text.lowercased()
-        return ["crv", "ca redemp", "redemp va", "redemp val", "bottle deposit", "container deposit", "瓶罐押金", "容器押金"]
-            .contains { lowercased.contains($0) }
+        return crvKeywords.contains { lowercased.contains($0) }
+    }
+
+    private static func firstCRVKeywordRange(in text: String) -> NSRange? {
+        let lowercased = text.lowercased()
+        let fullRange = NSRange(lowercased.startIndex..., in: lowercased)
+        return crvKeywords
+            .compactMap { keyword -> NSRange? in
+                let range = (lowercased as NSString).range(of: keyword, options: [], range: fullRange)
+                return range.location == NSNotFound ? nil : range
+            }
+            .min { lhs, rhs in lhs.location < rhs.location }
     }
 
     private static func applyingAmountCandidatesIfNeeded(_ receipt: ParsedReceipt) -> ParsedReceipt {
