@@ -87,7 +87,7 @@ final class UISnapshotHarnessTests: XCTestCase {
         style: UIUserInterfaceStyle,
         contentSize: UIContentSizeCategory
     ) -> UIImage? {
-        let host = UIHostingController(rootView: view)
+        let host = UIHostingController(rootView: view.appRootEnvironment())
         // 必须挂到宿主 App 真实的 UIWindowScene 上：脱离 scene 的窗口
         // `drawHierarchy` 只会画出一片空白。
         let scene = UIApplication.shared.connectedScenes

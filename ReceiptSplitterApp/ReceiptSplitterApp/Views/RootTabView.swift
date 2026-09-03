@@ -47,7 +47,7 @@ struct RootTabView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .tint(AppTheme.primary)
+        .appRootEnvironment()
         .onChange(of: scenePhase) { _, newPhase in
             // Persist any debounced ledger change before the app is suspended.
             if newPhase != .active {

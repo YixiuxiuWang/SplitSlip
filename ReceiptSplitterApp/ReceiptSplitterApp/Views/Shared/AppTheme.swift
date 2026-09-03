@@ -460,6 +460,12 @@ extension View {
         safeAreaPadding(.bottom, 84)
     }
 
+    /// RootTabView 给整棵子树的环境，只含环境不含布局。
+    /// 快照必须套同一套：裸 NavigationStack 会落到系统蓝，既报假阳性，也看不见真的 tint 回归。
+    func appRootEnvironment() -> some View {
+        tint(AppTheme.primary)
+    }
+
     /// Subtle fade-and-settle as rows enter or leave the viewport — the quiet
     /// "alive" feel of modern iOS lists, without attention-grabbing motion.
     func scrollEntrance() -> some View {

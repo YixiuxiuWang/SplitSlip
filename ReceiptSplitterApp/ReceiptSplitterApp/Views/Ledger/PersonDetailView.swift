@@ -15,15 +15,19 @@ struct PersonDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                personHeader
-                balancesCard
+                // 英雄面板自带水平内缩，抵掉外层的 24pt。
+                heroPanel
+                    .padding(.horizontal, -24)
                 activitySection
             }
             .padding(24)
         }
         .glassTabBarClearance()
         .appScreenBackground()
+        // inline 标题留给滚动后和返回手势；静止时的身份锁在英雄卡里
+        // （白字压深绿，跟栏上 17pt 不是同一件东西）。
         .navigationTitle(person.name)
+        .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: viewModel.settlements.count)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -113,34 +117,56 @@ struct PersonDetailView: View {
         )
     }
 
-    private var personHeader: some View {
-        HStack(spacing: 14) {
-            Circle()
-                .fill(Color(hex: person.themeColorHex))
-                .frame(width: 62, height: 62)
-                .overlay {
-                    Text(String(person.name.prefix(1)))
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                }
-            VStack(alignment: .leading, spacing: 6) {
+    /// 这一页的脸。四个 tab 根页都有深绿英雄卡，详情页是唯一没有的；
+    /// 去重之后整屏最醒目的就变成了白卡上的金额——人消失了。
+    ///
+    /// 净额放进卡里，下面那张 USD/RMB 白卡就删掉，避免又变回「同一份信息写两遍」。
+    /// 正负色走账本英雄卡那套浅色系（R11）：绿字压绿底是串色。
+    private var heroPanel: some View {
+        HeroPanel {
+            AdaptiveHStack(spacing: Space.lg, alignment: .center) {
+                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 56)
+                    .accessibilityHidden(true)
                 Text(person.name)
                     .font(.largeTitle.weight(.bold))
-                Text("单独账页")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
+                    .foregroundStyle(AppTheme.onHero)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer()
+
+            AdaptiveHStack(spacing: Space.xl, alignment: .firstTextBaseline) {
+                heroBalance(currency: .usd, amountMinor: usdMinor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                heroBalance(currency: .rmb, amountMinor: rmbMinor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
-    private var balancesCard: some View {
-        VStack(spacing: 14) {
-            balanceRow(currency: .usd, amountMinor: usdMinor)
-            Divider().overlay(AppTheme.line)
-            balanceRow(currency: .rmb, amountMinor: rmbMinor)
+    private func heroBalance(currency: Currency, amountMinor: Int) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(currency.rawValue)
+                .font(.fieldLabel)
+                .tracking(0.5)
+                .foregroundStyle(AppTheme.onHeroMuted)
+            Text(displayAmount(amountMinor, currency: currency))
+                .displayNumber(size: 28)
+                .foregroundStyle(heroAmountColor(amountMinor))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
         }
-        .appCard(cornerRadius: 24, padding: 18)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 跟 `LedgerView.heroAmountColor` 同源：浅色压深绿底。
+    /// 零走中性（已结清），不跟账本净额那套「零也算正」绑在一起——这里是两个币种并排，
+    /// 某一边结清了就该安静下来。
+    private func heroAmountColor(_ minorUnits: Int) -> Color {
+        if minorUnits > 0 { return Color(hex: "#EDF7F1") }
+        if minorUnits < 0 { return Color(hex: "#F4BCC6") }
+        return AppTheme.onHeroMuted
     }
 
     private var activitySection: some View {
@@ -173,19 +199,6 @@ struct PersonDetailView: View {
 
     private var filteredActivities: [LedgerActivity] {
         viewModel.activities(for: person).filter { $0.currency == selectedActivityCurrency }
-    }
-
-    private func balanceRow(currency: Currency, amountMinor: Int) -> some View {
-        HStack {
-            Text(currency.rawValue)
-                .font(.headline)
-            Spacer()
-            Text(displayAmount(amountMinor, currency: currency))
-                .font(.title3.weight(.bold))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(AppTheme.amountColor(minorUnits: amountMinor))
-        }
     }
 
     private var detailsEmptyState: some View {
