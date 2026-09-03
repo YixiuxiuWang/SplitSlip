@@ -63,3 +63,48 @@ worker 报「测试全绿、约束都成立」时，**「全绿」本身说明�
   要保上下文必须同时给 `--terminal <保留的 handle>`。
 - worker 跑完 `worker_done` 后 agent 循环就结束了，**不会再读 orchestration 信箱**。
   这时要联系它，直接 `terminal send`，别发 orchestration 消息。
+
+## 多轮 loop：回传通道只保证第一轮
+
+Orca 的 worker 是**一次性**的。报完 `worker_done` 后 dispatch 就结算、capability 被吊销：
+
+| | 第 1 轮 | 第 2 轮起 |
+|---|---|---|
+| 派活 | task spec（dispatch 注入） | `orca terminal send` |
+| 回报 | `worker_done` 进信箱，**系统会提醒你** | 信箱走不通，心跳被拒 |
+
+所以第二轮起**不会有任何东西叫醒你**。「我会自己去轮」是空话——协调者不是常驻进程，
+只在被调用时才醒来。必须自己架闹钟：
+
+```bash
+# 后台跑，条件满足即退出 → 退出时你会收到 task 完成通知
+idle=0; n=0
+while [ $n -lt 120 ]; do n=$((n+1))
+  if orca terminal read --terminal $T | tail -6 | grep -q 'ctrl+c to stop'; then idle=0
+  else idle=$((idle+1)); [ $idle -ge 2 ] && { echo "空闲"; exit 0; }; fi
+  sleep 20
+done
+```
+
+判据是 agent 终端底部有没有 `ctrl+c to stop`（有=在跑）。连续两次判定空闲才算，避开瞬时状态。
+另一条路是每轮 `worker-start --terminal <同一终端> --retry-of <旧dispatch>` 换个新
+capability，但会把 task spec 再灌一遍，可能打断它当前思路。
+
+## UI 类任务：worker 是手，协调者是眼
+
+worker 看不见自己改的效果（cursor-agent 读不了图）。所以：
+
+- **渲快照和视觉评审只由协调者做**。也别让 worker 碰 simctl——模拟器是共享的，
+  而且 `launchctl setenv UI_SNAPSHOT_OUT` 忘了 unsetenv 会污染机器（见 [[ui-snapshot-harness-env]]）。
+- spec 里明确写「不要断言『现在好看了』，你没看见，说了也不算数」。
+- **容易出错的是当眼睛的那个，不是当手的那个。** 实测六轮：worker 零失误，
+  协调者五次判断出错——伪需求、没翻完 harness 就断言没覆盖、量错指标方向、
+  差点报快照假象当 bug、WCAG 公式漏了 gamma 线性化。
+
+所以每个结论派出去之前，先问自己**这个判断的证据是什么**：
+- 说"某处对比度低" → 先量一个**已知没问题的元素**当基准（白卡 vs 底色只有 1.06:1
+  却完全读得出来，问题从来不是对比度大小而是方向）
+- 说"某分支没覆盖" → 把 harness 从头翻到尾，别只看前两个用例
+- 说"截图里有 X 问题" → 先确认 X 不是快照工具的假象（快照渲染环境跟 app 不一致时
+  会凭空产生系统蓝之类的假阳性）
+- 用公式算 → 先验证公式本身（WCAG 对比度要先做 gamma 线性化，不是 0-255 加权和）
