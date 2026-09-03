@@ -32,6 +32,7 @@ struct RecordView: View {
                     // 用负边距抵掉，其余内容照旧。
                     header
                         .padding(.horizontal, -24)
+                        .cardEntrance(0)
 
                     // 首屏内容不多，原来全堆在顶上、下面空掉快一半。
                     // 用两个 Spacer 把三个圆钮吊在剩余空间的中间，草稿卡沉到底部。
@@ -77,7 +78,7 @@ struct RecordView: View {
 
                     statusContent
                     pendingRecurringEntry
-                    draftEntry
+                    draftEntry.cardEntrance(hasPendingRecurring ? 2 : 1)
                     recentlyRecorded
                 }
                 .padding(.horizontal, 24)
@@ -153,6 +154,10 @@ struct RecordView: View {
             }
             selectedPhotoItem = nil
         }
+    }
+
+    private var hasPendingRecurring: Bool {
+        !ledgerViewModel.pendingRecurringAmountEntries.isEmpty
     }
 
     private var header: some View {
@@ -257,6 +262,7 @@ struct RecordView: View {
                 }
                 .appCard(cornerRadius: 22, padding: 0)
             }
+            .cardEntrance(hasPendingRecurring ? 3 : 2)
         }
     }
 
@@ -291,6 +297,7 @@ struct RecordView: View {
                 .appCard(cornerRadius: 22, padding: 16)
             }
             .buttonStyle(CardButtonStyle())
+            .cardEntrance(1)
         }
     }
 

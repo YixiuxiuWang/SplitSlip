@@ -39,13 +39,14 @@ struct SettingsView: View {
                         HeroPanelTitle(title: "设置", subtitle: "解析服务、偏好和成员管理")
                     }
                     .padding(.horizontal, -24)
+                    .cardEntrance(0)
 
-                    apiSection
-                    preferencesSection
-                    budgetSection
-                    membersSection
-                    pantrySection
-                    recurringBillsSection
+                    apiSection.cardEntrance(1)
+                    preferencesSection.cardEntrance(2)
+                    budgetSection.cardEntrance(3)
+                    membersSection.cardEntrance(4)
+                    pantrySection.cardEntrance(5)
+                    recurringBillsSection.cardEntrance(6)
                     dataBackupSection
                     aboutFooter
                 }

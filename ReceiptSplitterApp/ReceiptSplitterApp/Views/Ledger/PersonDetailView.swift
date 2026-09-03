@@ -18,7 +18,8 @@ struct PersonDetailView: View {
                 // 英雄面板自带水平内缩，抵掉外层的 24pt。
                 heroPanel
                     .padding(.horizontal, -24)
-                activitySection
+                    .cardEntrance(0)
+                activitySection.cardEntrance(1)
             }
             .padding(24)
         }

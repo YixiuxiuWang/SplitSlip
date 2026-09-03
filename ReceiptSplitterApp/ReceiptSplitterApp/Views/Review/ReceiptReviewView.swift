@@ -83,11 +83,11 @@ struct ReceiptReviewView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
 
-                receiptCard
-                itemsSection
+                receiptCard.cardEntrance(0)
+                itemsSection.cardEntrance(1)
                 unassignedLinesSection
-                summarySection
-                tipSection
+                summarySection.cardEntrance(hasUnassignedLines ? 3 : 2)
+                tipSection.cardEntrance(hasUnassignedLines ? 4 : 3)
                 continueButton
             }
             .padding(24)
@@ -457,7 +457,12 @@ struct ReceiptReviewView: View {
                     unassignedLineRow(index: index, line: line)
                 }
             }
+            .cardEntrance(2)
         }
+    }
+
+    private var hasUnassignedLines: Bool {
+        !viewModel.parsedReceipt.unassignedAmountLines.isEmpty
     }
 
     /// 这一行整行就是给人读那句 OCR 原文用的，读不到就没法判断该转项目还是忽略。

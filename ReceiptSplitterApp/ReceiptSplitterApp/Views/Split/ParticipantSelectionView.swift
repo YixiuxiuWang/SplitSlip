@@ -32,7 +32,7 @@ struct ParticipantSelectionView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
 
-                peopleSection
+                peopleSection.cardEntrance(0)
                 continueButton
             }
             .padding(24)
