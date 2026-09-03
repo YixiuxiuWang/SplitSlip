@@ -4,6 +4,7 @@ public enum ReceiptSource: String, Codable, Sendable {
     case photo
     case upload
     case manual
+    case recurring
 }
 
 public struct OCRLine: Codable, Hashable, Sendable {

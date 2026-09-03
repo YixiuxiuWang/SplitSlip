@@ -433,6 +433,8 @@ enum LedgerExcelExporter {
             return "上传"
         case .manual:
             return "手动"
+        case .recurring:
+            return "定期"
         }
     }
 

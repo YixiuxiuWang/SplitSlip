@@ -48,9 +48,13 @@ struct RootTabView: View {
             }
         }
         .appRootEnvironment()
+        .onAppear {
+            ledgerViewModel.generateDueRecurringBills()
+        }
         .onChange(of: scenePhase) { _, newPhase in
-            // Persist any debounced ledger change before the app is suspended.
-            if newPhase != .active {
+            if newPhase == .active {
+                ledgerViewModel.generateDueRecurringBills()
+            } else {
                 ledgerViewModel.flushPendingSave()
             }
         }

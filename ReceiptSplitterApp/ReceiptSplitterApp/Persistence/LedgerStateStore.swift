@@ -17,6 +17,10 @@ struct LedgerSnapshot: Codable, Equatable {
     /// 冰箱库存里用户确认过的结局（什么时候吃完的、扔了多少）。
     /// 这是整套估算里唯一拿不到自动信号的一环，见 `PantryStockRecord`。
     var pantryStockRecords: [PantryStockRecord]
+    var recurringBills: [RecurringBill]
+    /// 浮动定期账单已到期、但金额还空着的待填条目。水位线已经推进，
+    /// 所以必须跟账单同一份 snapshot 落盘，否则下次启动会丢。
+    var pendingRecurringAmountEntries: [PendingRecurringAmountEntry]
 
     init(
         selfPerson: Person,
@@ -27,7 +31,9 @@ struct LedgerSnapshot: Codable, Equatable {
         receiptItems: [ReceiptItem],
         itemShares: [ItemShare],
         pantryProfiles: [PantryProfile] = [],
-        pantryStockRecords: [PantryStockRecord] = []
+        pantryStockRecords: [PantryStockRecord] = [],
+        recurringBills: [RecurringBill] = [],
+        pendingRecurringAmountEntries: [PendingRecurringAmountEntry] = []
     ) {
         self.selfPerson = selfPerson
         self.people = people
@@ -38,6 +44,8 @@ struct LedgerSnapshot: Codable, Equatable {
         self.itemShares = itemShares
         self.pantryProfiles = pantryProfiles
         self.pantryStockRecords = pantryStockRecords
+        self.recurringBills = recurringBills
+        self.pendingRecurringAmountEntries = pendingRecurringAmountEntries
     }
 
     // 自定义解码：加 pantryProfiles 之前存的快照没有这个键。合成的解码器
@@ -53,7 +61,16 @@ struct LedgerSnapshot: Codable, Equatable {
         itemShares = try c.decode([ItemShare].self, forKey: .itemShares)
         pantryProfiles = (try? c.decodeIfPresent([PantryProfile].self, forKey: .pantryProfiles)) ?? []
         pantryStockRecords = (try? c.decodeIfPresent([PantryStockRecord].self, forKey: .pantryStockRecords)) ?? []
+        recurringBills = (try? c.decodeIfPresent([RecurringBill].self, forKey: .recurringBills)) ?? []
+        pendingRecurringAmountEntries = (try? c.decodeIfPresent([PendingRecurringAmountEntry].self, forKey: .pendingRecurringAmountEntries)) ?? []
     }
+}
+
+/// 浮动定期账单的一次到期：金额故意留空，等用户填。
+struct PendingRecurringAmountEntry: Codable, Identifiable, Equatable, Hashable, Sendable {
+    let id: UUID
+    let billId: UUID
+    let occurrence: Date
 }
 
 /// Versioned envelope around a full `LedgerSnapshot` for manual file backups.

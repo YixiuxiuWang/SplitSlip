@@ -94,6 +94,8 @@ final class LedgerViewModel {
     private(set) var pantryProfiles: [PantryProfile] = []
     /// 冰箱库存里用户确认过的结局。
     private(set) var pantryStockRecords: [PantryStockRecord] = []
+    private(set) var recurringBills: [RecurringBill] = []
+    private(set) var pendingRecurringAmountEntries: [PendingRecurringAmountEntry] = []
     private(set) var itemShares: [ItemShare]
     private var balanceBasis: [UUID: CurrencyBalanceTotals]
     private(set) var balances: [UUID: CurrencyBalanceTotals]
@@ -143,6 +145,8 @@ final class LedgerViewModel {
             self.itemShares = snapshot.itemShares
             self.pantryProfiles = snapshot.pantryProfiles
             self.pantryStockRecords = snapshot.pantryStockRecords
+            self.recurringBills = snapshot.recurringBills
+            self.pendingRecurringAmountEntries = snapshot.pendingRecurringAmountEntries
             self.balances = migratedBalanceBasis
             recalculateBalances()
             return
@@ -822,7 +826,9 @@ final class LedgerViewModel {
             receiptItems: receiptItems,
             itemShares: itemShares,
             pantryProfiles: pantryProfiles,
-            pantryStockRecords: pantryStockRecords
+            pantryStockRecords: pantryStockRecords,
+            recurringBills: recurringBills,
+            pendingRecurringAmountEntries: pendingRecurringAmountEntries
         )
     }
 
@@ -937,6 +943,114 @@ final class LedgerViewModel {
         PantryStockCalculator.wasteRate(batches: pantryStockBatches(includeNonPerishable: true))
     }
 
+    // MARK: - 定期账单
+
+    func upsertRecurringBill(_ bill: RecurringBill) {
+        if let index = recurringBills.firstIndex(where: { $0.id == bill.id }) {
+            recurringBills[index] = bill
+        } else {
+            recurringBills.append(bill)
+        }
+        saveSnapshot()
+    }
+
+    @discardableResult
+    func deleteRecurringBill(id billId: UUID) -> Bool {
+        guard recurringBills.contains(where: { $0.id == billId }) else { return false }
+        recurringBills.removeAll { $0.id == billId }
+        pendingRecurringAmountEntries.removeAll { $0.billId == billId }
+        saveSnapshot()
+        return true
+    }
+
+    /// 把到期的定期账单补进账本。固定金额直接入账；浮动金额只生成待填条目，
+    /// 绝不拿上一期的数填。新增的 Receipt / 待填条目和推进后的水位线同一次保存。
+    @discardableResult
+    func generateDueRecurringBills(now: Date = .now, calendar: Calendar = .current) -> Int {
+        var created = 0
+        var newReceipts: [Receipt] = []
+        var newItems: [ReceiptItem] = []
+        var newShares: [ItemShare] = []
+        var newPending: [PendingRecurringAmountEntry] = []
+
+        for index in recurringBills.indices {
+            var bill = recurringBills[index]
+            let occurrences = RecurringBillScheduler.occurrences(of: bill, upTo: now, calendar: calendar)
+            guard !occurrences.isEmpty else { continue }
+
+            var lastConsumed: Date?
+            for occurrence in occurrences {
+                if bill.needsAmountInput {
+                    let alreadyQueued = pendingRecurringAmountEntries.contains {
+                        $0.billId == bill.id && calendar.isDate($0.occurrence, inSameDayAs: occurrence)
+                    } || newPending.contains {
+                        $0.billId == bill.id && calendar.isDate($0.occurrence, inSameDayAs: occurrence)
+                    }
+                    if !alreadyQueued {
+                        newPending.append(
+                            PendingRecurringAmountEntry(id: UUID(), billId: bill.id, occurrence: occurrence)
+                        )
+                        created += 1
+                    }
+                    lastConsumed = occurrence
+                } else if let amountMinor = bill.amountMinor, amountMinor > 0 {
+                    let materialized = RecurringBillMaterializer.materialize(
+                        bill: bill,
+                        occurrence: occurrence,
+                        amountMinor: amountMinor,
+                        selfPerson: selfPerson,
+                        people: people,
+                        calendar: calendar
+                    )
+                    newReceipts.append(materialized.receipt)
+                    newItems.append(contentsOf: materialized.items)
+                    newShares.append(contentsOf: materialized.shares)
+                    created += 1
+                    lastConsumed = occurrence
+                }
+            }
+
+            if let lastConsumed {
+                bill.lastGeneratedOccurrence = lastConsumed
+                recurringBills[index] = bill
+            }
+        }
+
+        guard created > 0 else { return 0 }
+        receipts.append(contentsOf: newReceipts)
+        receiptItems.append(contentsOf: newItems)
+        itemShares.append(contentsOf: newShares)
+        pendingRecurringAmountEntries.append(contentsOf: newPending)
+        recalculateBalances()
+        saveSnapshot()
+        return created
+    }
+
+    @discardableResult
+    func fillPendingRecurringAmount(entryId: UUID, amountMinor: Int) -> Bool {
+        guard amountMinor > 0,
+              let entryIndex = pendingRecurringAmountEntries.firstIndex(where: { $0.id == entryId })
+        else { return false }
+
+        let entry = pendingRecurringAmountEntries[entryIndex]
+        guard let bill = recurringBills.first(where: { $0.id == entry.billId }) else { return false }
+
+        let materialized = RecurringBillMaterializer.materialize(
+            bill: bill,
+            occurrence: entry.occurrence,
+            amountMinor: amountMinor,
+            selfPerson: selfPerson,
+            people: people
+        )
+        receipts.append(materialized.receipt)
+        receiptItems.append(contentsOf: materialized.items)
+        itemShares.append(contentsOf: materialized.shares)
+        pendingRecurringAmountEntries.remove(at: entryIndex)
+        recalculateBalances()
+        saveSnapshot()
+        return true
+    }
+
     /// Replaces the entire ledger with an imported backup snapshot, applying the
     /// same legacy-balance migration as a fresh launch from disk, then persists.
     /// This wholesale overwrite is irreversible — callers must confirm first.
@@ -951,6 +1065,8 @@ final class LedgerViewModel {
         itemShares = snapshot.itemShares
         pantryProfiles = snapshot.pantryProfiles
         pantryStockRecords = snapshot.pantryStockRecords
+        recurringBills = snapshot.recurringBills
+        pendingRecurringAmountEntries = snapshot.pendingRecurringAmountEntries
         recalculateBalances()
         saveSnapshot()
     }

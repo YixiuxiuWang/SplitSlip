@@ -50,4 +50,18 @@ final class ReceiptModelTests: XCTestCase {
         let reDecoded = try JSONDecoder().decode(Receipt.self, from: JSONEncoder().encode(withCategory))
         XCTAssertEqual(reDecoded.category, .dining)
     }
+
+    func testReceiptSourceRecurringRoundTripsAndLegacySourcesStillDecode() throws {
+        let encoded = try JSONEncoder().encode(ReceiptSource.recurring)
+        XCTAssertEqual(String(data: encoded, encoding: .utf8), "\"recurring\"")
+        XCTAssertEqual(try JSONDecoder().decode(ReceiptSource.self, from: encoded), .recurring)
+
+        for raw in ["photo", "upload", "manual"] {
+            let decoded = try JSONDecoder().decode(
+                ReceiptSource.self,
+                from: Data("\"\(raw)\"".utf8)
+            )
+            XCTAssertEqual(decoded.rawValue, raw)
+        }
+    }
 }

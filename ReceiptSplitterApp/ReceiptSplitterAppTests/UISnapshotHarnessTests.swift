@@ -209,9 +209,13 @@ final class UISnapshotHarnessTests: XCTestCase {
                     initialSection: .fridge
                 )
             ), height: 2600),
+            // 首屏 852pt（3x = 2556px）只装得下英雄面板 + DeepSeek 卡。
+            // 再往下的偏好、月度预算、成员、商品档案、定期账单、数据备份、关于
+            // 一直都在折线以下——这次加定期账单之前，那些区块就从未进过 settings 图。
+            // 默认字号整页大约 1700–1900pt；2600 把页脚也收进来，ax5 底部仍可能被裁。
             Screen(name: "settings", content: AnyView(
                 SettingsView(viewModel: settings, ledgerViewModel: ledger)
-            )),
+            ), height: 2600),
             // 商品档案：缺口列表（按花费排序）+ 已填列表。手点不到的状态——
             // 得先有小票才有缺口，所以拿一份带真实小票行的账本来渲。
             Screen(name: "pantry", content: AnyView(
@@ -235,6 +239,19 @@ final class UISnapshotHarnessTests: XCTestCase {
                     onSave: { _ in }, onDelete: {}
                 )
             ), height: 900),
+            // 定期账单管理：跟商品档案一样是设置里推出来的 sheet，直接渲内容页。
+            // 三条要同时在：固定金额、浮动（金额栏空着）、暂停。
+            Screen(name: "recurring-bills", content: AnyView(
+                RecurringBillsView(ledgerViewModel: demoRecurringBillsLedgerViewModel())
+            ), height: 1100),
+            Screen(name: "recurring-bills-empty", content: AnyView(
+                RecurringBillsView(ledgerViewModel: demoEmptyRecurringLedgerViewModel())
+            ), height: 900),
+            Screen(name: "recurring-pending", content: AnyView(
+                NavigationStack {
+                    PendingRecurringAmountsView(ledgerViewModel: demoRecurringPendingLedgerViewModel())
+                }
+            ), height: 1000),
             // 冰箱甘特时间轴。手点不到这个状态（要好几周采购记录），
             // 而且它是横向滚动画布 + 网格，布局最容易出岔子，必须能单独渲。
             Screen(name: "fridge", content: AnyView(
@@ -334,6 +351,146 @@ final class UISnapshotHarnessTests: XCTestCase {
             isSelf: isSelf,
             createdAt: Date(timeIntervalSince1970: TimeInterval(order))
         )
+    }
+
+    /// 固定房租 + 浮动水电 + 暂停的订阅。起始日走当地正午，跟调度器一致。
+    private static func demoRecurringBillsLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let ledger = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:])
+        let start = pacificNoon(2025, 1, 1)
+        func template(
+            id: String,
+            name: String,
+            amountMinor: Int?,
+            anchorDay: Int,
+            isPaused: Bool
+        ) -> RecurringBill {
+            RecurringBill(
+                id: UUID(uuidString: id)!,
+                displayName: name,
+                currency: .usd,
+                payerPersonId: me.id,
+                category: .home,
+                amountMinor: amountMinor,
+                schedule: .monthly(every: 1, anchorDay: anchorDay),
+                startDate: start,
+                endDate: nil,
+                isPaused: isPaused,
+                lastGeneratedOccurrence: start,
+                note: nil,
+                createdAt: start
+            )
+        }
+        ledger.upsertRecurringBill(template(
+            id: "00000000-0000-0000-0000-0000000000A1",
+            name: "房租",
+            amountMinor: 185_000,
+            anchorDay: 1,
+            isPaused: false
+        ))
+        ledger.upsertRecurringBill(template(
+            id: "00000000-0000-0000-0000-0000000000A2",
+            name: "水电",
+            amountMinor: nil,
+            anchorDay: 15,
+            isPaused: false
+        ))
+        ledger.upsertRecurringBill(template(
+            id: "00000000-0000-0000-0000-0000000000A3",
+            name: "DoorDash",
+            amountMinor: 1_299,
+            anchorDay: 8,
+            isPaused: true
+        ))
+        return ledger
+    }
+
+    private static func demoEmptyRecurringLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        return LedgerViewModel(selfPerson: me, people: [], initialBalances: [:])
+    }
+
+    /// 两条待填：日期必须来自调度器（当地正午），金额框必须是空的。
+    private static func demoRecurringPendingLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let waterId = UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!
+        let netId = UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!
+        let calendar = pacificCalendar
+        let horizon = pacificNoon(2025, 2, 15)
+
+        func floating(_ id: UUID, name: String, startDate: Date) -> RecurringBill {
+            RecurringBill(
+                id: id,
+                displayName: name,
+                currency: .usd,
+                payerPersonId: me.id,
+                category: .home,
+                amountMinor: nil,
+                schedule: .monthly(every: 1, anchorDay: 15),
+                startDate: startDate,
+                endDate: nil,
+                isPaused: false,
+                lastGeneratedOccurrence: nil,
+                note: nil,
+                createdAt: startDate
+            )
+        }
+
+        let water = floating(waterId, name: "水电", startDate: pacificNoon(2025, 1, 15))
+        let net = floating(netId, name: "网费", startDate: pacificNoon(2025, 2, 15))
+        let waterOccurrence = RecurringBillScheduler.occurrences(
+            of: water, upTo: horizon, calendar: calendar
+        ).first!
+        let netOccurrence = RecurringBillScheduler.occurrences(
+            of: net, upTo: horizon, calendar: calendar
+        ).first!
+
+        var storedWater = water
+        storedWater.lastGeneratedOccurrence = waterOccurrence
+        var storedNet = net
+        storedNet.lastGeneratedOccurrence = netOccurrence
+
+        let ledger = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:])
+        ledger.replaceLedger(with: LedgerSnapshot(
+            selfPerson: me,
+            people: [],
+            balanceBasis: [:],
+            settlements: [],
+            receipts: [],
+            receiptItems: [],
+            itemShares: [],
+            recurringBills: [storedWater, storedNet],
+            pendingRecurringAmountEntries: [
+                PendingRecurringAmountEntry(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!,
+                    billId: waterId,
+                    occurrence: waterOccurrence
+                ),
+                PendingRecurringAmountEntry(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C2")!,
+                    billId: netId,
+                    occurrence: netOccurrence
+                )
+            ]
+        ))
+        return ledger
+    }
+
+    private static var pacificCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return calendar
+    }
+
+    private static func pacificNoon(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        var components = DateComponents()
+        components.calendar = pacificCalendar
+        components.timeZone = pacificCalendar.timeZone
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        return pacificCalendar.date(from: components)!
     }
 
     /// 带小票的账本，专供商品档案页——那个界面的内容全是从小票行算出来的缺口，

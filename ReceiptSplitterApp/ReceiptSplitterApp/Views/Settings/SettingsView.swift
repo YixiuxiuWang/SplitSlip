@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var backupFeedback: String?
     @State private var budgetTexts: [String: String] = [:]
     @State private var showPantryProfiles = false
+    @State private var showRecurringBills = false
     @FocusState private var apiKeyFieldFocused: Bool
 
     private struct SaveFeedback: Equatable {
@@ -44,6 +45,7 @@ struct SettingsView: View {
                     budgetSection
                     membersSection
                     pantrySection
+                    recurringBillsSection
                     dataBackupSection
                     aboutFooter
                 }
@@ -56,6 +58,11 @@ struct SettingsView: View {
             .sheet(isPresented: $showPantryProfiles) {
                 if let ledgerViewModel {
                     PantryProfileView(ledgerViewModel: ledgerViewModel)
+                }
+            }
+            .sheet(isPresented: $showRecurringBills) {
+                if let ledgerViewModel {
+                    RecurringBillsView(ledgerViewModel: ledgerViewModel)
                 }
             }
             .sheet(item: $editingPerson) { person in
@@ -310,6 +317,53 @@ struct SettingsView: View {
                             Text(gapCount > 0 ? "还有 \(gapCount) 个商品没填" : "都填齐了")
                                 .font(.subheadline.weight(.semibold))
                             Text("已填 \(ledgerViewModel.pantryProfiles.count) 条")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(AppTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 定期账单
+
+    /// 入口放设置而不是账本：这是模板配置（填一次、到期自动入账），
+    /// 跟商品档案同类；账本页只翻已经落地的记录。
+    @ViewBuilder
+    private var recurringBillsSection: some View {
+        if let ledgerViewModel {
+            let pendingCount = ledgerViewModel.pendingRecurringAmountEntries.count
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    sectionIcon("calendar", tint: Color(hex: AppTheme.warmHex))
+                    Text("定期账单")
+                        .font(.title3.weight(.bold))
+                    Spacer()
+                }
+
+                Text("房租、水电、订阅每月不用重录。固定金额到期直接入账，浮动金额等你填。")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+
+                Button {
+                    showRecurringBills = true
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(ledgerViewModel.recurringBills.isEmpty ? "还没有定期账单" : "已设 \(ledgerViewModel.recurringBills.count) 条")
+                                .font(.subheadline.weight(.semibold))
+                            Text(pendingCount > 0 ? "\(pendingCount) 笔待填金额" : "到期自动入账")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.muted)
                         }

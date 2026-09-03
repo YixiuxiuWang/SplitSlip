@@ -14,6 +14,7 @@ struct RecordView: View {
     @State private var showCamera = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingSource: ReceiptSource = .photo
+    @State private var showPendingRecurring = false
 
     init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, onReceiptSaved: @escaping () -> Void) {
         self.ledgerViewModel = ledgerViewModel
@@ -75,6 +76,7 @@ struct RecordView: View {
                     Spacer(minLength: 12)
 
                     statusContent
+                    pendingRecurringEntry
                     draftEntry
                     recentlyRecorded
                 }
@@ -88,6 +90,9 @@ struct RecordView: View {
             }
             .navigationDestination(isPresented: $showManualEntry) {
                 ManualReceiptEntryView(ledgerViewModel: ledgerViewModel, defaultCurrency: defaultCurrency, onReceiptSaved: handleReceiptSaved)
+            }
+            .navigationDestination(isPresented: $showPendingRecurring) {
+                PendingRecurringAmountsView(ledgerViewModel: ledgerViewModel)
             }
             .navigationDestination(isPresented: $showReview) {
                 if let parsedReceipt = viewModel.parsedReceipt {
@@ -252,6 +257,40 @@ struct RecordView: View {
                 }
                 .appCard(cornerRadius: 22, padding: 0)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var pendingRecurringEntry: some View {
+        let pendingCount = ledgerViewModel.pendingRecurringAmountEntries.count
+        if pendingCount > 0 {
+            Button {
+                showPendingRecurring = true
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.chipTint)
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "calendar.badge.clock")
+                            .foregroundStyle(AppTheme.primary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("定期账单")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.muted)
+                        Text("\(pendingCount) 笔待填金额")
+                            .font(.headline)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppTheme.quiet)
+                }
+                .appCard(cornerRadius: 22, padding: 16)
+            }
+            .buttonStyle(CardButtonStyle())
         }
     }
 

@@ -99,6 +99,27 @@ enum AmountFormatter {
     }
 }
 
+/// 给人看的日期。locale / style 跟账本页钉死的那套一致（`zh_Hans_US` + medium），
+/// 避免某一页跟着系统 locale 跑成 "Jan 16, 2025"。
+///
+/// 时区跟账本页不同：收据日期按 UTC 午夜存，那边必须用 UTC；定期账单的
+/// occurrence 是当地正午，要用当前时区才能对上「每月 15 日」。
+enum AppDateFormat {
+    static func civilDay(_ date: Date) -> String {
+        localMedium.string(from: date)
+    }
+
+    private static let localMedium: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.timeZone = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}
+
 /// 无障碍字号下自动从「并排」改为「上下堆叠」的容器，用于页头这类
 /// 「标题 + 右侧控件」的行。
 ///
