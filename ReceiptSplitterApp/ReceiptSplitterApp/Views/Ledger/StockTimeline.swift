@@ -16,6 +16,7 @@ import ReceiptSplitterCore
 /// 不存在仲裁问题；小屏上先选中再微调本来也更好按。
 struct StockTimeline: View {
     let batches: [PantryStockBatch]
+    var now: Date = .now
     let onOpenDetail: (PantryStockBatch) -> Void
     let onFinishDateChanged: (PantryStockBatch, Date) -> Void
 
@@ -34,7 +35,7 @@ struct StockTimeline: View {
     private let rulerHeight: CGFloat = 40
 
     private var calendar: Calendar { Calendar.current }
-    private var today: Date { calendar.startOfDay(for: Date()) }
+    private var today: Date { calendar.startOfDay(for: now) }
 
     // MARK: - 时间窗
 

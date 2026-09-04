@@ -886,10 +886,10 @@ final class LedgerViewModel {
     // MARK: - 冰箱库存
 
     /// 冰箱里有什么（按采购时间倒序）。生鲜之外的默认不列，见 `PantryPerishability`。
-    func pantryStockBatches(includeNonPerishable: Bool = false) -> [PantryStockBatch] {
+    func pantryStockBatches(includeNonPerishable: Bool = false, asOf: Date = .now) -> [PantryStockBatch] {
         PantryStockCalculator.batches(
             receipts: receipts, items: receiptItems, records: pantryStockRecords,
-            profiles: pantryProfiles, includeNonPerishable: includeNonPerishable
+            profiles: pantryProfiles, asOf: asOf, includeNonPerishable: includeNonPerishable
         )
     }
 
@@ -939,8 +939,8 @@ final class LedgerViewModel {
     }
 
     /// 个人浪费率——攒够样本才给，见 `PantryStockCalculator.wasteRate`。
-    var pantryWasteRate: Double? {
-        PantryStockCalculator.wasteRate(batches: pantryStockBatches(includeNonPerishable: true))
+    func pantryWasteRate(asOf: Date = .now) -> Double? {
+        PantryStockCalculator.wasteRate(batches: pantryStockBatches(includeNonPerishable: true, asOf: asOf))
     }
 
     // MARK: - 定期账单

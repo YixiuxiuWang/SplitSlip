@@ -11,6 +11,8 @@ import ReceiptSplitterCore
 /// 自己再套一层 ScrollView 会嵌套滚动，两套 chrome 打架。
 struct FridgeView: View {
     let viewModel: LedgerViewModel
+    /// 库存状态、时间轴「今天」、蛋白质周窗的基准。产品走真实现在。
+    var now: Date = .now
 
     @State private var includeNonPerishable = false
     @State private var editingBatch: PantryStockBatch?
@@ -33,7 +35,7 @@ struct FridgeView: View {
     private static let nutritionTint = Color(hex: AppTheme.benHex)   // 紫：模型算出来的
 
     private var batches: [PantryStockBatch] {
-        viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable)
+        viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable, asOf: now)
     }
     /// 时间轴上该出现的批次：还在冰箱里的，加上刚结束不久的那些。
     ///
@@ -41,7 +43,7 @@ struct FridgeView: View {
     /// 条子却落在可视窗口之外——12 行里 9 行是空的，只剩左边一个名字。
     /// 时间轴讲的是「现在冰箱里有什么」，早翻篇的东西是历史不是库存。
     private var timelineBatches: [PantryStockBatch] {
-        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
         return batches.filter { batch in
             switch batch.state {
             case .inFridge, .unknownCycle:
@@ -102,7 +104,7 @@ struct FridgeView: View {
                 }
             }
 
-            if let rate = viewModel.pantryWasteRate {
+            if let rate = viewModel.pantryWasteRate(asOf: now) {
                 Label("按你确认过的记录，大约 \((rate * 100).formatted(.number.precision(.fractionLength(0))))% 被扔掉了",
                       systemImage: "trash")
                     .font(.caption)
@@ -162,7 +164,7 @@ struct FridgeView: View {
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
             } else {
-                StockTimeline(batches: Array(timelineBatches.prefix(12))) { batch in
+                StockTimeline(batches: Array(timelineBatches.prefix(12)), now: now) { batch in
                     editingBatch = batch
                 } onFinishDateChanged: { batch, date in
                     viewModel.upsertPantryStockRecord(
@@ -187,7 +189,8 @@ struct FridgeView: View {
             shares: viewModel.itemShares,
             profiles: viewModel.pantryProfiles,
             selfPersonId: viewModel.selfPerson.id,
-            weeks: 8
+            weeks: 8,
+            asOf: now
         )
         let latestRolling = points.last?.rollingProteinGrams
             .map { NSDecimalNumber(decimal: $0).doubleValue }

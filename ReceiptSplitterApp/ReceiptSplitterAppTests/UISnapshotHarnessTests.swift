@@ -166,6 +166,7 @@ final class UISnapshotHarnessTests: XCTestCase {
     private static func screens() -> [Screen] {
         let ledger = demoLedgerViewModel()
         let settings = SettingsViewModel()
+        let now = snapshotNow
         return [
             Screen(name: "record", content: AnyView(
                 RecordView(ledgerViewModel: ledger, defaultCurrency: .usd, onReceiptSaved: {})
@@ -204,7 +205,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                 )
             )),
             Screen(name: "stats", content: AnyView(
-                SpendStatsView(viewModel: ledger, settingsViewModel: settings)
+                SpendStatsView(viewModel: ledger, settingsViewModel: settings, now: now)
             )),
             // 统计页切到冰箱——走 SpendStatsView 的 `if section == .fridge`，
             // 标签栏净空也在。现有 `fridge` 用例直接渲 FridgeView，绕开了这层。
@@ -212,7 +213,8 @@ final class UISnapshotHarnessTests: XCTestCase {
                 SpendStatsView(
                     viewModel: demoProteinLedgerViewModel(),
                     settingsViewModel: SettingsViewModel(),
-                    initialSection: .fridge
+                    initialSection: .fridge,
+                    now: now
                 )
             ), height: 2600),
             // 首屏 852pt（3x = 2556px）只装得下英雄面板 + DeepSeek 卡。
@@ -262,7 +264,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             // 而且它是横向滚动画布 + 网格，布局最容易出岔子，必须能单独渲。
             Screen(name: "fridge", content: AnyView(
                 ScrollView {
-                    FridgeView(viewModel: demoProteinLedgerViewModel())
+                    FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                 }
@@ -273,7 +275,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             Screen(name: "outcome-panel", content: AnyView(
                 ZStack {
                     ScrollView {
-                        FridgeView(viewModel: demoProteinLedgerViewModel())
+                        FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
                             .padding(.horizontal, 24)
                     }
                     .appScreenBackground()
@@ -283,7 +285,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             Screen(name: "outcome-panel-wasted", content: AnyView(
                 ZStack {
                     ScrollView {
-                        FridgeView(viewModel: demoProteinLedgerViewModel())
+                        FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
                             .padding(.horizontal, 24)
                     }
                     .appScreenBackground()
@@ -293,7 +295,11 @@ final class UISnapshotHarnessTests: XCTestCase {
             // 蛋白质趋势卡：得有好几周的买菜记录 + 填好的档案才画得出来，
             // 手点根本到不了这个状态。
             Screen(name: "stats-protein", content: AnyView(
-                SpendStatsView(viewModel: demoProteinLedgerViewModel(), settingsViewModel: SettingsViewModel())
+                SpendStatsView(
+                    viewModel: demoProteinLedgerViewModel(),
+                    settingsViewModel: SettingsViewModel(),
+                    now: now
+                )
             ), height: 3000),
             // 高画布：无障碍字号下光是标题加小票卡片就撑满一屏，项目行全在折线以下，
             // 只截首屏根本看不到要查的那几行。
@@ -559,16 +565,25 @@ final class UISnapshotHarnessTests: XCTestCase {
         return pacificCalendar.date(from: components)!
     }
 
+    /// 快照的「现在」。写死，避免生活成本天数、冰箱时间轴「今天」、
+    /// 「刚记的」日期隔天漂一次。选验收撞见 52→53 那天的洛杉矶正午，
+    /// 跟调度器 fixture 同一套日历。
+    private static let snapshotNow = pacificNoon(2026, 9, 3)
+
+    private static func snapshotDate(daysOffset: Int) -> Date {
+        pacificCalendar.date(byAdding: .day, value: daysOffset, to: snapshotNow) ?? snapshotNow
+    }
+
     /// 带小票的账本，专供商品档案页——那个界面的内容全是从小票行算出来的缺口，
     /// 空账本只能渲出空态。商品行文本取自真实小票的 composed rows。
     private static func demoPantryLedgerViewModel() -> LedgerViewModel {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         let receiptId = UUID()
         let receipt = Receipt(
-            id: receiptId, merchantName: "99 Ranch Market #208", date: Date(),
+            id: receiptId, merchantName: "99 Ranch Market #208", date: snapshotNow,
             currency: .usd, payerPersonId: me.id, source: .photo,
             rawTotalMinor: 9647, taxMinor: 0, tipMinor: 0, discountMinor: 0,
-            rawOCRLayout: nil, createdAt: Date(), updatedAt: Date()
+            rawOCRLayout: nil, createdAt: snapshotNow, updatedAt: snapshotNow
         )
         // name 是 DeepSeek 翻译过的中文，sourceLine 是原始英文行——线上就是这个组合，
         // 拿原文当名字渲会把界面渲得比实际难看。
@@ -606,13 +621,12 @@ final class UISnapshotHarnessTests: XCTestCase {
     /// 结局浮层用的一批货。带上确认记录才能看到「撤销」那一行。
     private static func demoStockBatch(wasted: Decimal) -> PantryStockBatch {
         let id = UUID()
-        let calendar = Calendar.current
-        let purchased = calendar.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+        let purchased = snapshotDate(daysOffset: -6)
         return PantryStockBatch(
             id: id, key: "SPINACH", displayName: "菠菜",
             purchasedAt: purchased, grams: 454, amountMinor: 129,
-            projectedFinishAt: calendar.date(byAdding: .day, value: 1, to: Date()),
-            record: PantryStockRecord(receiptItemId: id, finishedAt: Date(), wastedFraction: wasted),
+            projectedFinishAt: snapshotDate(daysOffset: 1),
+            record: PantryStockRecord(receiptItemId: id, finishedAt: snapshotNow, wastedFraction: wasted),
             state: .confirmed
         )
     }
@@ -621,10 +635,8 @@ final class UISnapshotHarnessTests: XCTestCase {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         var receipts: [Receipt] = []
         var items: [ReceiptItem] = []
-        let calendar = Calendar.current
-
         func visit(weeksAgo: Int, category: ReceiptCategory, lines: [(String, String, Int, PackSize?)]) {
-            let date = calendar.date(byAdding: .day, value: -weeksAgo * 7 - 1, to: Date()) ?? Date()
+            let date = snapshotDate(daysOffset: -(weeksAgo * 7 + 1))
             let id = UUID()
             receipts.append(Receipt(
                 id: id, merchantName: category == .dining ? "Pho 99" : "99 Ranch Market #208",

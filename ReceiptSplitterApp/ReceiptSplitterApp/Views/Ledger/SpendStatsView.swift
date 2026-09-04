@@ -5,6 +5,9 @@ import ReceiptSplitterCore
 struct SpendStatsView: View {
     let viewModel: LedgerViewModel
     let settingsViewModel: SettingsViewModel
+    /// 统计窗口和「距今天数」的基准。产品走真实现在；快照传入写死的日期，
+    /// 否则生活成本卡隔天数字就漂，逐字节比对会永久误报。
+    let now: Date
     @State private var selectedCurrency: Currency = .usd
     @State private var period: StatsPeriod = .week
     @State private var section: StatsSection
@@ -15,10 +18,12 @@ struct SpendStatsView: View {
         viewModel: LedgerViewModel,
         settingsViewModel: SettingsViewModel,
         // 只给快照覆盖冰箱分支用。业务调用走默认值，不要当成产品切换入口。
-        initialSection: StatsSection = .spending
+        initialSection: StatsSection = .spending,
+        now: Date = .now
     ) {
         self.viewModel = viewModel
         self.settingsViewModel = settingsViewModel
+        self.now = now
         _section = State(initialValue: initialSection)
     }
 
@@ -59,7 +64,7 @@ struct SpendStatsView: View {
                     // 「还没有花费数据…会显示花费、趋势和排行」，切到冰箱还显示它就是驴唇不对马嘴。
                     // 冰箱那半自己有空态（「最近没买过生鲜」）。
                     if section == .fridge {
-                        FridgeView(viewModel: viewModel)
+                        FridgeView(viewModel: viewModel, now: now)
                     } else if viewModel.receipts.isEmpty {
                         emptyState
                     } else {
@@ -515,9 +520,9 @@ struct SpendStatsView: View {
     private var intervals: [DateInterval] {
         switch period {
         case .week:
-            LedgerViewModel.recentNaturalWeeks(count: windowCount)
+            LedgerViewModel.recentNaturalWeeks(count: windowCount, containing: now)
         case .month:
-            LedgerViewModel.recentNaturalMonths(count: windowCount)
+            LedgerViewModel.recentNaturalMonths(count: windowCount, containing: now)
         }
     }
 
@@ -531,7 +536,7 @@ struct SpendStatsView: View {
     }
 
     private var currentInterval: DateInterval {
-        intervals.last ?? DateInterval(start: .now, duration: 0)
+        intervals.last ?? DateInterval(start: now, duration: 0)
     }
 
     /// The full span covered by the trend chart, so the breakdown cards stay
@@ -539,7 +544,7 @@ struct SpendStatsView: View {
     private var windowInterval: DateInterval {
         let all = intervals
         guard let first = all.first, let last = all.last else {
-            return DateInterval(start: .now, duration: 0)
+            return DateInterval(start: now, duration: 0)
         }
         return DateInterval(start: first.start, end: last.end)
     }
@@ -555,7 +560,7 @@ struct SpendStatsView: View {
     /// 除以 7 得到 $8.6/天，除以 2 才是真实的 $30/天。
     private var elapsedDaysInWindow: Int {
         let interval = windowInterval
-        let end = min(Date(), interval.end)
+        let end = min(now, interval.end)
         let days = Calendar.current.dateComponents([.day], from: interval.start, to: end).day ?? 0
         return max(days, 1)
     }
