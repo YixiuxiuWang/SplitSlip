@@ -17,14 +17,16 @@ struct SpendStatsView: View {
     init(
         viewModel: LedgerViewModel,
         settingsViewModel: SettingsViewModel,
-        // 只给快照覆盖冰箱分支用。业务调用走默认值，不要当成产品切换入口。
+        // 只给快照覆盖冰箱分支 / 月度预算卡用。业务调用走默认值，不要当成产品切换入口。
         initialSection: StatsSection = .spending,
+        initialPeriod: StatsPeriod = .week,
         now: Date = .now
     ) {
         self.viewModel = viewModel
         self.settingsViewModel = settingsViewModel
         self.now = now
         _section = State(initialValue: initialSection)
+        _period = State(initialValue: initialPeriod)
     }
 
     enum StatsPeriod: String, CaseIterable {
@@ -290,9 +292,23 @@ struct SpendStatsView: View {
            let budgetMinor = settingsViewModel.monthlyBudgetMinor(for: selectedCurrency),
            budgetMinor > 0 {
             let spent = currentSpendMinor
-            let ratio = min(Double(spent) / Double(budgetMinor), 1)
+            let spentRatio = min(Double(spent) / Double(budgetMinor), 1)
             let over = spent > budgetMinor
             let remaining = budgetMinor - spent
+            let forecast = MonthlyBudgetRecurringForecast.make(
+                bills: viewModel.recurringBills,
+                pendingEntries: viewModel.pendingRecurringAmountEntries,
+                currency: selectedCurrency,
+                now: now,
+                calendar: .current
+            )
+            let upcomingRatio = Double(forecast.upcomingFixedMinor) / Double(budgetMinor)
+            let willOver = !over && forecast.projectedOverMinor(spentMinor: spent, budgetMinor: budgetMinor) > 0
+            let forecastLine = forecast.forecastMessage(
+                spentMinor: spent,
+                budgetMinor: budgetMinor,
+                currency: selectedCurrency
+            )
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("本月预算")
@@ -304,13 +320,28 @@ struct SpendStatsView: View {
                         .monospacedDigit()
                 }
                 GeometryReader { proxy in
-                    Capsule()
-                        .fill(AppTheme.chipTint)
-                        .overlay(alignment: .leading) {
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(AppTheme.chipTint)
+                        // 浅色层是「还没发生」。预计会超时改用超支红的浅色铺满剩余，
+                        // 末端再加一条实心红帽——条截在 100%，但颜色和端点都在说
+                        // 「这里装不下」，具体超多少交给下面那句「预计超支」。
+                        if !over, forecast.upcomingFixedMinor > 0 {
                             Capsule()
-                                .fill(over ? AppTheme.negative : AppTheme.primary)
-                                .frame(width: proxy.size.width * ratio)
+                                .fill(willOver ? AppTheme.negative.opacity(0.32) : AppTheme.primary.opacity(0.28))
+                                .frame(width: proxy.size.width * min(spentRatio + upcomingRatio, 1))
                         }
+                        Capsule()
+                            .fill(over ? AppTheme.negative : AppTheme.primary)
+                            .frame(width: proxy.size.width * spentRatio)
+                    }
+                    .overlay(alignment: .trailing) {
+                        if willOver {
+                            Capsule()
+                                .fill(AppTheme.negative)
+                                .frame(width: 3)
+                        }
+                    }
                 }
                 .frame(height: 8)
                 HStack {
@@ -322,8 +353,20 @@ struct SpendStatsView: View {
                          ? "超支 \(Money(minorUnits: spent - budgetMinor, currency: selectedCurrency).displayString)"
                          : "结余 \(Money(minorUnits: remaining, currency: selectedCurrency).displayString)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(over ? AppTheme.negative : AppTheme.primary)
+                        .foregroundStyle(over ? AppTheme.negative : (willOver ? AppTheme.muted : AppTheme.primary))
                         .monospacedDigit()
+                }
+                if let forecastLine {
+                    Text(forecastLine.text)
+                        .font(forecastLine.isWarning ? .caption.weight(.semibold) : .caption)
+                        .foregroundStyle(forecastLine.isWarning ? AppTheme.negative : AppTheme.muted)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if forecast.pendingFloatingCount > 0 {
+                    Text("\(forecast.pendingFloatingCount) 笔待填")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.muted)
                 }
             }
             .appCard(cornerRadius: 24, padding: 22)

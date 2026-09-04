@@ -301,6 +301,32 @@ final class UISnapshotHarnessTests: XCTestCase {
                     now: now
                 )
             ), height: 3000),
+            // 月度预算卡：周视图 + 没设预算时整张卡不出现，以前的 stats 图从未渲过它。
+            // 三种状态分开拍。主场景是「实际未超、预计会超」——$1680+$1850 对 $2000。
+            Screen(name: "stats-budget", content: AnyView(
+                SpendStatsView(
+                    viewModel: demoBudgetLedgerViewModel(),
+                    settingsViewModel: snapshotSettings(usdBudgetMinor: 200_000),
+                    initialPeriod: .month,
+                    now: now
+                )
+            ), height: 2000),
+            Screen(name: "stats-budget-ok", content: AnyView(
+                SpendStatsView(
+                    viewModel: demoBudgetLedgerViewModel(),
+                    settingsViewModel: snapshotSettings(usdBudgetMinor: 400_000),
+                    initialPeriod: .month,
+                    now: now
+                )
+            ), height: 2000),
+            Screen(name: "stats-budget-over", content: AnyView(
+                SpendStatsView(
+                    viewModel: demoBudgetLedgerViewModel(),
+                    settingsViewModel: snapshotSettings(usdBudgetMinor: 120_000),
+                    initialPeriod: .month,
+                    now: now
+                )
+            ), height: 2000),
             // 高画布：无障碍字号下光是标题加小票卡片就撑满一屏，项目行全在折线以下，
             // 只截首屏根本看不到要查的那几行。
             Screen(name: "review", content: AnyView(
@@ -870,5 +896,131 @@ final class UISnapshotHarnessTests: XCTestCase {
             defaultParticipants: [me, alex],
             history: SplitHistory(receipts: receipts, items: items, shares: shares)
         )
+    }
+
+    /// 本月已花 $1,680，房租 15 号还有 $1,850 没发生，水电 1 号待填。
+    /// 预算卡的「接近上限 / 已超支」共用这本账，只换预算数字。
+    private static func demoBudgetLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let groceryId = UUID(uuidString: "00000000-0000-0000-0000-0000000000D1")!
+        let diningId = UUID(uuidString: "00000000-0000-0000-0000-0000000000D2")!
+        let groceryItemId = UUID(uuidString: "00000000-0000-0000-0000-0000000000D3")!
+        let diningItemId = UUID(uuidString: "00000000-0000-0000-0000-0000000000D4")!
+        let rentId = UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!
+        let waterId = UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!
+        let sep1 = pacificNoon(2026, 9, 1)
+        let sep2 = pacificNoon(2026, 9, 2)
+
+        func receipt(
+            id: UUID,
+            merchant: String,
+            date: Date,
+            amountMinor: Int,
+            category: ReceiptCategory
+        ) -> Receipt {
+            Receipt(
+                id: id,
+                merchantName: merchant,
+                date: date,
+                currency: .usd,
+                payerPersonId: me.id,
+                source: .photo,
+                rawTotalMinor: amountMinor,
+                taxMinor: 0,
+                tipMinor: 0,
+                discountMinor: 0,
+                rawOCRLayout: nil,
+                createdAt: date,
+                updatedAt: date,
+                category: category
+            )
+        }
+
+        func template(
+            id: UUID,
+            name: String,
+            amountMinor: Int?,
+            anchorDay: Int,
+            lastGenerated: Date
+        ) -> RecurringBill {
+            RecurringBill(
+                id: id,
+                displayName: name,
+                currency: .usd,
+                payerPersonId: me.id,
+                category: .home,
+                amountMinor: amountMinor,
+                schedule: .monthly(every: 1, anchorDay: anchorDay),
+                startDate: pacificNoon(2026, 1, anchorDay),
+                endDate: nil,
+                isPaused: false,
+                lastGeneratedOccurrence: lastGenerated,
+                note: nil,
+                createdAt: pacificNoon(2026, 1, 1)
+            )
+        }
+
+        let groceryItem = ReceiptItem(
+            id: groceryItemId, receiptId: groceryId, name: "本月采购",
+            quantity: 1, amountMinor: 120_000, sourceLineReference: "GROCERIES"
+        )
+        let diningItem = ReceiptItem(
+            id: diningItemId, receiptId: diningId, name: "越南粉",
+            quantity: 1, amountMinor: 48_000, sourceLineReference: "PHO"
+        )
+        let ledger = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:])
+        var snapshot = ledger.currentSnapshot
+        snapshot.receipts = [
+            receipt(id: groceryId, merchant: "99 Ranch Market #208", date: sep2, amountMinor: 120_000, category: .groceries),
+            receipt(id: diningId, merchant: "Pho 99", date: sep1, amountMinor: 48_000, category: .dining),
+        ]
+        snapshot.receiptItems = [groceryItem, diningItem]
+        snapshot.itemShares = [
+            ItemShare(id: UUID(), receiptItemId: groceryItemId, personId: me.id, amountMinor: 120_000, isManualOverride: false),
+            ItemShare(id: UUID(), receiptItemId: diningItemId, personId: me.id, amountMinor: 48_000, isManualOverride: false),
+        ]
+        snapshot.recurringBills = [
+            template(id: rentId, name: "房租", amountMinor: 185_000, anchorDay: 15, lastGenerated: pacificNoon(2026, 8, 15)),
+            template(id: waterId, name: "水电", amountMinor: nil, anchorDay: 1, lastGenerated: sep1),
+        ]
+        snapshot.pendingRecurringAmountEntries = [
+            PendingRecurringAmountEntry(
+                id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!,
+                billId: waterId,
+                occurrence: sep1
+            )
+        ]
+        ledger.replaceLedger(with: snapshot)
+        return ledger
+    }
+
+    private static func snapshotSettings(usdBudgetMinor: Int) -> SettingsViewModel {
+        SettingsViewModel(settingsStore: SnapshotSettingsStore(budgets: [.usd: usdBudgetMinor]))
+    }
+}
+
+/// 快照专用。不能走 `UserDefaults`，否则会把预算写进这台机器的真实设置。
+private final class SnapshotSettingsStore: AppSettingsStoring {
+    private var budgets: [Currency: Int]
+
+    init(budgets: [Currency: Int]) {
+        self.budgets = budgets
+    }
+
+    func loadDefaultCurrency() -> Currency { .usd }
+    func saveDefaultCurrency(_ currency: Currency) {}
+    func loadDefaultPayerId() -> UUID? { nil }
+    func saveDefaultPayerId(_ personId: UUID?) {}
+
+    func loadMonthlyBudgetMinor(for currency: Currency) -> Int? {
+        budgets[currency]
+    }
+
+    func saveMonthlyBudgetMinor(_ minorUnits: Int?, for currency: Currency) {
+        if let minorUnits, minorUnits > 0 {
+            budgets[currency] = minorUnits
+        } else {
+            budgets[currency] = nil
+        }
     }
 }

@@ -15,6 +15,8 @@
 		B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000105 /* SettingsView.swift */; };
 		B1B2C3D4E5F6000000000290 /* PantryProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000190 /* PantryProfileView.swift */; };
 		B1B2C3D4E5F600000000029C /* RecurringBillMaterializer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019C /* RecurringBillMaterializer.swift */; };
+		B1B2C3D4E5F60000000002A0 /* MonthlyBudgetRecurringForecast.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001A0 /* MonthlyBudgetRecurringForecast.swift */; };
+		B1B2C3D4E5F60000000002A1 /* MonthlyBudgetRecurringForecastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001A1 /* MonthlyBudgetRecurringForecastTests.swift */; };
 		B1B2C3D4E5F600000000029D /* RecurringBillsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019D /* RecurringBillsView.swift */; };
 		B1B2C3D4E5F600000000029E /* PendingRecurringAmountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019E /* PendingRecurringAmountsView.swift */; };
 		B1B2C3D4E5F600000000029F /* RecurringBillLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000019F /* RecurringBillLedgerTests.swift */; };
@@ -95,6 +97,8 @@
 		A1B2C3D4E5F6000000000105 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000190 /* PantryProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PantryProfileView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000019C /* RecurringBillMaterializer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringBillMaterializer.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60000000001A0 /* MonthlyBudgetRecurringForecast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonthlyBudgetRecurringForecast.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60000000001A1 /* MonthlyBudgetRecurringForecastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonthlyBudgetRecurringForecastTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000019D /* RecurringBillsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringBillsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000019E /* PendingRecurringAmountsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingRecurringAmountsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000019F /* RecurringBillLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringBillLedgerTests.swift; sourceTree = "<group>"; };
@@ -308,6 +312,7 @@
 				A1B2C3D4E5F6000000000131 /* LedgerExcelExporterTests.swift */,
 				A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */,
 				A1B2C3D4E5F600000000019F /* RecurringBillLedgerTests.swift */,
+				A1B2C3D4E5F60000000001A1 /* MonthlyBudgetRecurringForecastTests.swift */,
 			);
 			path = ReceiptSplitterAppTests;
 			sourceTree = "<group>";
@@ -370,6 +375,7 @@
 				A1B2C3D4E5F600000000019A /* ReceiptCategoryClassifier.swift */,
 				A1B2C3D4E5F6000000000137 /* DeepSeekConnectionTester.swift */,
 				A1B2C3D4E5F600000000019C /* RecurringBillMaterializer.swift */,
+				A1B2C3D4E5F60000000001A0 /* MonthlyBudgetRecurringForecast.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -619,6 +625,7 @@
 				B1B2C3D4E5F6000000000205 /* SettingsView.swift in Sources */,
 				B1B2C3D4E5F6000000000290 /* PantryProfileView.swift in Sources */,
 				B1B2C3D4E5F600000000029C /* RecurringBillMaterializer.swift in Sources */,
+				B1B2C3D4E5F60000000002A0 /* MonthlyBudgetRecurringForecast.swift in Sources */,
 				B1B2C3D4E5F600000000029D /* RecurringBillsView.swift in Sources */,
 				B1B2C3D4E5F600000000029E /* PendingRecurringAmountsView.swift in Sources */,
 				B1B2C3D4E5F6000000000221 /* ReceiptReviewViewModel.swift in Sources */,
@@ -651,6 +658,7 @@
 				B1B2C3D4E5F6000000000231 /* LedgerExcelExporterTests.swift in Sources */,
 				B1B2C3D4E5F6000000000236 /* ReceiptItemTranslatorTests.swift in Sources */,
 				B1B2C3D4E5F600000000029F /* RecurringBillLedgerTests.swift in Sources */,
+				B1B2C3D4E5F60000000002A1 /* MonthlyBudgetRecurringForecastTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
