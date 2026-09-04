@@ -445,7 +445,7 @@ struct StockOutcomePanel: View {
                     .font(.headline)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(batch.purchasedAt.formatted(.dateTime.month(.abbreviated).day()) + " 买的")
+                    Text(AppDateFormat.monthDay(batch.purchasedAt) + " 买的")
                     if let grams = batch.grams {
                         Text("·")
                         Text("\(NSDecimalNumber(decimal: grams).doubleValue.formatted(.number.precision(.fractionLength(0)))) g")
@@ -490,6 +490,7 @@ struct StockOutcomePanel: View {
                        displayedComponents: .date)
                 .labelsHidden()
                 .datePickerStyle(.compact)
+                .environment(\.locale, AppDateFormat.locale)
         }
     }
 

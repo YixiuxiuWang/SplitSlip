@@ -250,9 +250,11 @@ struct RecurringBillEditorView: View {
                     Stepper("每 \(every) 个月", value: $every, in: 1...24)
                     Stepper("每月 \(anchorDay) 日", value: $anchorDay, in: 1...31)
                     DatePicker("起始日", selection: $startDate, displayedComponents: .date)
+                        .environment(\.locale, AppDateFormat.locale)
                     Toggle("有结束日", isOn: $hasEndDate)
                     if hasEndDate {
                         DatePicker("结束日", selection: $endDate, displayedComponents: .date)
+                            .environment(\.locale, AppDateFormat.locale)
                     }
                     Toggle("暂停", isOn: $isPaused)
                 }

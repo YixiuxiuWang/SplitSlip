@@ -176,6 +176,12 @@ final class UISnapshotHarnessTests: XCTestCase {
                 RecordView(ledgerViewModel: demoProteinLedgerViewModel(),
                            defaultCurrency: .usd, onReceiptSaved: {})
             )),
+            // 录入页底部三样同时在：待填定期账单、空草稿卡、「刚记的」。
+            // record / record-recent 的 demo 都没有 pending 条目，那一行从未进过图。
+            Screen(name: "record-pending-recurring", content: AnyView(
+                RecordView(ledgerViewModel: demoRecordPendingRecurringLedgerViewModel(),
+                           defaultCurrency: .usd, onReceiptSaved: {})
+            ), height: 1600),
             Screen(name: "ledger", content: AnyView(LedgerView(viewModel: ledger))),
             // 净额为负：英雄卡走另一条配色分支（浅玫瑰），跟正数那条是两套颜色，
             // 只渲正数等于只测了一半。
@@ -473,6 +479,66 @@ final class UISnapshotHarnessTests: XCTestCase {
                 )
             ]
         ))
+        return ledger
+    }
+
+    /// 录入页底部三样同屏：浮动待填 + 空草稿 + 刚记的小票。
+    /// 待填日期走调度器当地正午，跟 `demoRecurringPendingLedgerViewModel` 同一套。
+    private static func demoRecordPendingRecurringLedgerViewModel() -> LedgerViewModel {
+        let ledger = demoProteinLedgerViewModel()
+        let me = ledger.selfPerson
+        let waterId = UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!
+        let netId = UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!
+        let calendar = pacificCalendar
+        let horizon = pacificNoon(2025, 2, 15)
+
+        func floating(_ id: UUID, name: String, startDate: Date) -> RecurringBill {
+            RecurringBill(
+                id: id,
+                displayName: name,
+                currency: .usd,
+                payerPersonId: me.id,
+                category: .home,
+                amountMinor: nil,
+                schedule: .monthly(every: 1, anchorDay: 15),
+                startDate: startDate,
+                endDate: nil,
+                isPaused: false,
+                lastGeneratedOccurrence: nil,
+                note: nil,
+                createdAt: startDate
+            )
+        }
+
+        let water = floating(waterId, name: "水电", startDate: pacificNoon(2025, 1, 15))
+        let net = floating(netId, name: "网费", startDate: pacificNoon(2025, 2, 15))
+        let waterOccurrence = RecurringBillScheduler.occurrences(
+            of: water, upTo: horizon, calendar: calendar
+        ).first!
+        let netOccurrence = RecurringBillScheduler.occurrences(
+            of: net, upTo: horizon, calendar: calendar
+        ).first!
+
+        var storedWater = water
+        storedWater.lastGeneratedOccurrence = waterOccurrence
+        var storedNet = net
+        storedNet.lastGeneratedOccurrence = netOccurrence
+
+        var snapshot = ledger.currentSnapshot
+        snapshot.recurringBills = [storedWater, storedNet]
+        snapshot.pendingRecurringAmountEntries = [
+            PendingRecurringAmountEntry(
+                id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!,
+                billId: waterId,
+                occurrence: waterOccurrence
+            ),
+            PendingRecurringAmountEntry(
+                id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C2")!,
+                billId: netId,
+                occurrence: netOccurrence
+            )
+        ]
+        ledger.replaceLedger(with: snapshot)
         return ledger
     }
 

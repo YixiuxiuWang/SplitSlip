@@ -105,17 +105,34 @@ enum AmountFormatter {
 /// 时区跟账本页不同：收据日期按 UTC 午夜存，那边必须用 UTC；定期账单的
 /// occurrence 是当地正午，要用当前时区才能对上「每月 15 日」。
 enum AppDateFormat {
+    static let locale = Locale(identifier: "zh_Hans_US")
+
     static func civilDay(_ date: Date) -> String {
         localMedium.string(from: date)
+    }
+
+    /// 只有月日，不带年。结局浮层「8月28日 买的」这种 caption 用——
+    /// `civilDay` 的 medium 会带上年份，挤在副标题里太长。
+    static func monthDay(_ date: Date) -> String {
+        localMonthDay.string(from: date)
     }
 
     private static let localMedium: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "zh_Hans_US")
+        formatter.locale = locale
         formatter.timeZone = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private static let localMonthDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = locale
+        formatter.timeZone = .current
+        formatter.dateFormat = "M月d日"
         return formatter
     }()
 }
