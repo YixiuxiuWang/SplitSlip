@@ -14,10 +14,23 @@ struct FridgeView: View {
     /// 库存状态、时间轴「今天」、蛋白质周窗的基准。产品走真实现在。
     var now: Date = .now
 
-    @State private var includeNonPerishable = false
+    @State private var includeNonPerishable: Bool
     @State private var editingBatch: PantryStockBatch?
     @State private var estimationState: EstimationState = .idle
     @ScaledMetric(relativeTo: .caption) private var trendChartHeight: CGFloat = 152
+
+    init(
+        viewModel: LedgerViewModel,
+        now: Date = .now,
+        // 只给快照覆盖「说不准」那一组用。产品默认关着，米面不进冰箱。
+        initialIncludeNonPerishable: Bool = false
+    ) {
+        self.viewModel = viewModel
+        self.now = now
+        _includeNonPerishable = State(initialValue: initialIncludeNonPerishable)
+        _editingBatch = State(initialValue: nil)
+        _estimationState = State(initialValue: .idle)
+    }
 
     enum EstimationState: Equatable {
         case idle
@@ -26,7 +39,7 @@ struct FridgeView: View {
         case failed(String)
     }
 
-    /// 四张卡各自的身份色。**都搭在主题绿上，不是取代它**——
+    /// 各卡的身份色。**都搭在主题绿上，不是取代它**——
     /// 页面底色、控件、标签栏仍然是那身绿，各卡的色只落在头部图标和主数字上。
     /// 取值全部来自既有调色板。
     private static let stockTint = Color(hex: AppTheme.selfHex)      // 青绿：生鲜
@@ -65,9 +78,10 @@ struct FridgeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             summaryCard.cardEntrance(0)
-            timelineCard.cardEntrance(1)
-            proteinCard.cardEntrance(2)
-            nutritionCard.cardEntrance(3)
+            urgencyCard.cardEntrance(1)
+            timelineCard.cardEntrance(2)
+            proteinCard.cardEntrance(3)
+            nutritionCard.cardEntrance(4)
         }
         // 用 fullScreenCover + 透明背景托浮层：这样虚化层能盖满整屏（含标签栏），
         // 卡片自己居中浮着。换成 .sheet 就只能贴在底边，且盖不住标签栏。
@@ -141,6 +155,36 @@ struct FridgeView: View {
             Toggle("连米面调料一起看", isOn: $includeNonPerishable)
                 .font(.footnote)
                 .tint(AppTheme.primary)
+        }
+        .appCard(cornerRadius: 24, padding: 22)
+    }
+
+    // MARK: - 紧迫度列表
+
+    private var urgencyCard: some View {
+        let sections = FridgeUrgency.sections(
+            from: FridgeUrgency.rows(from: batches, now: now, calendar: .current)
+        )
+        return VStack(alignment: .leading, spacing: 14) {
+            CardHeader(icon: "fork.knife", title: "该吃什么", tint: Self.timelineTint) {
+                Text("剩余是算出来的")
+                    .font(.supporting)
+                    .foregroundStyle(AppTheme.muted)
+            }
+
+            if sections.isEmpty {
+                Text(batches.isEmpty
+                     ? (includeNonPerishable
+                        ? "还没有采购记录。"
+                        : "最近没买过生鲜。米面调料几乎不会坏，默认不列在这儿——想看就打开上面的开关。")
+                     : "冰箱是空的——买的东西按推算都吃完了。")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+            } else {
+                FridgeUrgencyList(sections: sections) { batch in
+                    editingBatch = batch
+                }
+            }
         }
         .appCard(cornerRadius: 24, padding: 22)
     }

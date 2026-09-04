@@ -67,7 +67,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                         size: size,
                         style: testCase.style,
                         contentSize: testCase.type
-                    ) else {
+                    ).image else {
                         print("⚠️ 渲染失败：\(screen.name)-\(testCase.name)")
                         return
                     }
@@ -79,6 +79,35 @@ final class UISnapshotHarnessTests: XCTestCase {
         print("UI snapshots written to \(outputDirectory.path)")
     }
 
+    /// 快照默认 skip。上一轮把 `fridge` 画布加到 2800pt，@3x 变成 8400px，
+    /// 超过 Metal 常见 8192 纹理边，`drawHierarchy` 报 Render server error，
+    /// 真渲快照会崩；日常测试抓不到。这里不写文件，只渲 light，并禁止走 fallback。
+    func testFridgeSnapshotScreensRenderWithoutCrashing() throws {
+        let screens = Self.screens().filter { $0.name == "fridge" || $0.name == "fridge-urgency" }
+        XCTAssertEqual(screens.map(\.name).sorted(), ["fridge", "fridge-urgency"])
+        for screen in screens {
+            let height = screen.height ?? Self.iPhone15.height
+            XCTAssertLessThanOrEqual(
+                height * 3, 8192,
+                "\(screen.name) 高 \(Int(height))pt @3x 会超过渲染纹理上限，drawHierarchy 必失败"
+            )
+            autoreleasepool {
+                let size = CGSize(width: Self.iPhone15.width, height: height)
+                let capture = Self.snapshot(
+                    screen.content,
+                    size: size,
+                    style: .light,
+                    contentSize: .large
+                )
+                XCTAssertNotNil(capture.image, "\(screen.name)-light 渲染失败")
+                XCTAssertFalse(
+                    capture.usedFallback,
+                    "\(screen.name) 只能靠 layer.render 兜底——画布太高或层树太重，真快照会崩"
+                )
+            }
+        }
+    }
+
     /// 用真实 `UIWindow` 承载再截图：`ImageRenderer` 遇到 `NavigationStack` 会
     /// 直接崩（"No interface idiom was found"），而且拿不到真实安全区。
     private static func snapshot(
@@ -86,7 +115,7 @@ final class UISnapshotHarnessTests: XCTestCase {
         size: CGSize,
         style: UIUserInterfaceStyle,
         contentSize: UIContentSizeCategory
-    ) -> UIImage? {
+    ) -> (image: UIImage?, usedFallback: Bool) {
         let host = UIHostingController(rootView: view.appRootEnvironment())
         // 必须挂到宿主 App 真实的 UIWindowScene 上：脱离 scene 的窗口
         // `drawHierarchy` 只会画出一片空白。
@@ -113,11 +142,14 @@ final class UISnapshotHarnessTests: XCTestCase {
         // drawHierarchy 在某些环境下仍会给空白图；退回图层渲染（少了材质模糊，
         // 但布局是准的）。
         if isBlank(drawn) {
-            return renderer.image { context in
-                window.layer.render(in: context.cgContext)
-            }
+            return (
+                renderer.image { context in
+                    window.layer.render(in: context.cgContext)
+                },
+                true
+            )
         }
-        return drawn
+        return (drawn, false)
     }
 
     /// 采样几个点判断是不是整张同色（即渲染失败）。
@@ -262,11 +294,30 @@ final class UISnapshotHarnessTests: XCTestCase {
             ), height: 1000),
             // 冰箱甘特时间轴。手点不到这个状态（要好几周采购记录），
             // 而且它是横向滚动画布 + 网格，布局最容易出岔子，必须能单独渲。
+            //
+            // 画布高度有硬上限：快照机是 iPhone 15/16 Pro，@3x。2800pt → 8400px，
+            // 超过 Metal 常见 8192 纹理边，`drawHierarchy` 报 Render server error，
+            // 真快照会崩。2200pt → 6600px 是已经渲过的安全值。新列表叠在时间轴
+            // 上面，2200 里两张都在；不够看蛋白质卡就裁，别再加高。
             Screen(name: "fridge", content: AnyView(
                 ScrollView {
                     FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
+                }
+                .appScreenBackground()
+            ), height: 2200),
+            // 紧迫度列表：四个分组必须同时在图上。现有 fridge 用例是八周蛋白质账本，
+            // 「该吃了」会堆成一长串，还早 / 说不准被挤到折线以下。
+            Screen(name: "fridge-urgency", content: AnyView(
+                ScrollView {
+                    FridgeView(
+                        viewModel: demoUrgencyLedgerViewModel(),
+                        now: now,
+                        initialIncludeNonPerishable: true
+                    )
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
                 }
                 .appScreenBackground()
             ), height: 2200),
@@ -717,6 +768,52 @@ final class UISnapshotHarnessTests: XCTestCase {
         profile("BEEF BANANA SHANK", "牛香蕉腱", protein: 21.6)
         // 菠菜和米故意不填——好让覆盖率不是 100%，看看那行提示长什么样。
         return ledger
+    }
+
+    /// 紧迫度列表专用：四个分组同时有行。
+    /// now = 2026-09-03。每样只买够算出分组的次数，避免蛋白质那套八周账本
+    /// 把「该吃了」堆成一长串、把另外三组挤出画面。
+    private static func demoUrgencyLedgerViewModel() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        var receipts: [Receipt] = []
+        var items: [ReceiptItem] = []
+        func add(daysOffset: Int, lines: [(String, String, Int)]) {
+            let date = snapshotDate(daysOffset: daysOffset)
+            let id = UUID()
+            receipts.append(Receipt(
+                id: id, merchantName: "99 Ranch Market #208", date: date,
+                currency: .usd, payerPersonId: me.id, source: .photo,
+                rawTotalMinor: lines.reduce(0) { $0 + $1.2 }, taxMinor: 0, tipMinor: 0,
+                discountMinor: 0, rawOCRLayout: nil, createdAt: date, updatedAt: date,
+                category: .groceries
+            ))
+            for (name, sourceLine, amount) in lines {
+                items.append(ReceiptItem(
+                    id: UUID(), receiptId: id, name: name, quantity: 1,
+                    amountMinor: amount, sourceLineReference: sourceLine
+                ))
+            }
+        }
+        // 菠菜 Aug 28，保质期 5 天 → 超了 1 天（该吃了，标「估」）
+        add(daysOffset: -6, lines: [("菠菜", "SPINACH 1.29", 129)])
+        // 牛奶 Aug 29 + Sep 1，间隔 3 天短于保质期 7 → 复购节奏，不标「估」
+        add(daysOffset: -5, lines: [("牛奶", "MILK 1 GAL", 399)])
+        add(daysOffset: -2, lines: [
+            ("鸡胸肉", "KS CHKN BRST", 1299), // Sep 1，保质期 3 天 → 还能放 1 天
+            ("牛奶", "MILK 1 GAL", 429),
+        ])
+        add(daysOffset: -3, lines: [
+            ("鸡蛋", "EGGS DOZEN", 599),     // Aug 31，保质期 28 天 → 还早
+            ("大米", "RICE 5 LB", 1499),     // 非生鲜、只买一次 → 说不准
+        ])
+        let shares = items.map {
+            ItemShare(id: UUID(), receiptItemId: $0.id, personId: me.id,
+                      amountMinor: $0.amountMinor, isManualOverride: false)
+        }
+        return LedgerViewModel(
+            selfPerson: me, people: [], initialBalances: [:],
+            receipts: receipts, receiptItems: items, itemShares: shares
+        )
     }
 
     /// 我欠别人更多的账本，专供英雄卡负数配色。
