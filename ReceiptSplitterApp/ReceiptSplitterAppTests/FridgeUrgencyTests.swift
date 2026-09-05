@@ -270,9 +270,53 @@ final class FridgeUrgencyTests: XCTestCase {
         let now = date(2026, 9, 3)
         let ledger = proteinStyleLedger(now: now)
         let batches = ledger.pantryStockBatches(asOf: now)
-        let computed = FridgeUrgency.rows(from: batches, now: now, calendar: pacificCalendar)
-        XCTAssertGreaterThan(computed.count, 8, "八周生鲜应产生一长串该吃了，这才是旧 fridge 快照的数据量")
-        XCTAssertFalse(computed.contains { !$0.progress.isFinite || $0.progress < 0 || $0.progress > 1 })
+        let listing = FridgeUrgency.listing(from: batches, now: now, calendar: pacificCalendar)
+        XCTAssertFalse(listing.rows.filter { $0.group == .overdue }.isEmpty, "近 7 天超期还应留在该吃了")
+        XCTAssertGreaterThan(listing.olderOverdueCount, 0, "八周账本必须把更早的超期从该吃了里拆出去")
+        XCTAssertGreaterThan(
+            listing.rows.count + listing.olderOverdueCount,
+            8,
+            "八周生鲜总量仍大，只是该吃了被截过"
+        )
+        XCTAssertFalse(listing.rows.contains { $0.group == .overdue && -$0.remainingDays > FridgeUrgency.recentOverdueDays })
+        XCTAssertFalse(listing.rows.contains { !$0.progress.isFinite || $0.progress < 0 || $0.progress > 1 })
+    }
+
+    func testOverdueOlderThanAWeekLeavesTheEatNowList() {
+        let now = date(2026, 9, 3)
+        let justInside = batch(
+            name: "牛奶",
+            purchasedAt: date(2026, 8, 24),
+            projectedFinishAt: date(2026, 8, 27),
+            source: .repurchaseCycle,
+            state: .presumedFinished
+        )
+        let justOutside = batch(
+            name: "菠菜",
+            purchasedAt: date(2026, 8, 23),
+            projectedFinishAt: date(2026, 8, 26),
+            source: .shelfLife,
+            state: .presumedFinished
+        )
+        let listing = FridgeUrgency.listing(from: [justInside, justOutside], now: now, calendar: pacificCalendar)
+        XCTAssertEqual(listing.rows.map(\.batch.displayName), ["牛奶"])
+        XCTAssertEqual(listing.rows.first?.decisionCaption, "超了 7 天")
+        XCTAssertEqual(listing.olderOverdueCount, 1)
+    }
+
+    func testOlderOverdueHintWhenEatNowGroupWouldOtherwiseBeEmpty() {
+        let now = date(2026, 9, 3)
+        let ancient = batch(
+            name: "菠菜",
+            purchasedAt: date(2026, 8, 1),
+            projectedFinishAt: date(2026, 8, 6),
+            source: .shelfLife,
+            state: .presumedFinished
+        )
+        let listing = FridgeUrgency.listing(from: [ancient], now: now, calendar: pacificCalendar)
+        XCTAssertTrue(listing.rows.isEmpty)
+        XCTAssertEqual(listing.olderOverdueCount, 1)
+        XCTAssertEqual(listing.olderOverdueHint, "另有 1 样更早的 · 用上面一次确认")
     }
 
     /// 跟快照 `fridge` 同一套八周买菜账本。

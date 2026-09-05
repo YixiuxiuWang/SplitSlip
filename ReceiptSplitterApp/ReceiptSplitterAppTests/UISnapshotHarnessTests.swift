@@ -83,8 +83,13 @@ final class UISnapshotHarnessTests: XCTestCase {
     /// 超过 Metal 常见 8192 纹理边，`drawHierarchy` 报 Render server error，
     /// 真渲快照会崩；日常测试抓不到。这里不写文件，只渲 light，并禁止走 fallback。
     func testFridgeSnapshotScreensRenderWithoutCrashing() throws {
-        let screens = Self.screens().filter { $0.name == "fridge" || $0.name == "fridge-urgency" }
-        XCTAssertEqual(screens.map(\.name).sorted(), ["fridge", "fridge-urgency"])
+        let screens = Self.screens().filter {
+            $0.name == "fridge" || $0.name == "fridge-urgency" || $0.name == "fridge-urgency-weeks"
+        }
+        XCTAssertEqual(
+            screens.map(\.name).sorted(),
+            ["fridge", "fridge-urgency", "fridge-urgency-weeks"]
+        )
         for screen in screens {
             let height = screen.height ?? Self.iPhone15.height
             XCTAssertLessThanOrEqual(
@@ -292,13 +297,8 @@ final class UISnapshotHarnessTests: XCTestCase {
                     PendingRecurringAmountsView(ledgerViewModel: demoRecurringPendingLedgerViewModel())
                 }
             ), height: 1000),
-            // 冰箱甘特时间轴。手点不到这个状态（要好几周采购记录），
-            // 而且它是横向滚动画布 + 网格，布局最容易出岔子，必须能单独渲。
-            //
-            // 画布高度有硬上限：快照机是 iPhone 15/16 Pro，@3x。2800pt → 8400px，
-            // 超过 Metal 常见 8192 纹理边，`drawHierarchy` 报 Render server error，
-            // 真快照会崩。2200pt → 6600px 是已经渲过的安全值。新列表叠在时间轴
-            // 上面，2200 里两张都在；不够看蛋白质卡就裁，别再加高。
+            // 冰箱整页：八周蛋白质账本。手点不到这个状态。
+            // 画布保持 2200pt——@3x 不能再加高。
             Screen(name: "fridge", content: AnyView(
                 ScrollView {
                     FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
@@ -307,8 +307,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 紧迫度列表：四个分组必须同时在图上。现有 fridge 用例是八周蛋白质账本，
-            // 「该吃了」会堆成一长串，还早 / 说不准被挤到折线以下。
+            // 紧迫度四组齐全的小 demo，用来看分组色阶和「估」胶囊。
             Screen(name: "fridge-urgency", content: AnyView(
                 ScrollView {
                     FridgeView(
@@ -321,7 +320,17 @@ final class UISnapshotHarnessTests: XCTestCase {
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 结局浮层：压在时间轴上的卡片 + 背景虚化。两个用例分别是
+            // 同一套八周账本的紧迫度列表。小 demo 看起来整齐，真实形态是
+            // 「该吃了」被截到近 7 天 + 「另有 N 样更早的」。评审必须有这张。
+            Screen(name: "fridge-urgency-weeks", content: AnyView(
+                ScrollView {
+                    FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                }
+                .appScreenBackground()
+            ), height: 2200),
+            // 结局浮层：压在库存列表上的卡片 + 背景虚化。两个用例分别是
             // 「吃完了」（滑杆收着）和「扔了一些」（滑杆展开）。
             Screen(name: "outcome-panel", content: AnyView(
                 ZStack {

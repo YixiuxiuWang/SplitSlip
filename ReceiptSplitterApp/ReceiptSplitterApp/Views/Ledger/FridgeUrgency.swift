@@ -68,13 +68,31 @@ struct FridgeUrgencyRow: Identifiable, Equatable {
 enum FridgeUrgency {
     /// 「这两天」含今天和明天，跟组名对齐。第 3 天起算还早。
     static let soonRemainingDays = 2
+    /// 「该吃了」只留这一周内超期的。
+    ///
+    /// 7 天跟旧时间轴「刚结束的留着当参照」同一扇窗：本周忘了确认的还值得点开，
+    /// 31 天前的菠菜已经不是「该吃」，是没人去结的旧账，交给上面的批量确认。
+    /// 3 天会把一个长周末漏掉，14 天又会堆成墙。
+    static let recentOverdueDays = 7
 
-    static func rows(
+    struct Listing: Equatable {
+        var rows: [FridgeUrgencyRow]
+        var olderOverdueCount: Int
+
+        var olderOverdueHint: String? {
+            guard olderOverdueCount > 0 else { return nil }
+            return "另有 \(olderOverdueCount) 样更早的 · 用上面一次确认"
+        }
+    }
+
+    static func listing(
         from batches: [PantryStockBatch],
         now: Date,
         calendar: Calendar
-    ) -> [FridgeUrgencyRow] {
-        batches.compactMap { row(for: $0, now: now, calendar: calendar) }
+    ) -> Listing {
+        let all = batches.compactMap { row(for: $0, now: now, calendar: calendar) }
+        let older = all.filter { $0.group == .overdue && -$0.remainingDays > recentOverdueDays }
+        let rows = all.filter { $0.group != .overdue || -$0.remainingDays <= recentOverdueDays }
             .sorted {
                 if $0.group != $1.group { return $0.group < $1.group }
                 if $0.remainingDays != $1.remainingDays {
@@ -82,6 +100,15 @@ enum FridgeUrgency {
                 }
                 return $0.batch.displayName < $1.batch.displayName
             }
+        return Listing(rows: rows, olderOverdueCount: older.count)
+    }
+
+    static func rows(
+        from batches: [PantryStockBatch],
+        now: Date,
+        calendar: Calendar
+    ) -> [FridgeUrgencyRow] {
+        listing(from: batches, now: now, calendar: calendar).rows
     }
 
     static func sections(
@@ -166,11 +193,12 @@ enum FridgeUrgency {
 
 struct FridgeUrgencyList: View {
     let sections: [(group: FridgeUrgencyGroup, rows: [FridgeUrgencyRow])]
+    var olderOverdueCount: Int = 0
     let onOpen: (PantryStockBatch) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
-            ForEach(sections, id: \.group) { section in
+            ForEach(visibleSections, id: \.group) { section in
                 VStack(alignment: .leading, spacing: Space.sm) {
                     Text(section.group.title)
                         .font(.fieldLabel)
@@ -179,9 +207,31 @@ struct FridgeUrgencyList: View {
                     ForEach(section.rows) { row in
                         urgencyRow(row, group: section.group)
                     }
+                    if section.group == .overdue, let hint = olderHint {
+                        olderOverdueLine(hint)
+                    }
                 }
             }
         }
+    }
+
+    private var olderHint: String? {
+        FridgeUrgency.Listing(rows: [], olderOverdueCount: olderOverdueCount).olderOverdueHint
+    }
+
+    /// 更早的超期全被滤掉时，该吃了这组还是要在，否则「另有 N 样」没处挂。
+    private var visibleSections: [(group: FridgeUrgencyGroup, rows: [FridgeUrgencyRow])] {
+        if olderOverdueCount > 0, !sections.contains(where: { $0.group == .overdue }) {
+            return [(.overdue, [])] + sections
+        }
+        return sections
+    }
+
+    private func olderOverdueLine(_ hint: String) -> some View {
+        Text(hint)
+            .font(.caption)
+            .foregroundStyle(AppTheme.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func urgencyRow(_ row: FridgeUrgencyRow, group: FridgeUrgencyGroup) -> some View {
@@ -211,6 +261,7 @@ struct FridgeUrgencyList: View {
                     .layoutPriority(1)
 
                 urgencyBar(progress: row.progress, color: group.tint, visible: group != .unknown)
+                    .layoutPriority(-1)
             }
 
             Text(row.elapsedCaption)
@@ -241,6 +292,7 @@ struct FridgeUrgencyList: View {
                 }
             }
         }
-        .frame(width: 56, height: 7)
+        // 窄屏 / 超大字号时决策句优先完整显示，条子先让。
+        .frame(minWidth: 24, idealWidth: 56, maxWidth: 56, minHeight: 7, maxHeight: 7)
     }
 }

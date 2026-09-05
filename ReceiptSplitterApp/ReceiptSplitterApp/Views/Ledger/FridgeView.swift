@@ -11,7 +11,7 @@ import ReceiptSplitterCore
 /// 自己再套一层 ScrollView 会嵌套滚动，两套 chrome 打架。
 struct FridgeView: View {
     let viewModel: LedgerViewModel
-    /// 库存状态、时间轴「今天」、蛋白质周窗的基准。产品走真实现在。
+    /// 库存状态、「今天」、蛋白质周窗的基准。产品走真实现在。
     var now: Date = .now
 
     @State private var includeNonPerishable: Bool
@@ -50,11 +50,8 @@ struct FridgeView: View {
     private var batches: [PantryStockBatch] {
         viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable, asOf: now)
     }
+
     /// 时间轴上该出现的批次：还在冰箱里的，加上刚结束不久的那些。
-    ///
-    /// 之前是无脑取最近 12 批，结果一堆几周前就结束的批次占着行、
-    /// 条子却落在可视窗口之外——12 行里 9 行是空的，只剩左边一个名字。
-    /// 时间轴讲的是「现在冰箱里有什么」，早翻篇的东西是历史不是库存。
     private var timelineBatches: [PantryStockBatch] {
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
         return batches.filter { batch in
@@ -62,7 +59,6 @@ struct FridgeView: View {
             case .inFridge, .unknownCycle:
                 return true
             case .confirmed, .presumedFinished:
-                // 刚结束的留着当参照，看得出「上一批是什么时候没的」。
                 return (batch.finishAt ?? batch.purchasedAt) >= cutoff
             }
         }
@@ -162,9 +158,8 @@ struct FridgeView: View {
     // MARK: - 紧迫度列表
 
     private var urgencyCard: some View {
-        let sections = FridgeUrgency.sections(
-            from: FridgeUrgency.rows(from: batches, now: now, calendar: .current)
-        )
+        let listing = FridgeUrgency.listing(from: batches, now: now, calendar: .current)
+        let sections = FridgeUrgency.sections(from: listing.rows)
         return VStack(alignment: .leading, spacing: 14) {
             CardHeader(icon: "fork.knife", title: "该吃什么", tint: Self.timelineTint) {
                 Text("剩余是算出来的")
@@ -172,7 +167,7 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
 
-            if sections.isEmpty {
+            if sections.isEmpty, listing.olderOverdueCount == 0 {
                 Text(batches.isEmpty
                      ? (includeNonPerishable
                         ? "还没有采购记录。"
@@ -181,7 +176,10 @@ struct FridgeView: View {
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
             } else {
-                FridgeUrgencyList(sections: sections) { batch in
+                FridgeUrgencyList(
+                    sections: sections,
+                    olderOverdueCount: listing.olderOverdueCount
+                ) { batch in
                     editingBatch = batch
                 }
             }
