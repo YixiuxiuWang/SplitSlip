@@ -14,20 +14,16 @@ struct FridgeView: View {
     /// 库存状态、「今天」、蛋白质周窗的基准。产品走真实现在。
     var now: Date = .now
 
-    @State private var includeNonPerishable: Bool
     @State private var editingBatch: PantryStockBatch?
     @State private var estimationState: EstimationState = .idle
     @ScaledMetric(relativeTo: .caption) private var trendChartHeight: CGFloat = 152
 
     init(
         viewModel: LedgerViewModel,
-        now: Date = .now,
-        // 只给快照打开饮料/米面这些不会坏的类。产品默认关着。
-        initialIncludeNonPerishable: Bool = false
+        now: Date = .now
     ) {
         self.viewModel = viewModel
         self.now = now
-        _includeNonPerishable = State(initialValue: initialIncludeNonPerishable)
         _editingBatch = State(initialValue: nil)
         _estimationState = State(initialValue: .idle)
     }
@@ -48,7 +44,7 @@ struct FridgeView: View {
     private static let nutritionTint = Color(hex: AppTheme.benHex)   // 紫：模型算出来的
 
     private var batches: [PantryStockBatch] {
-        viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable, asOf: now)
+        viewModel.pantryStockBatches(includeNonPerishable: true, asOf: now)
     }
 
     /// 上次买菜的日子。已完成列表跟着这次入账重置，不跟「最近 N 天」硬切。
@@ -60,7 +56,15 @@ struct FridgeView: View {
     }
 
     private var presumed: [PantryStockBatch] {
-        batches.filter { $0.state == .presumedFinished }
+        batches.filter { batch in
+            batch.state == .presumedFinished
+                && PantryProfileResolver.isPerishable(
+                    name: batch.displayName,
+                    sourceLine: batch.key,
+                    looseKey: batch.key,
+                    profiles: viewModel.pantryProfiles
+                )
+        }
     }
     private var inFridge: [PantryStockBatch] {
         batches.filter { $0.state == .inFridge || $0.state == .unknownCycle }
@@ -142,21 +146,19 @@ struct FridgeView: View {
                 .buttonStyle(.plain)
             }
 
-            Toggle("连米面调料一起看", isOn: $includeNonPerishable)
-                .font(.footnote)
-                .tint(AppTheme.primary)
         }
         .appCard(cornerRadius: 24, padding: 22)
     }
 
-    // MARK: - 按类库存
+    // MARK: - 三段库存
 
     private var urgencyCard: some View {
         let listing = FridgeUrgency.listing(
             from: batches,
             now: now,
             calendar: .current,
-            lastGroceryReceiptAt: lastGroceryReceiptAt
+            lastGroceryReceiptAt: lastGroceryReceiptAt,
+            profiles: viewModel.pantryProfiles
         )
         let sections = FridgeUrgency.sections(from: listing.rows)
         return VStack(alignment: .leading, spacing: 14) {
@@ -168,9 +170,7 @@ struct FridgeView: View {
 
             if sections.isEmpty, listing.olderOverdueCount == 0, listing.olderCompletedCount == 0 {
                 Text(batches.isEmpty
-                     ? (includeNonPerishable
-                        ? "还没有采购记录。"
-                        : "最近没买过生鲜。米面调料几乎不会坏，默认不列在这儿——想看就打开上面的开关。")
+                     ? "还没有采购记录。"
                      : "冰箱是空的——买的东西按推算都吃完了。")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
@@ -178,10 +178,18 @@ struct FridgeView: View {
                 FridgeUrgencyList(
                     sections: sections,
                     olderOverdueCount: listing.olderOverdueCount,
-                    olderCompletedCount: listing.olderCompletedCount
-                ) { batch in
-                    editingBatch = batch
-                }
+                    olderCompletedCount: listing.olderCompletedCount,
+                    onMarkFinished: { viewModel.markPantryBatchFinished($0, at: now) },
+                    onMarkWasted: { editingBatch = $0 },
+                    onSetPerishable: { batch, perishable in
+                        viewModel.setPerishabilityOverride(
+                            looseKey: batch.key,
+                            displayName: batch.displayName,
+                            isPerishable: perishable
+                        )
+                    },
+                    onClear: { viewModel.clearPantryStockRecord(receiptItemId: $0.id) }
+                )
             }
         }
         .appCard(cornerRadius: 24, padding: 22)

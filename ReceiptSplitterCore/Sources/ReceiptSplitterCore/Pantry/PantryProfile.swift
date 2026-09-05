@@ -51,6 +51,8 @@ public struct PantryProfile: Codable, Identifiable, Hashable, Sendable {
     public var nutrition: PantryNutrition?
     /// 这些数是手填的还是模型估的。老档案（加这个字段之前存的）一律当手填。
     public var source: PantryProfileSource
+    /// 会不会坏的人工覆盖。`nil` 表示跟 `PantryShelfLife` 走，老档案也是这个默认。
+    public var isPerishableOverride: Bool?
     public var updatedAt: Date
 
     public init(
@@ -62,6 +64,7 @@ public struct PantryProfile: Codable, Identifiable, Hashable, Sendable {
         gramsPerMilliliter: Decimal? = nil,
         nutrition: PantryNutrition? = nil,
         source: PantryProfileSource = .manual,
+        isPerishableOverride: Bool? = nil,
         updatedAt: Date = Date()
     ) {
         self.id = id
@@ -72,14 +75,15 @@ public struct PantryProfile: Codable, Identifiable, Hashable, Sendable {
         self.gramsPerMilliliter = gramsPerMilliliter
         self.nutrition = nutrition
         self.source = source
+        self.isPerishableOverride = isPerishableOverride
         self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, strictKey, looseKey, displayName, unitGrams, gramsPerMilliliter, nutrition, source, updatedAt
+        case id, strictKey, looseKey, displayName, unitGrams, gramsPerMilliliter, nutrition, source, isPerishableOverride, updatedAt
     }
 
-    /// 宽容解码：加 `source` 之前存的档案没有这个键，那些都是用户手填的。
+    /// 宽容解码：加 `source` / `isPerishableOverride` 之前存的档案没有这些键。
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -90,6 +94,7 @@ public struct PantryProfile: Codable, Identifiable, Hashable, Sendable {
         gramsPerMilliliter = try? c.decodeIfPresent(Decimal.self, forKey: .gramsPerMilliliter)
         nutrition = try? c.decodeIfPresent(PantryNutrition.self, forKey: .nutrition)
         source = (try? c.decodeIfPresent(PantryProfileSource.self, forKey: .source)) ?? .manual
+        isPerishableOverride = try? c.decodeIfPresent(Bool.self, forKey: .isPerishableOverride)
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date()
     }
 }
@@ -144,6 +149,21 @@ public enum PantryProfileResolver {
     /// 单位重量只认严格键。
     public static func profile(for key: PantryItemKey, in profiles: [PantryProfile]) -> PantryProfile? {
         profiles.first { $0.strictKey == key.strict }
+    }
+
+    /// 会不会坏：档案覆盖优先，否则看保质期表有没有天数。
+    public static func isPerishable(
+        name: String,
+        sourceLine: String?,
+        looseKey: String,
+        profiles: [PantryProfile]
+    ) -> Bool {
+        if let override = profiles.first(where: {
+            $0.looseKey == looseKey && $0.isPerishableOverride != nil
+        })?.isPerishableOverride {
+            return override
+        }
+        return PantryShelfLife.days(name: name, sourceLine: sourceLine) != nil
     }
 
     // MARK: - 克数

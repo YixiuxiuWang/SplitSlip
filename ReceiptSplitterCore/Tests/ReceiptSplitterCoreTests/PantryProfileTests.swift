@@ -185,6 +185,37 @@ extension PantryProfileTests {
         XCTAssertEqual(gaps[0].missing, [.grams, .nutrition])
     }
 
+    func testMissingPerishabilityOverrideDecodesAsNilAndKeepsShelfLifeDefault() throws {
+        let old = """
+        {"id":"00000000-0000-0000-0000-000000000001","strictKey":"rice","looseKey":"rice","displayName":"大米"}
+        """.data(using: .utf8)!
+        let profile = try JSONDecoder().decode(PantryProfile.self, from: old)
+        XCTAssertNil(profile.isPerishableOverride)
+        XCTAssertFalse(PantryProfileResolver.isPerishable(
+            name: "大米", sourceLine: "RICE 5 LB", looseKey: "rice", profiles: [profile]
+        ))
+        XCTAssertTrue(PantryProfileResolver.isPerishable(
+            name: "鸡胸肉", sourceLine: "KS CHKN BRST", looseKey: "chicken", profiles: []
+        ))
+    }
+
+    func testPerishabilityOverrideBeatsShelfLifeTable() {
+        let forcedStable = PantryProfile(
+            strictKey: "chicken", looseKey: "chicken", displayName: "鸡胸肉",
+            isPerishableOverride: false
+        )
+        let forcedFresh = PantryProfile(
+            strictKey: "rice", looseKey: "rice", displayName: "大米",
+            isPerishableOverride: true
+        )
+        XCTAssertFalse(PantryProfileResolver.isPerishable(
+            name: "鸡胸肉", sourceLine: "KS CHKN BRST", looseKey: "chicken", profiles: [forcedStable]
+        ))
+        XCTAssertTrue(PantryProfileResolver.isPerishable(
+            name: "大米", sourceLine: "RICE 5 LB", looseKey: "rice", profiles: [forcedFresh]
+        ))
+    }
+
     /// 称重商品把营养填了就彻底从列表里消失，不会因为那笔缺克数一直挂着。
     func testSoldByWeightItemDisappearsOnceNutritionFilled() {
         let items = [

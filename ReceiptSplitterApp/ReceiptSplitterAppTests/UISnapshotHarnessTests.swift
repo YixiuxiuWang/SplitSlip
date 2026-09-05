@@ -113,6 +113,85 @@ final class UISnapshotHarnessTests: XCTestCase {
         }
     }
 
+    /// 上一轮「全绿但卡片空白」：数据层有行，整张 `List` 理想高度是 0，行没画出来。
+    /// 只渲 `FridgeUrgencyList`（没有蛋白质卡垫场），空白图会整张同色，`isBlank` 为真。
+    func testFridgeUrgencyListRendersRowsNotJustAHeader() throws {
+        let now = Self.snapshotNow
+        let ledger = Self.demoUrgencyLedgerViewModel()
+        let listing = FridgeUrgency.listing(
+            from: ledger.pantryStockBatches(includeNonPerishable: true, asOf: now),
+            now: now,
+            calendar: Self.pacificCalendar,
+            lastGroceryReceiptAt: ledger.receipts
+                .filter { $0.category != .dining }
+                .map(\.date)
+                .max(),
+            profiles: ledger.pantryProfiles
+        )
+        let sections = FridgeUrgency.sections(from: listing.rows)
+        XCTAssertEqual(
+            Set(sections.map(\.group)),
+            [.perishable, .stable, .done],
+            "demo 必须三段都有行，否则这测试又会变成空测"
+        )
+        XCTAssertGreaterThanOrEqual(sections.first { $0.group == .perishable }?.rows.count ?? 0, 1)
+        XCTAssertGreaterThanOrEqual(sections.first { $0.group == .stable }?.rows.count ?? 0, 1)
+        XCTAssertGreaterThanOrEqual(sections.first { $0.group == .done }?.rows.count ?? 0, 1)
+
+        let list = FridgeUrgencyList(
+            sections: sections,
+            olderOverdueCount: listing.olderOverdueCount,
+            olderCompletedCount: listing.olderCompletedCount,
+            onMarkFinished: { _ in },
+            onMarkWasted: { _ in },
+            onSetPerishable: { _, _ in },
+            onClear: { _ in }
+        )
+        .padding(22)
+        .frame(width: 345, height: 640, alignment: .top)
+
+        let capture = Self.snapshot(
+            AnyView(list),
+            size: CGSize(width: 393, height: 700),
+            style: .light,
+            contentSize: .large
+        )
+        guard let image = capture.image else {
+            XCTFail("FridgeUrgencyList 渲染失败")
+            return
+        }
+        XCTAssertFalse(capture.usedFallback, "列表自己都不该走到 layer.render 兜底")
+        XCTAssertFalse(
+            Self.isBlank(image),
+            "FridgeUrgencyList 渲出来是空的——行没拿到高度，卡片会只剩标题"
+        )
+        let ink = Self.contrastingSampleCount(image)
+        let headerOnly = FridgeUrgencyList(
+            sections: sections.map { ($0.group, []) },
+            olderOverdueCount: 0,
+            olderCompletedCount: 0,
+            onMarkFinished: { _ in },
+            onMarkWasted: { _ in },
+            onSetPerishable: { _, _ in },
+            onClear: { _ in }
+        )
+        .padding(22)
+        .frame(width: 345, height: 640, alignment: .top)
+        let headerCapture = Self.snapshot(
+            AnyView(headerOnly),
+            size: CGSize(width: 393, height: 700),
+            style: .light,
+            contentSize: .large
+        )
+        let headerInk = headerCapture.image.map(Self.contrastingSampleCount) ?? 0
+        XCTAssertGreaterThan(
+            ink,
+            headerInk + 8,
+            "行没画出来：有行的图对比点 \(ink)，只有分段标题是 \(headerInk)。整张 List 塌缩时就是这种差。"
+        )
+        XCTAssertGreaterThan(ink, 20, "对比点太少，列表几乎是空的（\(ink)）")
+    }
+
     /// 用真实 `UIWindow` 承载再截图：`ImageRenderer` 遇到 `NavigationStack` 会
     /// 直接崩（"No interface idiom was found"），而且拿不到真实安全区。
     private static func snapshot(
@@ -178,6 +257,34 @@ final class UISnapshotHarnessTests: XCTestCase {
             }
         }
         return true
+    }
+
+    /// 跟背景差得开的采样点个数。空卡几乎是 0，三段有行会高一个数量级。
+    private static func contrastingSampleCount(_ image: UIImage) -> Int {
+        guard let cgImage = image.cgImage else { return 0 }
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return 0 }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let stepY = max(1, height / 40)
+        let stepX = max(1, width / 20)
+        let background = Array(pixels[0..<4])
+        var count = 0
+        for y in stride(from: 0, to: height, by: stepY) {
+            for x in stride(from: 0, to: width, by: stepX) {
+                let offset = (y * width + x) * 4
+                let pixel = Array(pixels[offset..<(offset + 4)])
+                let delta = zip(pixel, background).map { abs(Int($0) - Int($1)) }.max() ?? 0
+                if delta > 18 { count += 1 }
+            }
+        }
+        return count
     }
 
     // MARK: - 尺寸
@@ -303,34 +410,31 @@ final class UISnapshotHarnessTests: XCTestCase {
                 ScrollView {
                     FridgeView(
                         viewModel: demoProteinLedgerViewModel(),
-                        now: now,
-                        initialIncludeNonPerishable: true
+                        now: now
                     )
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 小 demo：肉/菜/奶蛋/主食/饮料/调料/其他 + 已完成。会坏的标天数，不会坏的留白。
+            // 小 demo：容易坏 / 不容易坏 / 已吃完 三段同时有内容。
             Screen(name: "fridge-urgency", content: AnyView(
                 ScrollView {
                     FridgeView(
                         viewModel: demoUrgencyLedgerViewModel(),
-                        now: now,
-                        initialIncludeNonPerishable: true
+                        now: now
                     )
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 八周账本按类排。必须同时看到会坏的（肉/菜）和不会坏的（米/可乐）。
+            // 八周账本：容易坏（肉/菜）和不容易坏（米/可乐）同时在，底下有已吃完。
             Screen(name: "fridge-urgency-weeks", content: AnyView(
                 ScrollView {
                     FridgeView(
                         viewModel: demoProteinLedgerViewModel(),
-                        now: now,
-                        initialIncludeNonPerishable: true
+                        now: now
                     )
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
@@ -816,9 +920,9 @@ final class UISnapshotHarnessTests: XCTestCase {
         return ledger
     }
 
-    /// 紧迫度列表专用：四个分组同时有行，再加一条已完成。
+    /// 紧迫度列表专用：容易坏 / 不容易坏 / 已吃完 三段同时有行。
     /// now = 2026-09-03。每样只买够算出分组的次数，避免蛋白质那套八周账本
-    /// 把「该吃了」堆成一长串、把另外三组挤出画面。
+    /// 把「容易坏」堆成一长串、把另外两段挤出画面。
     private static func demoUrgencyLedgerViewModel() -> LedgerViewModel {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         var receipts: [Receipt] = []

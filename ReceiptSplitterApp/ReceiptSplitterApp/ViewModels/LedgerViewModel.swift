@@ -914,6 +914,38 @@ final class LedgerViewModel {
         saveSnapshot()
     }
 
+    /// 左滑「吃完了」：当场记一条零浪费的确认，不开浮层。
+    func markPantryBatchFinished(_ batch: PantryStockBatch, at date: Date = Date()) {
+        upsertPantryStockRecord(
+            PantryStockRecord(
+                id: batch.record?.id ?? UUID(),
+                receiptItemId: batch.id,
+                finishedAt: date,
+                wastedFraction: 0
+            )
+        )
+    }
+
+    /// 长按改「会不会坏」。按宽松键记，同一种东西下次自动对。
+    func setPerishabilityOverride(looseKey: String, displayName: String, isPerishable: Bool) {
+        let matches = pantryProfiles.indices.filter { pantryProfiles[$0].looseKey == looseKey }
+        if matches.isEmpty {
+            upsertPantryProfile(PantryProfile(
+                strictKey: looseKey,
+                looseKey: looseKey,
+                displayName: displayName,
+                source: .manual,
+                isPerishableOverride: isPerishable
+            ))
+            return
+        }
+        for index in matches {
+            pantryProfiles[index].isPerishableOverride = isPerishable
+            pantryProfiles[index].updatedAt = Date()
+        }
+        saveSnapshot()
+    }
+
     /// 按推算早该吃完、但还没确认过的批次。
     var pantryPresumedFinished: [PantryStockBatch] {
         pantryStockBatches().filter { $0.state == .presumedFinished }
