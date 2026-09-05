@@ -339,6 +339,13 @@ final class ReceiptReviewViewModelTests: XCTestCase {
         XCTAssertEqual(ItemIconProvider.icon(for: "蛋糕 CHEESECAKE"), "🍰", "蛋糕先于蛋")
         XCTAssertEqual(ItemIconProvider.icon(for: "水饺 SYNEAR DUMPLING"), "🥟", "水饺先于水")
         XCTAssertEqual(ItemIconProvider.icon(for: "Mystery Item"), "🛒")
+        XCTAssertEqual(ItemIconProvider.classification(for: "牛香蕉腱 BEEF BANANA SHANK").kind, .meat)
+        XCTAssertEqual(ItemIconProvider.classification(for: "有机香蕉 2619 ORG BANANAS").kind, .fruit)
+        XCTAssertEqual(ItemIconProvider.classification(for: "可乐 COLA").kind, .drink)
+        XCTAssertEqual(ItemIconProvider.classification(for: "大米 RICE 5 LB").kind, .staple)
+        XCTAssertEqual(ItemIconProvider.classification(for: "酱油 SOY SAUCE").kind, .condiment)
+        XCTAssertNil(ItemIconProvider.classification(for: "Mystery Item").kind, "认不出就进其他，不许猜类")
+        XCTAssertNil(ItemIconProvider.classification(for: "蛋糕 CHEESECAKE").kind, "甜点不硬塞进主食")
     }
 
     func testItemIconFallsBackToCachedModelEmojiWhenKeywordsMiss() {

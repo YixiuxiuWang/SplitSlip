@@ -695,9 +695,28 @@ final class ReceiptReviewViewModel {
     }
 }
 
-/// 商品名 → emoji 图标。英文整词匹配（防止 STEAK 命中 tea 这类子串误伤），
+/// 商品名 → emoji + 大类。英文整词匹配（防止 STEAK 命中 tea 这类子串误伤），
 /// 中文子串匹配；表按"具体 → 泛化"排序，先命中先用（如 鸡蛋 在 鸡 之前、
-/// 椰子水 在 水 之前）。
+/// 椰子水 在 水 之前、牛香蕉腱 在 香蕉 之前）。
+///
+/// 大类只来自这张词表。模型缓存的 emoji 可以当图标，但不能当分类——
+/// 猜错类比不分类更糟，认不出就进「其他」。
+enum PantryFoodKind: Int, CaseIterable, Sendable {
+    case meat
+    case vegetable
+    case fruit
+    case dairy
+    case staple
+    case drink
+    case condiment
+}
+
+struct ItemClassification: Equatable, Sendable {
+    var emoji: String
+    /// `nil` = 词表没认出来，界面进「其他」。
+    var kind: PantryFoodKind?
+}
+
 enum ItemIconProvider {
     /// 词表落空时的二级来源：翻译服务缓存里模型为该商品选的 emoji。
     /// 可注入便于测试；默认读本机翻译缓存。
@@ -706,31 +725,44 @@ enum ItemIconProvider {
     }
 
     static func icon(for text: String) -> String {
-        keywordIcon(for: text) ?? "🛒"
+        classification(for: text).emoji
     }
 
     /// 优先级：内置词表 → 模型 emoji 缓存（按译名/原名查）→ 🛒
+    /// 后两级只给图标，不给大类。
     static func icon(forName name: String, sourceLine: String?) -> String {
-        if let keywordIcon = keywordIcon(for: "\(name) \(sourceLine ?? "")") {
-            return keywordIcon
+        classification(forName: name, sourceLine: sourceLine).emoji
+    }
+
+    static func classification(forName name: String, sourceLine: String?) -> ItemClassification {
+        classification(for: "\(name) \(sourceLine ?? "")", nameForCache: name)
+    }
+
+    static func classification(for text: String) -> ItemClassification {
+        classification(for: text, nameForCache: text)
+    }
+
+    private static func classification(for text: String, nameForCache: String) -> ItemClassification {
+        if let hit = keywordHit(for: text) {
+            return ItemClassification(emoji: hit.emoji, kind: hit.kind)
         }
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = nameForCache.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedName.isEmpty,
            let cached = cachedIconLookup(ReceiptItemTranslationService.normalizedKey(trimmedName)),
            !cached.isEmpty {
-            return cached
+            return ItemClassification(emoji: cached, kind: nil)
         }
-        return "🛒"
+        return ItemClassification(emoji: "🛒", kind: nil)
     }
 
-    private static func keywordIcon(for text: String) -> String? {
+    private static func keywordHit(for text: String) -> (emoji: String, kind: PantryFoodKind?)? {
         let normalized = text.lowercased()
         for entry in table {
             if entry.zh.contains(where: { normalized.contains($0) }) {
-                return entry.emoji
+                return (entry.emoji, entry.kind)
             }
             if entry.en.contains(where: { containsWord($0, in: normalized) }) {
-                return entry.emoji
+                return (entry.emoji, entry.kind)
             }
         }
         return nil
@@ -738,72 +770,78 @@ enum ItemIconProvider {
 
     private struct Entry {
         let emoji: String
+        let kind: PantryFoodKind?
         let en: [String]
         let zh: [String]
 
-        init(_ emoji: String, en: [String] = [], zh: [String] = []) {
+        init(_ emoji: String, _ kind: PantryFoodKind? = nil, en: [String] = [], zh: [String] = []) {
             self.emoji = emoji
+            self.kind = kind
             self.en = en
             self.zh = zh
         }
     }
 
     private static let table: [Entry] = [
+        // 牛腱商品名带「香蕉」，必须先于水果香蕉。
+        Entry("🥩", .meat, en: ["banana shank"], zh: ["牛香蕉腱", "牛腱"]),
         // 具体饮品（必须先于 茶/水 等泛词）
-        Entry("🧋", en: ["boba", "milk tea"], zh: ["奶茶"]),
-        Entry("🥥", en: ["coconut", "coco"], zh: ["椰子", "椰汁", "椰青"]),
-        Entry("☕️", en: ["coffee", "latte", "espresso", "americano", "cappuccino", "mocha"], zh: ["咖啡", "拿铁"]),
+        Entry("🧋", .drink, en: ["boba", "milk tea"], zh: ["奶茶"]),
+        Entry("🥥", .drink, en: ["coconut", "coco"], zh: ["椰子", "椰汁", "椰青"]),
+        Entry("☕️", .drink, en: ["coffee", "latte", "espresso", "americano", "cappuccino", "mocha"], zh: ["咖啡", "拿铁"]),
         // 具体水果（先于泛化的 fruit/水果）
-        Entry("🫐", en: ["blueberry", "blueberries"], zh: ["蓝莓"]),
-        Entry("🍌", en: ["banana", "bananas"], zh: ["香蕉"]),
-        Entry("🍓", en: ["strawberry", "strawberries"], zh: ["草莓"]),
-        Entry("🍇", en: ["grape", "grapes"], zh: ["葡萄", "提子"]),
-        Entry("🍊", en: ["orange", "mandarin", "tangerine", "citrus"], zh: ["橙", "橘", "柑"]),
-        Entry("🍉", en: ["watermelon"], zh: ["西瓜"]),
-        Entry("🍑", en: ["peach"], zh: ["桃"]),
-        Entry("🥭", en: ["mango"], zh: ["芒果"]),
-        Entry("🍍", en: ["pineapple"], zh: ["菠萝", "凤梨"]),
-        Entry("🥑", en: ["avocado"], zh: ["牛油果"]),
-        Entry("🍋", en: ["lemon", "lime"], zh: ["柠檬"]),
-        // 甜点要先于 蛋（蛋糕≠鸡蛋）
+        Entry("🫐", .fruit, en: ["blueberry", "blueberries"], zh: ["蓝莓"]),
+        Entry("🍌", .fruit, en: ["banana", "bananas"], zh: ["香蕉"]),
+        Entry("🍓", .fruit, en: ["strawberry", "strawberries"], zh: ["草莓"]),
+        Entry("🍇", .fruit, en: ["grape", "grapes"], zh: ["葡萄", "提子"]),
+        Entry("🍊", .fruit, en: ["orange", "mandarin", "tangerine", "citrus"], zh: ["橙", "橘", "柑"]),
+        Entry("🍉", .fruit, en: ["watermelon"], zh: ["西瓜"]),
+        Entry("🍑", .fruit, en: ["peach"], zh: ["桃"]),
+        Entry("🥭", .fruit, en: ["mango"], zh: ["芒果"]),
+        Entry("🍍", .fruit, en: ["pineapple"], zh: ["菠萝", "凤梨"]),
+        Entry("🥑", .fruit, en: ["avocado"], zh: ["牛油果"]),
+        Entry("🍋", .fruit, en: ["lemon", "lime"], zh: ["柠檬"]),
+        // 甜点要先于 蛋（蛋糕≠鸡蛋）。甜点不是主食，不硬塞。
         Entry("🍰", en: ["cake", "cookie", "dessert", "pastry", "donut", "ice cream"], zh: ["蛋糕", "甜点", "饼干", "甜甜圈", "冰淇淋", "雪糕"]),
-        Entry("🥚", en: ["egg", "eggs"], zh: ["鸡蛋", "鸭蛋", "皮蛋", "蛋"]),
+        Entry("🥚", .dairy, en: ["egg", "eggs"], zh: ["鸡蛋", "鸭蛋", "皮蛋", "蛋"]),
         // 面包先于 面（面包≠面条）
-        Entry("🍞", en: ["bread", "baguette", "croissant", "bun"], zh: ["面包", "吐司", "可颂"]),
-        Entry("🥪", en: ["sandwich", "sub", "toast", "bagel"], zh: ["三明治"]),
-        Entry("🍔", en: ["burger", "hamburger", "cheeseburger"], zh: ["汉堡"]),
-        Entry("🍕", en: ["pizza"], zh: ["披萨", "比萨"]),
+        Entry("🍞", .staple, en: ["bread", "baguette", "croissant", "bun"], zh: ["面包", "吐司", "可颂"]),
+        Entry("🥪", .staple, en: ["sandwich", "sub", "toast", "bagel"], zh: ["三明治"]),
+        Entry("🍔", .staple, en: ["burger", "hamburger", "cheeseburger"], zh: ["汉堡"]),
+        Entry("🍕", .staple, en: ["pizza"], zh: ["披萨", "比萨"]),
         // 饺子包子先于 水
-        Entry("🥟", en: ["dumpling", "dumplings", "wonton", "potsticker"], zh: ["饺子", "水饺", "包子", "馄饨", "小笼包", "锅贴"]),
-        Entry("🍜", en: ["noodle", "noodles", "ramen", "pho", "pasta", "spaghetti", "udon"], zh: ["面条", "拉面", "米粉", "河粉", "面"]),
-        Entry("🍚", en: ["rice"], zh: ["米饭", "大米", "饭"]),
+        Entry("🥟", .staple, en: ["dumpling", "dumplings", "wonton", "potsticker"], zh: ["饺子", "水饺", "包子", "馄饨", "小笼包", "锅贴"]),
+        Entry("🍜", .staple, en: ["noodle", "noodles", "ramen", "pho", "pasta", "spaghetti", "udon"], zh: ["面条", "拉面", "米粉", "河粉", "面"]),
+        Entry("🍚", .staple, en: ["rice"], zh: ["米饭", "大米", "饭"]),
         // 肉类（整词匹配后 steak 不会再命中 tea）
-        Entry("🥩", en: ["beef", "steak", "chuck", "pork", "loin", "rib", "ribs", "lamb", "brisket", "shank", "bacon", "ham"], zh: ["牛肉", "牛排", "牛肩", "牛腱", "牛腩", "猪肉", "猪排", "里脊", "五花", "羊肉", "培根", "火腿", "肉"]),
-        Entry("🍗", en: ["chicken", "wing", "wings", "turkey", "drumstick"], zh: ["鸡", "鸭", "鹅"]),
-        Entry("🍣", en: ["fish", "salmon", "shrimp", "sushi", "crab", "tuna", "tilapia", "seafood"], zh: ["鱼", "虾", "蟹", "寿司", "三文鱼", "海鲜"]),
-        Entry("🥛", en: ["milk", "yogurt", "cream", "cheese", "butter"], zh: ["牛奶", "酸奶", "豆浆", "奶酪", "芝士", "黄油"]),
-        Entry("🧈", en: ["tofu"], zh: ["豆腐"]),
+        Entry("🥩", .meat, en: ["beef", "steak", "chuck", "pork", "loin", "rib", "ribs", "lamb", "brisket", "shank", "bacon", "ham"], zh: ["牛肉", "牛排", "牛肩", "牛腩", "猪肉", "猪排", "里脊", "五花", "羊肉", "培根", "火腿", "肉"]),
+        Entry("🍗", .meat, en: ["chicken", "wing", "wings", "turkey", "drumstick"], zh: ["鸡", "鸭", "鹅"]),
+        Entry("🍣", .meat, en: ["fish", "salmon", "shrimp", "sushi", "crab", "tuna", "tilapia", "seafood"], zh: ["鱼", "虾", "蟹", "寿司", "三文鱼", "海鲜"]),
+        Entry("🥛", .dairy, en: ["milk", "yogurt", "cream", "cheese", "butter"], zh: ["牛奶", "酸奶", "豆浆", "奶酪", "芝士", "黄油"]),
+        Entry("🧈", .vegetable, en: ["tofu"], zh: ["豆腐"]),
         // 蔬菜
-        Entry("🥦", en: ["broccoli", "cauliflower"], zh: ["西兰花", "花椰菜", "菜花"]),
-        Entry("🥬", en: ["lettuce", "romaine", "spinach", "celery", "cabbage", "kale", "greens"], zh: ["生菜", "芹菜", "菠菜", "白菜", "青菜", "油菜", "韭菜", "香菜"]),
-        Entry("🧅", en: ["onion", "shallot", "shallots", "scallion"], zh: ["洋葱", "葱"]),
-        Entry("🧄", en: ["garlic"], zh: ["蒜"]),
-        Entry("🥕", en: ["carrot", "carrots"], zh: ["胡萝卜"]),
-        Entry("🥔", en: ["potato", "potatoes"], zh: ["土豆", "马铃薯", "红薯"]),
-        Entry("🍅", en: ["tomato", "tomatoes"], zh: ["番茄", "西红柿"]),
-        Entry("🌽", en: ["corn"], zh: ["玉米"]),
-        Entry("🥒", en: ["cucumber", "zucchini"], zh: ["黄瓜", "西葫芦"]),
-        Entry("🍄", en: ["mushroom", "mushrooms"], zh: ["蘑菇", "香菇", "金针菇", "菇"]),
-        Entry("🫑", en: ["pepper", "peppers"], zh: ["青椒", "辣椒", "彩椒"]),
-        Entry("🫛", en: ["bean", "beans", "edamame", "pea", "peas"], zh: ["法国豆", "四季豆", "豆角", "毛豆", "豌豆", "豆"]),
-        Entry("🥗", en: ["salad"], zh: ["沙拉"]),
-        Entry("🍎", en: ["apple", "fruit"], zh: ["苹果", "水果"]),
+        Entry("🥦", .vegetable, en: ["broccoli", "cauliflower"], zh: ["西兰花", "花椰菜", "菜花"]),
+        Entry("🥬", .vegetable, en: ["lettuce", "romaine", "spinach", "celery", "cabbage", "kale", "greens"], zh: ["生菜", "芹菜", "菠菜", "白菜", "青菜", "油菜", "韭菜", "香菜"]),
+        Entry("🧅", .vegetable, en: ["onion", "shallot", "shallots", "scallion"], zh: ["洋葱", "葱"]),
+        Entry("🧄", .vegetable, en: ["garlic"], zh: ["蒜"]),
+        Entry("🥕", .vegetable, en: ["carrot", "carrots"], zh: ["胡萝卜"]),
+        Entry("🥔", .vegetable, en: ["potato", "potatoes"], zh: ["土豆", "马铃薯", "红薯"]),
+        Entry("🍅", .vegetable, en: ["tomato", "tomatoes"], zh: ["番茄", "西红柿"]),
+        Entry("🌽", .vegetable, en: ["corn"], zh: ["玉米"]),
+        Entry("🥒", .vegetable, en: ["cucumber", "zucchini"], zh: ["黄瓜", "西葫芦"]),
+        Entry("🍄", .vegetable, en: ["mushroom", "mushrooms"], zh: ["蘑菇", "香菇", "金针菇", "菇"]),
+        Entry("🫑", .vegetable, en: ["pepper", "peppers"], zh: ["青椒", "辣椒", "彩椒"]),
+        Entry("🫛", .vegetable, en: ["bean", "beans", "edamame", "pea", "peas"], zh: ["法国豆", "四季豆", "豆角", "毛豆", "豌豆", "豆"]),
+        Entry("🥗", .vegetable, en: ["salad"], zh: ["沙拉"]),
+        Entry("🍎", .fruit, en: ["apple", "fruit"], zh: ["苹果", "水果"]),
         // 酒水饮料（水放最后兜底）
-        Entry("🍺", en: ["beer", "wine", "vodka", "whiskey", "cocktail"], zh: ["啤酒", "红酒", "白酒", "清酒", "酒"]),
-        Entry("🍵", en: ["tea", "green tea", "grn tea"], zh: ["绿茶", "红茶", "乌龙", "茶"]),
-        Entry("🥤", en: ["soda", "cola", "juice", "drink", "sprite", "gatorade"], zh: ["饮料", "果汁", "可乐", "汽水", "气泡水"]),
-        Entry("💧", en: ["water", "wtr"], zh: ["矿泉水", "纯净水", "水"]),
-        // 日用品
+        Entry("🍺", .drink, en: ["beer", "wine", "vodka", "whiskey", "cocktail"], zh: ["啤酒", "红酒", "白酒", "清酒", "酒"]),
+        Entry("🍵", .drink, en: ["tea", "green tea", "grn tea"], zh: ["绿茶", "红茶", "乌龙", "茶"]),
+        Entry("🥤", .drink, en: ["soda", "cola", "juice", "drink", "sprite", "gatorade"], zh: ["饮料", "果汁", "可乐", "汽水", "气泡水"]),
+        Entry("💧", .drink, en: ["water", "wtr"], zh: ["矿泉水", "纯净水", "水"]),
+        // 调料。不写泛词「油」，避免误伤牛油果。
+        Entry("🧂", .condiment, en: ["soy sauce", "vinegar", "seasoning", "sesame oil"], zh: ["酱油", "醋", "香油", "调料", "食盐", "白糖"]),
+        // 日用品：有图标，但不属于食物大类。
         Entry("🧻", en: ["tissue", "paper towel", "toilet paper", "napkin"], zh: ["纸巾", "抽纸", "卷纸", "厨房纸"]),
         Entry("🧴", en: ["detergent", "soap", "shampoo", "lotion", "sanitizer"], zh: ["洗衣液", "洗发水", "沐浴露", "洗手液", "洗洁精"])
     ]

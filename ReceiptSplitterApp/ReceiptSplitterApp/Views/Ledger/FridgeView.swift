@@ -22,7 +22,7 @@ struct FridgeView: View {
     init(
         viewModel: LedgerViewModel,
         now: Date = .now,
-        // 只给快照覆盖「说不准」那一组用。产品默认关着，米面不进冰箱。
+        // 只给快照打开饮料/米面这些不会坏的类。产品默认关着。
         initialIncludeNonPerishable: Bool = false
     ) {
         self.viewModel = viewModel
@@ -51,19 +51,6 @@ struct FridgeView: View {
         viewModel.pantryStockBatches(includeNonPerishable: includeNonPerishable, asOf: now)
     }
 
-    /// 时间轴上该出现的批次：还在冰箱里的，加上刚结束不久的那些。
-    private var timelineBatches: [PantryStockBatch] {
-        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
-        return batches.filter { batch in
-            switch batch.state {
-            case .inFridge, .unknownCycle:
-                return true
-            case .confirmed, .presumedFinished:
-                return (batch.finishAt ?? batch.purchasedAt) >= cutoff
-            }
-        }
-    }
-
     /// 上次买菜的日子。已完成列表跟着这次入账重置，不跟「最近 N 天」硬切。
     private var lastGroceryReceiptAt: Date? {
         viewModel.receipts
@@ -83,9 +70,8 @@ struct FridgeView: View {
         VStack(alignment: .leading, spacing: 22) {
             summaryCard.cardEntrance(0)
             urgencyCard.cardEntrance(1)
-            timelineCard.cardEntrance(2)
-            proteinCard.cardEntrance(3)
-            nutritionCard.cardEntrance(4)
+            proteinCard.cardEntrance(2)
+            nutritionCard.cardEntrance(3)
         }
         // 用 fullScreenCover + 透明背景托浮层：这样虚化层能盖满整屏（含标签栏），
         // 卡片自己居中浮着。换成 .sheet 就只能贴在底边，且盖不住标签栏。
@@ -163,7 +149,7 @@ struct FridgeView: View {
         .appCard(cornerRadius: 24, padding: 22)
     }
 
-    // MARK: - 紧迫度列表
+    // MARK: - 按类库存
 
     private var urgencyCard: some View {
         let listing = FridgeUrgency.listing(
@@ -174,8 +160,8 @@ struct FridgeView: View {
         )
         let sections = FridgeUrgency.sections(from: listing.rows)
         return VStack(alignment: .leading, spacing: 14) {
-            CardHeader(icon: "fork.knife", title: "该吃什么", tint: Self.timelineTint) {
-                Text("剩余是算出来的")
+            CardHeader(icon: "fork.knife", title: "冰箱里有什么", tint: Self.timelineTint) {
+                Text("会坏的才标天数")
                     .font(.supporting)
                     .foregroundStyle(AppTheme.muted)
             }
@@ -195,41 +181,6 @@ struct FridgeView: View {
                     olderCompletedCount: listing.olderCompletedCount
                 ) { batch in
                     editingBatch = batch
-                }
-            }
-        }
-        .appCard(cornerRadius: 24, padding: 22)
-    }
-
-    // MARK: - 时间轴
-
-    private var timelineCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(icon: "calendar.day.timeline.left", title: "时间轴", tint: Self.timelineTint) {
-                Text("点条子确认，拖右端改日期")
-                    .font(.supporting)
-                    .foregroundStyle(AppTheme.muted)
-            }
-
-            if timelineBatches.isEmpty {
-                Text(batches.isEmpty
-                     ? (includeNonPerishable
-                        ? "还没有采购记录。"
-                        : "最近没买过生鲜。米面调料几乎不会坏，默认不列在这儿——想看就打开上面的开关。")
-                     : "冰箱是空的——买的东西按推算都吃完了。")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
-            } else {
-                StockTimeline(batches: Array(timelineBatches.prefix(12)), now: now) { batch in
-                    editingBatch = batch
-                } onFinishDateChanged: { batch, date in
-                    viewModel.upsertPantryStockRecord(
-                        PantryStockRecord(
-                            receiptItemId: batch.id,
-                            finishedAt: date,
-                            wastedFraction: batch.record?.wastedFraction ?? 0
-                        )
-                    )
                 }
             }
         }

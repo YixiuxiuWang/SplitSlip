@@ -301,13 +301,17 @@ final class UISnapshotHarnessTests: XCTestCase {
             // 画布保持 2200pt——@3x 不能再加高。
             Screen(name: "fridge", content: AnyView(
                 ScrollView {
-                    FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
+                    FridgeView(
+                        viewModel: demoProteinLedgerViewModel(),
+                        now: now,
+                        initialIncludeNonPerishable: true
+                    )
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 紧迫度四组齐全的小 demo，用来看分组色阶和「估」胶囊。
+            // 小 demo：肉/菜/奶蛋/主食/饮料/调料/其他 + 已完成。会坏的标天数，不会坏的留白。
             Screen(name: "fridge-urgency", content: AnyView(
                 ScrollView {
                     FridgeView(
@@ -320,11 +324,14 @@ final class UISnapshotHarnessTests: XCTestCase {
                 }
                 .appScreenBackground()
             ), height: 2200),
-            // 同一套八周账本的紧迫度列表。小 demo 看起来整齐，真实形态是
-            // 「该吃了」被截到近 7 天 + 「另有 N 样更早的」。评审必须有这张。
+            // 八周账本按类排。必须同时看到会坏的（肉/菜）和不会坏的（米/可乐）。
             Screen(name: "fridge-urgency-weeks", content: AnyView(
                 ScrollView {
-                    FridgeView(viewModel: demoProteinLedgerViewModel(), now: now)
+                    FridgeView(
+                        viewModel: demoProteinLedgerViewModel(),
+                        now: now,
+                        initialIncludeNonPerishable: true
+                    )
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                 }
@@ -748,6 +755,9 @@ final class UISnapshotHarnessTests: XCTestCase {
                 ("鸡胸肉", "KS CHKN BRST", 1299, PackSize(value: 3, unit: .lb)),
                 ("菠菜", "SPINACH 1.29", 129, nil),
             ]
+            if week == 0 {
+                lines.append(("可乐", "COCA COLA 12PK", 599, nil))
+            }
             if week % 2 == 0 {
                 lines.append(("牛香蕉腱", "BEEF BANANA SHANK", 2827, PackSize(value: 2.1, unit: .lb)))
             }
@@ -842,8 +852,11 @@ final class UISnapshotHarnessTests: XCTestCase {
             ("牛奶", "MILK 1 GAL", 429),
         ])
         add(daysOffset: -3, lines: [
-            ("鸡蛋", "EGGS DOZEN", 599),     // Aug 31，保质期 28 天 → 还早
-            ("大米", "RICE 5 LB", 1499),     // 非生鲜、只买一次 → 说不准
+            ("鸡蛋", "EGGS DOZEN", 599),     // Aug 31，保质期 28 天 → 奶蛋，还早
+            ("大米", "RICE 5 LB", 1499),     // 主食：不标天数
+            ("可乐", "COCA COLA 12PK", 599), // 饮料：不标天数
+            ("酱油", "SOY SAUCE", 329),      // 调料：不标天数
+            ("未知胶囊", "AHCC 60CT", 1999), // 词表落空 → 其他
         ])
         // 豆腐 Aug 24，Sep 2 确认吃完——上次入账是 Sep 1，应出现在已完成。
         let tofuId = add(daysOffset: -10, lines: [("豆腐", "FIRM TOFU", 299)]).first

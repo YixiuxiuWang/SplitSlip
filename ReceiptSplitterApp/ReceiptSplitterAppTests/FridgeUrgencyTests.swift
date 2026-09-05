@@ -94,7 +94,7 @@ final class FridgeUrgencyTests: XCTestCase {
         XCTAssertEqual(listing.rows.first?.progress ?? -1, 1)
         XCTAssertNil(listing.rows.first?.sourceMark, "确认之后日期不再是推断，「估」应消失")
         XCTAssertEqual(listing.rows.first?.opensOutcomeOnTap, true)
-        XCTAssertEqual(FridgeUrgencyGroup.done.title, "已完成")
+        XCTAssertEqual(FridgeListGroup.done.title, "已完成")
         XCTAssertEqual(listing.olderCompletedCount, 0)
     }
 
@@ -213,7 +213,7 @@ final class FridgeUrgencyTests: XCTestCase {
                 lastGroceryReceiptAt: date(2026, 9, 1)
             ).rows
         )
-        XCTAssertEqual(sections.map(\.group), [.unknown, .done])
+        XCTAssertEqual(sections.map(\.group), [.category(.staple), .done])
     }
 
     func testPresumedFinishedGoesToOverdueWithComputedOverrun() {
@@ -226,7 +226,8 @@ final class FridgeUrgencyTests: XCTestCase {
             state: .presumedFinished
         )
         let row = rows([spinach], now: now).first
-        XCTAssertEqual(row?.group, .overdue)
+        XCTAssertEqual(row?.group, .category(.vegetable))
+        XCTAssertEqual(row?.isOverdue, true)
         XCTAssertEqual(row?.elapsedDays, 6)
         XCTAssertEqual(row?.remainingDays, -1)
         XCTAssertEqual(row?.progress ?? -1, 1)
@@ -259,16 +260,19 @@ final class FridgeUrgencyTests: XCTestCase {
             source: .repurchaseCycle,
             state: .inFridge
         )
-        let grouped = Dictionary(grouping: rows([chicken, eggs, boundarySoon], now: now), by: \.group)
-
-        XCTAssertEqual(grouped[.soon]?.map(\.batch.displayName).sorted(), ["牛奶", "鸡胸肉"])
-        XCTAssertEqual(grouped[.later]?.map(\.batch.displayName), ["鸡蛋"])
-        XCTAssertEqual(grouped[.soon]?.first { $0.batch.displayName == "鸡胸肉" }?.decisionCaption, "还能放 1 天")
-        XCTAssertEqual(grouped[.soon]?.first { $0.batch.displayName == "鸡胸肉" }?.elapsedCaption, "买了 2 天")
-        XCTAssertEqual(grouped[.soon]?.first { $0.batch.displayName == "鸡胸肉" }?.progress ?? -1, 2.0 / 3.0, accuracy: 0.0001)
-        XCTAssertEqual(grouped[.soon]?.first { $0.batch.displayName == "牛奶" }?.sourceMark, nil)
-        XCTAssertEqual(grouped[.later]?.first?.opensOutcomeOnTap, false)
-        XCTAssertEqual(grouped[.soon]?.first?.opensOutcomeOnTap, false)
+        let computed = rows([chicken, eggs, boundarySoon], now: now)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.group, .category(.meat))
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡蛋" }?.group, .category(.dairy))
+        XCTAssertEqual(computed.first { $0.batch.displayName == "牛奶" }?.group, .category(.dairy))
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.decisionCaption, "还能放 1 天")
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.elapsedCaption, "买了 2 天")
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.progress ?? -1, 2.0 / 3.0, accuracy: 0.0001)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.showsBar, true)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡蛋" }?.decisionCaption, "还能放 25 天")
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡蛋" }?.showsBar, false)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "牛奶" }?.sourceMark, nil)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡蛋" }?.opensOutcomeOnTap, false)
+        XCTAssertEqual(computed.first { $0.batch.displayName == "鸡胸肉" }?.opensOutcomeOnTap, false)
     }
 
     func testUnknownCycleIsItsOwnGroupAndDoesNotInventProgress() {
@@ -281,10 +285,11 @@ final class FridgeUrgencyTests: XCTestCase {
             state: .unknownCycle
         )
         let row = rows([rice], now: now).first
-        XCTAssertEqual(row?.group, .unknown)
+        XCTAssertEqual(row?.group, .category(.staple))
+        XCTAssertEqual(row?.showsUrgency, false)
         XCTAssertEqual(row?.progress ?? -1, 0)
-        XCTAssertEqual(row?.decisionCaption, "还没看出节奏")
-        XCTAssertEqual(row?.elapsedCaption, "买了 3 天")
+        XCTAssertEqual(row?.decisionCaption, "")
+        XCTAssertEqual(row?.elapsedCaption, "")
         XCTAssertNil(row?.sourceMark)
         XCTAssertEqual(row?.opensOutcomeOnTap, false)
     }
@@ -299,6 +304,7 @@ final class FridgeUrgencyTests: XCTestCase {
             state: .inFridge
         )
         let row = rows([beef], now: now).first
+        XCTAssertEqual(row?.group, .category(.meat))
         XCTAssertEqual(row?.elapsedDays, 5)
         XCTAssertEqual(row?.remainingDays, 1)
         XCTAssertEqual(row?.progress ?? -1, 5.0 / 6.0, accuracy: 0.0001)
@@ -321,12 +327,16 @@ final class FridgeUrgencyTests: XCTestCase {
             state: .unknownCycle
         )
         let sections = FridgeUrgency.sections(from: rows([rice, spinach], now: now))
-        XCTAssertEqual(sections.map(\.group), [.overdue, .unknown])
-        XCTAssertEqual(FridgeUrgencyGroup.overdue.title, "该吃了")
-        XCTAssertEqual(FridgeUrgencyGroup.soon.title, "这两天")
-        XCTAssertEqual(FridgeUrgencyGroup.later.title, "还早")
-        XCTAssertEqual(FridgeUrgencyGroup.unknown.title, "说不准")
-        XCTAssertEqual(FridgeUrgencyGroup.done.title, "已完成")
+        XCTAssertEqual(sections.map(\.group), [.category(.vegetable), .category(.staple)])
+        XCTAssertEqual(FridgeCategory.meat.title, "肉")
+        XCTAssertEqual(FridgeCategory.vegetable.title, "菜")
+        XCTAssertEqual(FridgeCategory.fruit.title, "果")
+        XCTAssertEqual(FridgeCategory.dairy.title, "奶蛋")
+        XCTAssertEqual(FridgeCategory.staple.title, "主食")
+        XCTAssertEqual(FridgeCategory.drink.title, "饮料")
+        XCTAssertEqual(FridgeCategory.condiment.title, "调料")
+        XCTAssertEqual(FridgeCategory.other.title, "其他")
+        XCTAssertEqual(FridgeListGroup.done.title, "已完成")
     }
 
     func testOverdueSortsMostOverdueFirst() {
@@ -378,7 +388,12 @@ final class FridgeUrgencyTests: XCTestCase {
                 "决策句里夹进「买了」就会在窄行里把「还能放 N 天」挤成省略号：\(row.decisionCaption)"
             )
             XCTAssertFalse(row.decisionCaption.contains("·"))
-            XCTAssertTrue(row.elapsedCaption.contains("买了") || row.elapsedCaption == "今天买的")
+            if row.showsUrgency {
+                XCTAssertTrue(row.elapsedCaption.contains("买了") || row.elapsedCaption == "今天买的")
+            } else {
+                XCTAssertEqual(row.decisionCaption, "")
+                XCTAssertEqual(row.elapsedCaption, "")
+            }
         }
     }
 
@@ -424,14 +439,14 @@ final class FridgeUrgencyTests: XCTestCase {
         let ledger = proteinStyleLedger(now: now)
         let batches = ledger.pantryStockBatches(asOf: now)
         let listing = FridgeUrgency.listing(from: batches, now: now, calendar: pacificCalendar)
-        XCTAssertFalse(listing.rows.filter { $0.group == .overdue }.isEmpty, "近 7 天超期还应留在该吃了")
-        XCTAssertGreaterThan(listing.olderOverdueCount, 0, "八周账本必须把更早的超期从该吃了里拆出去")
+        XCTAssertFalse(listing.rows.filter(\.isOverdue).isEmpty, "近 7 天超期还应留在会坏的类里")
+        XCTAssertGreaterThan(listing.olderOverdueCount, 0, "八周账本必须把更早的超期从列表里拆出去")
         XCTAssertGreaterThan(
             listing.rows.count + listing.olderOverdueCount,
             8,
-            "八周生鲜总量仍大，只是该吃了被截过"
+            "八周生鲜总量仍大，只是超期被截过"
         )
-        XCTAssertFalse(listing.rows.contains { $0.group == .overdue && -$0.remainingDays > FridgeUrgency.recentOverdueDays })
+        XCTAssertFalse(listing.rows.contains { $0.isOverdue && -$0.remainingDays > FridgeUrgency.recentOverdueDays })
         XCTAssertFalse(listing.rows.contains { !$0.progress.isFinite || $0.progress < 0 || $0.progress > 1 })
     }
 
@@ -470,6 +485,45 @@ final class FridgeUrgencyTests: XCTestCase {
         XCTAssertTrue(listing.rows.isEmpty)
         XCTAssertEqual(listing.olderOverdueCount, 1)
         XCTAssertEqual(listing.olderOverdueHint, "另有 1 样更早的 · 用上面一次确认")
+    }
+
+    func testDrinksAndStaplesHideDaysEvenIfSomeoneInventedAWindow() {
+        let now = date(2026, 9, 3)
+        let cola = batch(
+            name: "可乐",
+            purchasedAt: date(2026, 8, 26),
+            projectedFinishAt: date(2026, 8, 29),
+            source: .shelfLife,
+            state: .presumedFinished
+        )
+        let rice = batch(
+            name: "大米",
+            purchasedAt: date(2026, 8, 20),
+            projectedFinishAt: date(2026, 8, 27),
+            source: .shelfLife,
+            state: .presumedFinished
+        )
+        let computed = rows([cola, rice], now: now)
+        XCTAssertEqual(computed.map(\.group), [.category(.staple), .category(.drink)])
+        XCTAssertTrue(computed.allSatisfy { !$0.showsUrgency })
+        XCTAssertTrue(computed.allSatisfy { $0.decisionCaption.isEmpty })
+        XCTAssertTrue(computed.allSatisfy { !$0.isOverdue })
+        XCTAssertEqual(FridgeUrgency.listing(from: [cola, rice], now: now, calendar: pacificCalendar).olderOverdueCount, 0)
+    }
+
+    func testUnrecognizedNameGoesToOtherAndDoesNotGuessAShelf() {
+        let now = date(2026, 9, 3)
+        let mystery = batch(
+            name: "Mystery Item",
+            purchasedAt: date(2026, 8, 31),
+            projectedFinishAt: nil,
+            source: .none,
+            state: .unknownCycle
+        )
+        let row = rows([mystery], now: now).first
+        XCTAssertEqual(row?.group, .category(.other))
+        XCTAssertEqual(row?.showsUrgency, false)
+        XCTAssertEqual(row?.decisionCaption, "")
     }
 
     /// 跟快照 `fridge` 同一套八周买菜账本。
