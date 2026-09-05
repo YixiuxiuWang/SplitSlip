@@ -64,6 +64,14 @@ struct FridgeView: View {
         }
     }
 
+    /// 上次买菜的日子。已完成列表跟着这次入账重置，不跟「最近 N 天」硬切。
+    private var lastGroceryReceiptAt: Date? {
+        viewModel.receipts
+            .filter { $0.category != .dining }
+            .map(\.date)
+            .max()
+    }
+
     private var presumed: [PantryStockBatch] {
         batches.filter { $0.state == .presumedFinished }
     }
@@ -158,7 +166,12 @@ struct FridgeView: View {
     // MARK: - 紧迫度列表
 
     private var urgencyCard: some View {
-        let listing = FridgeUrgency.listing(from: batches, now: now, calendar: .current)
+        let listing = FridgeUrgency.listing(
+            from: batches,
+            now: now,
+            calendar: .current,
+            lastGroceryReceiptAt: lastGroceryReceiptAt
+        )
         let sections = FridgeUrgency.sections(from: listing.rows)
         return VStack(alignment: .leading, spacing: 14) {
             CardHeader(icon: "fork.knife", title: "该吃什么", tint: Self.timelineTint) {
@@ -167,7 +180,7 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
 
-            if sections.isEmpty, listing.olderOverdueCount == 0 {
+            if sections.isEmpty, listing.olderOverdueCount == 0, listing.olderCompletedCount == 0 {
                 Text(batches.isEmpty
                      ? (includeNonPerishable
                         ? "还没有采购记录。"
@@ -178,7 +191,8 @@ struct FridgeView: View {
             } else {
                 FridgeUrgencyList(
                     sections: sections,
-                    olderOverdueCount: listing.olderOverdueCount
+                    olderOverdueCount: listing.olderOverdueCount,
+                    olderCompletedCount: listing.olderCompletedCount
                 ) { batch in
                     editingBatch = batch
                 }

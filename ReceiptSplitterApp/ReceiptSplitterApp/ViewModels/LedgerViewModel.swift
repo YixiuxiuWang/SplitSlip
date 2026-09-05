@@ -125,6 +125,7 @@ final class LedgerViewModel {
         receipts: [Receipt] = [],
         receiptItems: [ReceiptItem] = [],
         itemShares: [ItemShare] = [],
+        pantryStockRecords: [PantryStockRecord] = [],
         storage: LedgerStateStoring? = nil
     ) {
         self.storage = storage
@@ -167,6 +168,7 @@ final class LedgerViewModel {
         self.receipts = receipts
         self.receiptItems = receiptItems
         self.itemShares = itemShares
+        self.pantryStockRecords = pantryStockRecords
         self.balances = seededBalances
         recalculateBalances()
     }

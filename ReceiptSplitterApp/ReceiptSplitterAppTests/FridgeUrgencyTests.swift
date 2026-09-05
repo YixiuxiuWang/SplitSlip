@@ -20,16 +20,42 @@ final class FridgeUrgencyTests: XCTestCase {
         return pacificCalendar.date(from: components)!
     }
 
+    private func confirmedBatch(
+        name: String,
+        purchasedAt: Date,
+        projectedFinishAt: Date?,
+        finishedAt: Date,
+        updatedAt: Date,
+        wastedFraction: Decimal = 0
+    ) -> PantryStockBatch {
+        let id = UUID()
+        return batch(
+            name: name,
+            purchasedAt: purchasedAt,
+            projectedFinishAt: projectedFinishAt,
+            source: .shelfLife,
+            state: .confirmed,
+            record: PantryStockRecord(
+                receiptItemId: id,
+                finishedAt: finishedAt,
+                wastedFraction: wastedFraction,
+                updatedAt: updatedAt
+            ),
+            id: id
+        )
+    }
+
     private func batch(
         name: String,
         purchasedAt: Date,
         projectedFinishAt: Date?,
         source: PantryStockBatch.ProjectionSource,
         state: PantryStockBatch.State,
-        record: PantryStockRecord? = nil
+        record: PantryStockRecord? = nil,
+        id: UUID = UUID()
     ) -> PantryStockBatch {
         PantryStockBatch(
-            id: UUID(),
+            id: id,
             key: name,
             displayName: name,
             purchasedAt: purchasedAt,
@@ -46,22 +72,148 @@ final class FridgeUrgencyTests: XCTestCase {
         FridgeUrgency.rows(from: batches, now: now, calendar: pacificCalendar)
     }
 
-    func testConfirmedBatchesAreExcluded() {
+    func testConfirmedWithinRecentWindowAppearsAsDoneAndCanOpen() {
         let now = date(2026, 9, 3)
-        let id = UUID()
-        let confirmed = PantryStockBatch(
-            id: id,
-            key: "SPINACH",
-            displayName: "菠菜",
-            purchasedAt: date(2026, 8, 26),
-            grams: 100,
-            amountMinor: 129,
-            projectedFinishAt: date(2026, 8, 31),
-            projectionSource: .shelfLife,
-            record: PantryStockRecord(receiptItemId: id, finishedAt: now, wastedFraction: 0),
-            state: .confirmed
+        let confirmed = confirmedBatch(
+            name: "豆腐",
+            purchasedAt: date(2026, 8, 24),
+            projectedFinishAt: date(2026, 8, 27),
+            finishedAt: date(2026, 9, 2),
+            updatedAt: date(2026, 9, 2)
         )
-        XCTAssertTrue(rows([confirmed], now: now).isEmpty)
+        let listing = FridgeUrgency.listing(
+            from: [confirmed],
+            now: now,
+            calendar: pacificCalendar,
+            lastGroceryReceiptAt: date(2026, 9, 1)
+        )
+        XCTAssertEqual(listing.rows.map(\.batch.displayName), ["豆腐"])
+        XCTAssertEqual(listing.rows.first?.group, .done)
+        XCTAssertEqual(listing.rows.first?.decisionCaption, "吃完了")
+        XCTAssertEqual(listing.rows.first?.elapsedCaption, "9月2日吃完")
+        XCTAssertEqual(listing.rows.first?.progress ?? -1, 1)
+        XCTAssertNil(listing.rows.first?.sourceMark, "确认之后日期不再是推断，「估」应消失")
+        XCTAssertEqual(listing.rows.first?.opensOutcomeOnTap, true)
+        XCTAssertEqual(FridgeUrgencyGroup.done.title, "已完成")
+        XCTAssertEqual(listing.olderCompletedCount, 0)
+    }
+
+    func testConfirmedBeforeLastReceiptLeavesTheDoneList() {
+        let now = date(2026, 9, 3)
+        let stale = confirmedBatch(
+            name: "菠菜",
+            purchasedAt: date(2026, 8, 20),
+            projectedFinishAt: date(2026, 8, 25),
+            finishedAt: date(2026, 8, 25),
+            updatedAt: date(2026, 8, 30)
+        )
+        let listing = FridgeUrgency.listing(
+            from: [stale],
+            now: now,
+            calendar: pacificCalendar,
+            lastGroceryReceiptAt: date(2026, 9, 1)
+        )
+        XCTAssertTrue(listing.rows.isEmpty)
+        XCTAssertEqual(listing.olderCompletedCount, 1)
+        XCTAssertEqual(listing.olderCompletedHint, "另有 1 样更早吃完的")
+    }
+
+    func testCompletedWindowCapsAtOneWeekWhenNobodyHasLogged() {
+        let now = date(2026, 9, 3)
+        let lastReceipt = date(2026, 8, 10)
+        let recent = confirmedBatch(
+            name: "牛奶",
+            purchasedAt: date(2026, 8, 20),
+            projectedFinishAt: date(2026, 8, 27),
+            finishedAt: date(2026, 8, 28),
+            updatedAt: date(2026, 8, 28)
+        )
+        let ancient = confirmedBatch(
+            name: "菠菜",
+            purchasedAt: date(2026, 8, 12),
+            projectedFinishAt: date(2026, 8, 17),
+            finishedAt: date(2026, 8, 20),
+            updatedAt: date(2026, 8, 20)
+        )
+        let listing = FridgeUrgency.listing(
+            from: [recent, ancient],
+            now: now,
+            calendar: pacificCalendar,
+            lastGroceryReceiptAt: lastReceipt
+        )
+        XCTAssertEqual(listing.rows.map(\.batch.displayName), ["牛奶"])
+        XCTAssertEqual(listing.olderCompletedCount, 1)
+    }
+
+    func testDoneListCapsVisibleRowsAndKeepsTheRestInTheHint() {
+        let now = date(2026, 9, 3)
+        let lastReceipt = date(2026, 8, 28)
+        let confirmed = (0..<6).map { index in
+            let updated = pacificCalendar.date(byAdding: .day, value: index, to: date(2026, 8, 29))!
+            return confirmedBatch(
+                name: "批次\(index)",
+                purchasedAt: date(2026, 8, 20),
+                projectedFinishAt: date(2026, 8, 24),
+                finishedAt: date(2026, 8, 29),
+                updatedAt: updated
+            )
+        }
+        let listing = FridgeUrgency.listing(
+            from: confirmed,
+            now: now,
+            calendar: pacificCalendar,
+            lastGroceryReceiptAt: lastReceipt
+        )
+        XCTAssertEqual(listing.rows.count, FridgeUrgency.recentCompletedLimit)
+        XCTAssertEqual(listing.olderCompletedCount, 2)
+        XCTAssertEqual(listing.olderCompletedHint, "另有 2 样更早吃完的")
+        XCTAssertEqual(listing.rows.map(\.batch.displayName), ["批次5", "批次4", "批次3", "批次2"])
+    }
+
+    func testWastedConfirmedUsesThrownCaption() {
+        let now = date(2026, 9, 3)
+        let wasted = confirmedBatch(
+            name: "菠菜",
+            purchasedAt: date(2026, 8, 28),
+            projectedFinishAt: date(2026, 9, 2),
+            finishedAt: date(2026, 9, 2),
+            updatedAt: date(2026, 9, 2),
+            wastedFraction: 0.35
+        )
+        let row = FridgeUrgency.listing(
+            from: [wasted],
+            now: now,
+            calendar: pacificCalendar,
+            lastGroceryReceiptAt: date(2026, 9, 1)
+        ).rows.first
+        XCTAssertEqual(row?.decisionCaption, "扔了 35%")
+    }
+
+    func testDoneSectionSortsAfterUnknownAndDropsEstimateMark() {
+        let now = date(2026, 9, 3)
+        let rice = batch(
+            name: "大米",
+            purchasedAt: date(2026, 8, 31),
+            projectedFinishAt: nil,
+            source: .none,
+            state: .unknownCycle
+        )
+        let tofu = confirmedBatch(
+            name: "豆腐",
+            purchasedAt: date(2026, 8, 24),
+            projectedFinishAt: date(2026, 8, 27),
+            finishedAt: date(2026, 9, 2),
+            updatedAt: date(2026, 9, 2)
+        )
+        let sections = FridgeUrgency.sections(
+            from: FridgeUrgency.listing(
+                from: [tofu, rice],
+                now: now,
+                calendar: pacificCalendar,
+                lastGroceryReceiptAt: date(2026, 9, 1)
+            ).rows
+        )
+        XCTAssertEqual(sections.map(\.group), [.unknown, .done])
     }
 
     func testPresumedFinishedGoesToOverdueWithComputedOverrun() {
@@ -174,6 +326,7 @@ final class FridgeUrgencyTests: XCTestCase {
         XCTAssertEqual(FridgeUrgencyGroup.soon.title, "这两天")
         XCTAssertEqual(FridgeUrgencyGroup.later.title, "还早")
         XCTAssertEqual(FridgeUrgencyGroup.unknown.title, "说不准")
+        XCTAssertEqual(FridgeUrgencyGroup.done.title, "已完成")
     }
 
     func testOverdueSortsMostOverdueFirst() {

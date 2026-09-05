@@ -721,6 +721,7 @@ final class UISnapshotHarnessTests: XCTestCase {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         var receipts: [Receipt] = []
         var items: [ReceiptItem] = []
+        var groceryItemIdsByWeek: [Int: [UUID]] = [:]
         func visit(weeksAgo: Int, category: ReceiptCategory, lines: [(String, String, Int, PackSize?)]) {
             let date = snapshotDate(daysOffset: -(weeksAgo * 7 + 1))
             let id = UUID()
@@ -732,9 +733,13 @@ final class UISnapshotHarnessTests: XCTestCase {
                 category: category
             ))
             for (name, sourceLine, amount, weight) in lines {
-                items.append(ReceiptItem(id: UUID(), receiptId: id, name: name, quantity: 1,
+                let itemId = UUID()
+                items.append(ReceiptItem(id: itemId, receiptId: id, name: name, quantity: 1,
                                          amountMinor: amount, sourceLineReference: sourceLine,
                                          weight: weight))
+                if category == .groceries, name != "大米" {
+                    groceryItemIdsByWeek[weeksAgo, default: []].append(itemId)
+                }
             }
         }
 
@@ -762,9 +767,31 @@ final class UISnapshotHarnessTests: XCTestCase {
             ItemShare(id: UUID(), receiptItemId: $0.id, personId: me.id,
                       amountMinor: $0.amountMinor, isManualOverride: false)
         }
+        // 已完成：上次入账（week 0 = Sep 2）之后确认的两条能看见；
+        // 更早确认的收成「另有 N 样」。week 1 留给「该吃了」。
+        var stockRecords: [PantryStockRecord] = []
+        if let recent = groceryItemIdsByWeek[3] {
+            for (offset, itemId) in recent.prefix(2).enumerated() {
+                stockRecords.append(PantryStockRecord(
+                    receiptItemId: itemId,
+                    finishedAt: snapshotDate(daysOffset: -(offset + 1)),
+                    updatedAt: snapshotDate(daysOffset: -offset)
+                ))
+            }
+        }
+        for week in 5...7 {
+            for itemId in groceryItemIdsByWeek[week] ?? [] {
+                stockRecords.append(PantryStockRecord(
+                    receiptItemId: itemId,
+                    finishedAt: snapshotDate(daysOffset: -(week * 7)),
+                    updatedAt: snapshotDate(daysOffset: -20)
+                ))
+            }
+        }
         let ledger = LedgerViewModel(
             selfPerson: me, people: [], initialBalances: [:],
-            receipts: receipts, receiptItems: items, itemShares: shares
+            receipts: receipts, receiptItems: items, itemShares: shares,
+            pantryStockRecords: stockRecords
         )
         func profile(_ sourceLine: String, _ name: String, protein: Decimal, unitGrams: Decimal? = nil) {
             let key = PantryItemKeyBuilder.make(sourceLine: sourceLine, fallbackName: "")
@@ -779,14 +806,15 @@ final class UISnapshotHarnessTests: XCTestCase {
         return ledger
     }
 
-    /// 紧迫度列表专用：四个分组同时有行。
+    /// 紧迫度列表专用：四个分组同时有行，再加一条已完成。
     /// now = 2026-09-03。每样只买够算出分组的次数，避免蛋白质那套八周账本
     /// 把「该吃了」堆成一长串、把另外三组挤出画面。
     private static func demoUrgencyLedgerViewModel() -> LedgerViewModel {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         var receipts: [Receipt] = []
         var items: [ReceiptItem] = []
-        func add(daysOffset: Int, lines: [(String, String, Int)]) {
+        @discardableResult
+        func add(daysOffset: Int, lines: [(String, String, Int)]) -> [UUID] {
             let date = snapshotDate(daysOffset: daysOffset)
             let id = UUID()
             receipts.append(Receipt(
@@ -796,11 +824,13 @@ final class UISnapshotHarnessTests: XCTestCase {
                 discountMinor: 0, rawOCRLayout: nil, createdAt: date, updatedAt: date,
                 category: .groceries
             ))
-            for (name, sourceLine, amount) in lines {
+            return lines.map { name, sourceLine, amount in
+                let itemId = UUID()
                 items.append(ReceiptItem(
-                    id: UUID(), receiptId: id, name: name, quantity: 1,
+                    id: itemId, receiptId: id, name: name, quantity: 1,
                     amountMinor: amount, sourceLineReference: sourceLine
                 ))
+                return itemId
             }
         }
         // 菠菜 Aug 28，保质期 5 天 → 超了 1 天（该吃了，标「估」）
@@ -815,13 +845,32 @@ final class UISnapshotHarnessTests: XCTestCase {
             ("鸡蛋", "EGGS DOZEN", 599),     // Aug 31，保质期 28 天 → 还早
             ("大米", "RICE 5 LB", 1499),     // 非生鲜、只买一次 → 说不准
         ])
+        // 豆腐 Aug 24，Sep 2 确认吃完——上次入账是 Sep 1，应出现在已完成。
+        let tofuId = add(daysOffset: -10, lines: [("豆腐", "FIRM TOFU", 299)]).first
+        let olderTofu = add(daysOffset: -18, lines: [("豆腐", "FIRM TOFU", 279)]).first
         let shares = items.map {
             ItemShare(id: UUID(), receiptItemId: $0.id, personId: me.id,
                       amountMinor: $0.amountMinor, isManualOverride: false)
         }
+        var stockRecords: [PantryStockRecord] = []
+        if let tofuId {
+            stockRecords.append(PantryStockRecord(
+                receiptItemId: tofuId,
+                finishedAt: snapshotDate(daysOffset: -1),
+                updatedAt: snapshotDate(daysOffset: -1)
+            ))
+        }
+        if let olderTofu {
+            stockRecords.append(PantryStockRecord(
+                receiptItemId: olderTofu,
+                finishedAt: snapshotDate(daysOffset: -16),
+                updatedAt: snapshotDate(daysOffset: -16)
+            ))
+        }
         return LedgerViewModel(
             selfPerson: me, people: [], initialBalances: [:],
-            receipts: receipts, receiptItems: items, itemShares: shares
+            receipts: receipts, receiptItems: items, itemShares: shares,
+            pantryStockRecords: stockRecords
         )
     }
 
