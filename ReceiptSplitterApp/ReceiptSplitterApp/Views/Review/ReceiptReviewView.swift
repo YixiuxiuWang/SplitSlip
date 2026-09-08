@@ -21,6 +21,9 @@ struct ReceiptReviewView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 手动展开小费卡片。餐饮票和已经加过小费的票自动展开，不用点这一下。
     @State private var didExpandTip = false
+    /// 未归类行用 offset 当 id 时，删中间一行会让 SwiftUI 以为是最后一行消失，
+    /// 动画跑在错的行上。给每行一个稳定 UUID。
+    @State private var unassignedLineIDs: [UUID]
     @ScaledMetric(relativeTo: .headline) private var itemIconSize: CGFloat = 34
     /// 金额框的宽度**上限**，不是常驻宽度——框内用隐形 Text 按当前金额撑尺寸
     /// （见 editableItemRow），金额短时把地还给商品名。96 只兜离谱长的金额。
@@ -50,6 +53,9 @@ struct ReceiptReviewView: View {
         onReceiptSaved: @escaping () -> Void
     ) {
         _viewModel = State(initialValue: viewModel)
+        _unassignedLineIDs = State(
+            initialValue: viewModel.parsedReceipt.unassignedAmountLines.map { _ in UUID() }
+        )
         self.ledgerViewModel = ledgerViewModel
         self.source = source
         self.existingReceipt = existingReceipt
@@ -453,8 +459,9 @@ struct ReceiptReviewView: View {
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
 
-                ForEach(Array(viewModel.parsedReceipt.unassignedAmountLines.enumerated()), id: \.offset) { index, line in
-                    unassignedLineRow(index: index, line: line)
+                ForEach(Array(zip(unassignedLineIDs, viewModel.parsedReceipt.unassignedAmountLines)), id: \.0) { id, line in
+                    unassignedLineRow(id: id, line: line)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             .cardEntrance(2)
@@ -469,7 +476,7 @@ struct ReceiptReviewView: View {
     /// 并排时"转为项目"四个字加叉号按钮在无障碍字号下要吃掉 230pt 开外，原文只剩
     /// 三四个字（"SUBT / OTAL…"），所以换轴：原文一行，两个动作挪到下面一行。
     /// 行数上限同理放开——AX5 下卡死两行照样把整句截没。
-    private func unassignedLineRow(index: Int, line: String) -> some View {
+    private func unassignedLineRow(id: UUID, line: String) -> some View {
         AdaptiveHStack(spacing: 12, alignment: .center) {
             Text(line)
                 .font(.subheadline)
@@ -479,7 +486,11 @@ struct ReceiptReviewView: View {
 
             HStack(spacing: 12) {
                 Button("转为项目") {
-                    viewModel.convertUnassignedLineToItem(at: index)
+                    guard let index = unassignedLineIDs.firstIndex(of: id) else { return }
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.convertUnassignedLineToItem(at: index)
+                        unassignedLineIDs.remove(at: index)
+                    }
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppTheme.primary)
@@ -490,7 +501,11 @@ struct ReceiptReviewView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    viewModel.ignoreUnassignedLine(at: index)
+                    guard let index = unassignedLineIDs.firstIndex(of: id) else { return }
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.ignoreUnassignedLine(at: index)
+                        unassignedLineIDs.remove(at: index)
+                    }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
@@ -512,7 +527,9 @@ struct ReceiptReviewView: View {
                 CardHeader(icon: "list.bullet", title: "项目", tint: AppTheme.primary)
                 Spacer()
                 Button {
-                    viewModel.addItem()
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.addItem()
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.headline.weight(.semibold))
@@ -530,6 +547,7 @@ struct ReceiptReviewView: View {
 
             ForEach(Array(viewModel.itemRowIdentifiers.enumerated()), id: \.element) { index, _ in
                 editableItemRow(index: index)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
@@ -618,7 +636,9 @@ struct ReceiptReviewView: View {
                 .fixedSize(horizontal: true, vertical: false)
 
                 Button {
-                    viewModel.removeItem(at: index)
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.removeItem(at: index)
+                    }
                 } label: {
                     Image(systemName: "minus")
                         .font(.caption.weight(.bold))

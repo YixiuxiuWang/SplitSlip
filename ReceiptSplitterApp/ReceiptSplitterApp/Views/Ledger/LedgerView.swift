@@ -19,8 +19,12 @@ struct LedgerView: View {
                     heroPanel.cardEntrance(0)
                     VStack(alignment: .leading, spacing: 26) {
                         settlementCTA.cardEntrance(1)
-                        peopleSection.cardEntrance(2)
-                        recentSection.cardEntrance(3)
+                        peopleSection
+                            .cardEntrance(2)
+                            .animation(.snappy(duration: 0.3), value: viewModel.people.isEmpty)
+                        recentSection
+                            .cardEntrance(3)
+                            .animation(.snappy(duration: 0.3), value: viewModel.receipts.isEmpty)
                     }
                     .padding(.horizontal, 24)
                 }
@@ -255,11 +259,13 @@ struct LedgerView: View {
             }
             .frame(maxWidth: .infinity)
             .appCard(cornerRadius: 24, padding: 24)
+            .transition(.move(edge: .top).combined(with: .opacity))
         } else {
             VStack(spacing: 14) {
                 peopleList
                 settledSection
             }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -395,6 +401,7 @@ struct LedgerView: View {
                     Spacer()
                 }
                 .appCard(cornerRadius: 20, padding: 16)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 ForEach(viewModel.receipts(matching: "", currency: nil).prefix(6).map { $0 }) { receipt in
                     NavigationLink {
