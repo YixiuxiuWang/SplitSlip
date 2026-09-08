@@ -151,7 +151,7 @@ struct ReceiptReviewView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("商家")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                 TextField("商家", text: $viewModel.parsedReceipt.merchantName)
                     .font(.title3.weight(.bold))
@@ -160,7 +160,7 @@ struct ReceiptReviewView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("日期")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                 TextField("YYYY-MM-DD", text: $viewModel.parsedReceipt.dateISO8601)
                     .font(.headline)
@@ -170,7 +170,7 @@ struct ReceiptReviewView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("付款人")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                 Picker("付款人", selection: $selectedPayerId) {
                     ForEach(people) { person in
@@ -184,7 +184,7 @@ struct ReceiptReviewView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("分类")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                 Picker("分类", selection: Binding(
                     get: { viewModel.parsedReceipt.category ?? .other },
@@ -206,7 +206,7 @@ struct ReceiptReviewView: View {
 
             HStack {
                 Text("结构化结果")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
@@ -240,7 +240,7 @@ struct ReceiptReviewView: View {
                 }
             }
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     private var summarySection: some View {
@@ -263,7 +263,7 @@ struct ReceiptReviewView: View {
                     Button("加小费") {
                         withAnimation(.easeOut(duration: 0.2)) { didExpandTip = true }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
@@ -319,7 +319,7 @@ struct ReceiptReviewView: View {
                     .monospacedDigit()
             }
         }
-        .appCard(cornerRadius: 18, padding: 18)
+        .appCard(cornerRadius: Radius.compact, padding: 18)
     }
 
     @ViewBuilder
@@ -492,7 +492,7 @@ struct ReceiptReviewView: View {
                         unassignedLineIDs.remove(at: index)
                     }
                 }
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -518,7 +518,7 @@ struct ReceiptReviewView: View {
                 .accessibilityLabel("忽略该行")
             }
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private var itemsSection: some View {
@@ -531,9 +531,8 @@ struct ReceiptReviewView: View {
                         viewModel.addItem()
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    AddButtonLabel()
                         .font(.headline.weight(.semibold))
-                        .frame(width: 38, height: 38)
                         .background(AppTheme.surface)
                         .foregroundStyle(AppTheme.primary)
                         .clipShape(Circle())
@@ -651,7 +650,7 @@ struct ReceiptReviewView: View {
                 .accessibilityLabel("删除项目")
             }
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func editableAmountRow(field: ReceiptReviewViewModel.SummaryField) -> some View {
@@ -676,7 +675,7 @@ struct ReceiptReviewView: View {
                 .monospacedDigit()
                 .frame(maxWidth: summaryAmountFieldWidth, alignment: .trailing)
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private var continueButton: some View {

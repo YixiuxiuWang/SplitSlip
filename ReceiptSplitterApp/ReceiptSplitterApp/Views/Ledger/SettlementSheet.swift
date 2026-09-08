@@ -22,7 +22,7 @@ struct SettlementSheet: View {
                             .font(.headline)
                         Spacer()
                         Text("待结清 \(Money(minorUnits: viewModel.maxAmountMinor, currency: viewModel.currency).displayString)")
-                            .font(.caption.weight(.semibold))
+                            .font(.fieldLabel)
                             .foregroundStyle(AppTheme.muted)
                             .monospacedDigit()
                     }
@@ -42,7 +42,7 @@ struct SettlementSheet: View {
                     }
                     .padding(14)
                     .background(AppTheme.surfaceTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
 
                     HStack(spacing: 10) {
                         quickAmountChip("全额") { viewModel.applyFullAmount() }
@@ -51,7 +51,7 @@ struct SettlementSheet: View {
 
                     settlementHint
                 }
-                .appCard(cornerRadius: 24, padding: 18)
+                .appCard(cornerRadius: Radius.card, padding: 18)
 
                 Spacer()
 
@@ -103,7 +103,7 @@ struct SettlementSheet: View {
 
     private func quickAmountChip(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.caption.weight(.semibold))
+            .font(.fieldLabel)
             .foregroundStyle(AppTheme.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)

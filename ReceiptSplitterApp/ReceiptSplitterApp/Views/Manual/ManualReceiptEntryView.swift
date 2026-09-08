@@ -44,7 +44,7 @@ struct ManualReceiptEntryView: View {
                             Text(item.name)
                             Spacer()
                             Text(viewModel.displayString(for: item))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.muted)
                         }
                     }
                 }
@@ -53,7 +53,7 @@ struct ManualReceiptEntryView: View {
             if let errorMessage = viewModel.errorMessage {
                 Section {
                     Text(errorMessage)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(AppTheme.negative)
                 }
             }
         }

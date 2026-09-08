@@ -71,16 +71,15 @@ struct ParticipantSelectionView: View {
                         toggleSelectAll()
                     }
                 }
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
                 .buttonStyle(.plain)
 
                 Button {
                     showAddPerson = true
                 } label: {
-                    Image(systemName: "plus")
+                    AddButtonLabel()
                         .font(.headline.weight(.semibold))
-                        .frame(width: 38, height: 38)
                         .background(AppTheme.surface)
                         .foregroundStyle(AppTheme.primary)
                         .clipShape(Circle())
@@ -130,7 +129,7 @@ struct ParticipantSelectionView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isSelected ? color : AppTheme.quiet)
             }
-            .appCard(cornerRadius: 20, padding: 16)
+            .appCard(cornerRadius: Radius.compact, padding: 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

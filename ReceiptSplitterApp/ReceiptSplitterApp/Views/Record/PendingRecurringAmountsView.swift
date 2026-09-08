@@ -22,9 +22,11 @@ struct PendingRecurringAmountsView: View {
         .background(AppTheme.background)
         .overlay {
             if entries.isEmpty {
-                Text("没有待填的定期账单")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
+                EmptyStateView(
+                    icon: "dollarsign.circle",
+                    title: "没有待填的定期账单",
+                    tint: Color(hex: AppTheme.warmHex)
+                )
             }
         }
     }
@@ -52,7 +54,7 @@ private struct PendingRecurringAmountRow: View {
                 }
                 Spacer()
                 Text("待填")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)

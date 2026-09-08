@@ -204,7 +204,7 @@ struct PillSegmentedControl<Value: Hashable>: View {
                     }
                 } label: {
                     Text(title(value))
-                        .font(.caption.weight(.semibold))
+                        .font(.fieldLabel)
                         .foregroundStyle(selection == value ? .white : AppTheme.muted)
                         // 兜底：标签再长也是把字缩小，而不是把控件顶出容器。
                         .lineLimit(1)
@@ -286,6 +286,18 @@ struct PersonAvatar: View {
     }
 }
 
+/// 小号「添加」动作共用的图标与尺寸。调用处保留所在表面的配色和按钮行为；
+/// 工具栏也可复用这个 label，由系统负责外观，不额外叠一层圆底。
+/// 首屏 CircularIconButton 和英雄面板 HeroCircleButton 属于另一层级。
+struct AddButtonLabel: View {
+    private static let size: CGFloat = 38
+
+    var body: some View {
+        Image(systemName: "plus")
+            .frame(width: Self.size, height: Self.size)
+    }
+}
+
 /// Press feedback for tappable cards: a subtle scale + dim on touch so cards
 /// feel physical instead of flat. Apply in place of `.buttonStyle(.plain)`.
 struct CardButtonStyle: ButtonStyle {
@@ -312,7 +324,7 @@ struct RowButtonStyle: ButtonStyle {
 /// 按开关决定要不要套卡片外壳。
 struct OptionalCard: ViewModifier {
     let enabled: Bool
-    var cornerRadius: CGFloat = 24
+    var cornerRadius: CGFloat = Radius.card
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -325,17 +337,16 @@ struct OptionalCard: ViewModifier {
 }
 
 /// Friendly empty-state block: a themed icon in a soft gradient disc above a
-/// title and one-line hint. Replaces the plain system `ContentUnavailableView`
+/// title and optional one-line hint. Replaces the plain system `ContentUnavailableView`
 /// so empty screens still feel designed.
 struct EmptyStateView: View {
     let icon: String
     let title: String
-    let message: String
+    var message: String? = nil
     /// 跟着所在页的语义色走。不给就用主题绿。
     /// 空态原来通篇一个绿，跟它所在的那张卡/那一页毫无关系；
     /// 带上色之后，「统计页的空态」和「冰箱的空态」一眼就分得出。
     var tint: Color = AppTheme.primary
-    @State private var isFloating = false
 
     var body: some View {
         VStack(spacing: Space.md) {
@@ -354,15 +365,15 @@ struct EmptyStateView: View {
                     .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(tint)
             }
-            .offset(y: isFloating ? -4 : 3)
-            .animation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true), value: isFloating)
-            .onAppear { isFloating = true }
             Text(title)
                 .font(.rowTitle)
-            Text(message)
-                .font(.supporting)
-                .foregroundStyle(AppTheme.muted)
                 .multilineTextAlignment(.center)
+            if let message {
+                Text(message)
+                    .font(.supporting)
+                    .foregroundStyle(AppTheme.muted)
+                    .multilineTextAlignment(.center)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
@@ -371,7 +382,7 @@ struct EmptyStateView: View {
 }
 
 struct AppCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 24
+    var cornerRadius: CGFloat = Radius.card
     var padding: CGFloat = 18
 
     func body(content: Content) -> some View {
@@ -418,78 +429,16 @@ struct AppScreenBackground: ViewModifier {
     }
 }
 
-/// Soft, low-opacity theme-color wave bands framing the top and bottom of every
-/// screen, each offset in phase so they weave together. Smaller bands top and
-/// bottom keep the middle calm. Purely decorative depth under the content cards.
 struct AppBackground: View {
-    private struct Wave {
-        let color: Color
-        let baseline: CGFloat
-        let amplitude: CGFloat
-        let phase: CGFloat
-        let opacity: Double
-    }
-
-    // Drawn back-to-front: earlier entries sit behind later ones.
-    private let topWaves: [Wave] = [
-        Wave(color: Color(hex: AppTheme.alexHex), baseline: 0.165, amplitude: 0.036, phase: 0.20, opacity: 0.09),
-        Wave(color: Color(hex: AppTheme.selfHex), baseline: 0.11, amplitude: 0.040, phase: 0.60, opacity: 0.10)
-    ]
-    private let bottomWaves: [Wave] = [
-        Wave(color: Color(hex: AppTheme.warmHex), baseline: 0.16, amplitude: 0.034, phase: 0.30, opacity: 0.075),
-        Wave(color: Color(hex: AppTheme.miaHex), baseline: 0.115, amplitude: 0.038, phase: 0.70, opacity: 0.085)
-    ]
-
     var body: some View {
-        ZStack {
-            AppTheme.background
-            ForEach(0..<topWaves.count, id: \.self) { index in
-                let wave = topWaves[index]
-                WaveBand(edge: .top, baselineRatio: wave.baseline, amplitudeRatio: wave.amplitude, phase: wave.phase)
-                    .fill(wave.color.opacity(wave.opacity))
-            }
-            ForEach(0..<bottomWaves.count, id: \.self) { index in
-                let wave = bottomWaves[index]
-                WaveBand(edge: .bottom, baselineRatio: wave.baseline, amplitudeRatio: wave.amplitude, phase: wave.phase)
-                    .fill(wave.color.opacity(wave.opacity))
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}
-
-/// A band filling from one edge (top or bottom) to a single gentle sine curve.
-private struct WaveBand: Shape {
-    enum Edge { case top, bottom }
-
-    var edge: Edge
-    var baselineRatio: CGFloat
-    var amplitudeRatio: CGFloat
-    var phase: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let amplitude = rect.height * amplitudeRatio
-        let steps = 48
-        let baseline = edge == .top ? rect.height * baselineRatio : rect.height * (1 - baselineRatio)
-        let edgeY: CGFloat = edge == .top ? 0 : rect.height
-        path.move(to: CGPoint(x: 0, y: edgeY))
-        path.addLine(to: CGPoint(x: 0, y: baseline))
-        for step in 0...steps {
-            let t = CGFloat(step) / CGFloat(steps)
-            let x = rect.width * t
-            let y = baseline + sin((t + phase) * 2 * .pi) * amplitude
-            path.addLine(to: CGPoint(x: x, y: y))
-        }
-        path.addLine(to: CGPoint(x: rect.width, y: edgeY))
-        path.closeSubpath()
-        return path
+        AppTheme.background
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
 extension View {
-    func appCard(cornerRadius: CGFloat = 24, padding: CGFloat = 18) -> some View {
+    func appCard(cornerRadius: CGFloat = Radius.card, padding: CGFloat = 18) -> some View {
         modifier(AppCardModifier(cornerRadius: cornerRadius, padding: padding))
     }
 
@@ -584,7 +533,7 @@ struct HeroPanel<Content: View>: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.hero, style: .continuous))
             .shadow(color: AppTheme.heroTop.opacity(0.16), radius: 14, x: 0, y: 8)
         }
         // 左右内缩做成悬浮卡，而不是满幅出血。出血到状态栏更狠，但状态栏文字
@@ -668,7 +617,7 @@ struct DarkSegmentedControl<Value: Hashable>: View {
             }
         } label: {
             Text(title(value))
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(textColor)
                 .frame(width: segmentWidth, height: 28)
                 .padding(.horizontal, segmentWidth == nil ? 14 : 0)
@@ -784,6 +733,16 @@ enum Space {
     static let xxl: CGFloat = 28
 }
 
+/// 圆角按容器层级取值；胶囊和圆形继续用 Capsule / Circle，不靠大数模拟。
+/// 保留主力 18 / 24 和四个首页共用的 32；小控件的 10 / 12 / 14 收到 12。
+enum Radius {
+    static let chart: CGFloat = 4       // 图表扇区、柱端，不能套卡片圆角
+    static let small: CGFloat = 12      // 图标色块、短条、卡内按钮和输入框
+    static let compact: CGFloat = 18    // 紧凑卡片、列表行、分账网格与提示条
+    static let card: CGFloat = 24       // 标准分节卡、整组列表和浮动面板
+    static let hero: CGFloat = 32       // 四个首页共用的深色英雄面板
+}
+
 /// 一条用发丝分隔线均分的指标带。
 ///
 /// 卡片底部那排附属数字，原来是「左边一个 + Spacer + 右边竖排两个」，
@@ -858,9 +817,9 @@ struct CardHeader<Trailing: View>: View {
                         endPoint: .bottom
                     )
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
                         .strokeBorder(tint.opacity(0.14), lineWidth: 0.5)
                 }
 

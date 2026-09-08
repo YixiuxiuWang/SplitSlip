@@ -209,7 +209,7 @@ struct RecordView: View {
                 }
             }
         }
-        .appCard(cornerRadius: 20, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
         .frame(maxWidth: .infinity)
     }
 
@@ -260,7 +260,7 @@ struct RecordView: View {
                         }
                     }
                 }
-                .appCard(cornerRadius: 22, padding: 0)
+                .appCard(cornerRadius: Radius.card, padding: 0)
             }
             .cardEntrance(hasPendingRecurring ? 3 : 2)
         }
@@ -284,7 +284,7 @@ struct RecordView: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text("定期账单")
-                            .font(.caption.weight(.semibold))
+                            .font(.fieldLabel)
                             .foregroundStyle(AppTheme.muted)
                         Text("\(pendingCount) 笔待填金额")
                             .font(.headline)
@@ -294,7 +294,7 @@ struct RecordView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: 22, padding: 16)
+                .appCard(cornerRadius: Radius.compact, padding: 16)
             }
             .buttonStyle(CardButtonStyle())
             .cardEntrance(1)
@@ -314,7 +314,7 @@ struct RecordView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(draftCaption)
-                        .font(.caption.weight(.semibold))
+                        .font(.fieldLabel)
                         .foregroundStyle(AppTheme.muted)
                     Text(draftTitle)
                         .font(.headline)
@@ -326,7 +326,7 @@ struct RecordView: View {
                         .foregroundStyle(AppTheme.quiet)
                 }
             }
-            .appCard(cornerRadius: 22, padding: 16)
+            .appCard(cornerRadius: Radius.compact, padding: 16)
         }
         .buttonStyle(CardButtonStyle())
         .disabled(!isDraftActionable)

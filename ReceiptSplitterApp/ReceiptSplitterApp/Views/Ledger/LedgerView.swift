@@ -113,7 +113,7 @@ struct LedgerView: View {
             if hasBalance {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(netLabel(net))
-                        .font(.caption.weight(.semibold))
+                        .font(.fieldLabel)
                         .tracking(0.6)
                         .foregroundStyle(AppTheme.onHeroMuted)
 
@@ -222,7 +222,7 @@ struct LedgerView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: 20, padding: 16)
+                .appCard(cornerRadius: Radius.compact, padding: 16)
             }
             .buttonStyle(CardButtonStyle())
         }
@@ -258,7 +258,7 @@ struct LedgerView: View {
                 .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
-            .appCard(cornerRadius: 24, padding: 24)
+            .appCard(cornerRadius: Radius.card, padding: 24)
             .transition(.move(edge: .top).combined(with: .opacity))
         } else {
             VStack(spacing: 14) {
@@ -295,7 +295,7 @@ struct LedgerView: View {
                         }
                     }
                 }
-                .appCard(cornerRadius: 24, padding: 0)
+                .appCard(cornerRadius: Radius.card, padding: 0)
             }
         }
     }
@@ -327,7 +327,7 @@ struct LedgerView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: 18, padding: 16)
+                .appCard(cornerRadius: Radius.compact, padding: 16)
             }
             .buttonStyle(CardButtonStyle())
 
@@ -363,7 +363,7 @@ struct LedgerView: View {
                 .foregroundStyle(AppTheme.muted)
             Spacer()
         }
-        .appCard(cornerRadius: 20, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private var recentSection: some View {
@@ -400,7 +400,7 @@ struct LedgerView: View {
                     }
                     Spacer()
                 }
-                .appCard(cornerRadius: 20, padding: 16)
+                .appCard(cornerRadius: Radius.compact, padding: 16)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 ForEach(viewModel.receipts(matching: "", currency: nil).prefix(6).map { $0 }) { receipt in
@@ -467,7 +467,7 @@ struct ReceiptRowLabel: View {
         }
         .padding(.horizontal, showsCard ? 0 : Space.lg)
         .padding(.vertical, showsCard ? 0 : Space.md)
-        .modifier(OptionalCard(enabled: showsCard, cornerRadius: 20))
+        .modifier(OptionalCard(enabled: showsCard, cornerRadius: Radius.compact))
     }
 
     private func chip(_ text: String, background: Color, foreground: Color,
@@ -636,7 +636,7 @@ private struct SettlementOverviewView: View {
                 }
             }
         }
-        .appCard(cornerRadius: 24, padding: 18)
+        .appCard(cornerRadius: Radius.card, padding: 18)
     }
 
     private func outstandingRow(_ person: Person) -> some View {
@@ -654,7 +654,7 @@ private struct SettlementOverviewView: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(AppTheme.quiet)
         }
-        .appCard(cornerRadius: 20, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func signedAmount(_ minorUnits: Int, currency: Currency) -> some View {
@@ -851,7 +851,7 @@ struct ReceiptDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .appCard(cornerRadius: 18, padding: 16)
+                    .appCard(cornerRadius: Radius.compact, padding: 16)
             } else {
                 ForEach(receiptItems) { item in
                     itemRow(item)
@@ -869,7 +869,7 @@ struct ReceiptDetailView: View {
                 .font(.headline.weight(.semibold))
                 .monospacedDigit()
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func itemRow(_ item: ReceiptItem) -> some View {
@@ -894,7 +894,7 @@ struct ReceiptDetailView: View {
                 .font(.headline.weight(.semibold))
                 .monospacedDigit()
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func participantsText(for item: ReceiptItem) -> String {

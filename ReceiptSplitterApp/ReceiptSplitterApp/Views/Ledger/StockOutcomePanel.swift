@@ -79,7 +79,7 @@ struct StockOutcomePanel: View {
             actions
         }
         .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .shadow(color: AppTheme.ink.opacity(0.16), radius: 28, y: 12)
         .frame(maxWidth: 420)
     }
@@ -184,7 +184,7 @@ struct StockOutcomePanel: View {
                     // 商品色只负责标身份（顶部那个圆点）。
                     .background(AppTheme.primary)
                     .foregroundStyle(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
             }
             .buttonStyle(.plain)
 

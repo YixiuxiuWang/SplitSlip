@@ -108,7 +108,7 @@ struct PantryProfileView: View {
                 }
             }
             .background(AppTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         }
     }
 
@@ -132,7 +132,7 @@ struct PantryProfileView: View {
                 if gap.missing.contains(.nutrition) { missingChip("缺营养") }
             }
             Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.muted)
         }
         .padding(.horizontal, 14)
@@ -189,7 +189,7 @@ struct PantryProfileView: View {
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
+                                .font(.fieldLabel)
                                 .foregroundStyle(AppTheme.muted)
                         }
                         .padding(.horizontal, 14)
@@ -202,7 +202,7 @@ struct PantryProfileView: View {
                 }
             }
             .background(AppTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         }
     }
 
@@ -221,9 +221,11 @@ struct PantryProfileView: View {
     }
 
     private var emptyState: some View {
-        Text("还没有扫过小票，先记几笔再回来填档案。")
-            .font(.footnote)
-            .foregroundStyle(AppTheme.muted)
+        EmptyStateView(
+            icon: "scalemass",
+            title: "还没有扫过小票，先记几笔再回来填档案。",
+            tint: Color(hex: AppTheme.selfHex)
+        )
     }
 }
 

@@ -203,19 +203,13 @@ struct PersonDetailView: View {
     }
 
     private var detailsEmptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .font(.title2)
-                .foregroundStyle(AppTheme.primary)
-            Text("暂无明细")
-                .font(.headline)
-            Text("该币种下还没有账单或结清记录")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.muted)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .appCard(cornerRadius: 24, padding: 24)
+        EmptyStateView(
+            icon: "doc.text.magnifyingglass",
+            title: "暂无明细",
+            message: "该币种下还没有账单或结清记录",
+            tint: AppTheme.primary
+        )
+        .appCard(cornerRadius: Radius.card, padding: 24)
     }
 
     private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
@@ -294,7 +288,7 @@ private struct ActivityRowView: View {
                 breakdownDetail(breakdown)
             }
         }
-        .appCard(cornerRadius: 18, padding: 16)
+        .appCard(cornerRadius: Radius.compact, padding: 16)
 
         if let onDelete {
             card.contextMenu {
@@ -348,7 +342,7 @@ private struct ActivityRowView: View {
                 .padding(.vertical, 10)
 
             Text("\(breakdown.owingPersonName) 在这单分得")
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.muted)
 
             ForEach(breakdown.lineItems, id: \.itemId) { line in

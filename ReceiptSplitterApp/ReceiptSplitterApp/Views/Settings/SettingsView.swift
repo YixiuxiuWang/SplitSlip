@@ -131,9 +131,9 @@ struct SettingsView: View {
                 .focused($apiKeyFieldFocused)
                 .padding(14)
                 .background(AppTheme.surfaceTint)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
                         .stroke(apiKeyFieldFocused ? AppTheme.primary.opacity(0.6) : AppTheme.line, lineWidth: 1)
                 }
 
@@ -179,13 +179,13 @@ struct SettingsView: View {
 
             feedbackRows
         }
-        .appCard(cornerRadius: 24, padding: 20)
+        .appCard(cornerRadius: Radius.card, padding: 20)
     }
 
     private var apiKeyStatusChip: some View {
         let isConfigured = !viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return Text(isConfigured ? "已配置" : "未配置")
-            .font(.caption.weight(.semibold))
+            .font(.fieldLabel)
             .foregroundStyle(isConfigured ? AppTheme.primary : AppTheme.muted)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -288,7 +288,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .appCard(cornerRadius: 24, padding: 20)
+        .appCard(cornerRadius: Radius.card, padding: 20)
     }
 
     // MARK: - 商品档案
@@ -323,13 +323,13 @@ struct SettingsView: View {
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.fieldLabel)
                             .foregroundStyle(AppTheme.muted)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .background(AppTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -370,13 +370,13 @@ struct SettingsView: View {
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.fieldLabel)
                             .foregroundStyle(AppTheme.muted)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .background(AppTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -398,9 +398,8 @@ struct SettingsView: View {
                     Button {
                         showAddPerson = true
                     } label: {
-                        Image(systemName: "plus")
+                        AddButtonLabel()
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: 32, height: 32)
                             .background(AppTheme.chipTint)
                             .foregroundStyle(AppTheme.primary)
                             .clipShape(Circle())
@@ -410,9 +409,11 @@ struct SettingsView: View {
                 }
 
                 if ledgerViewModel.people.isEmpty {
-                    Text("还没有成员，点右上角 + 添加；分账时也可以随时添加")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.muted)
+                    EmptyStateView(
+                        icon: "person.badge.plus",
+                        title: "还没有成员，点右上角 + 添加；分账时也可以随时添加",
+                        tint: Color(hex: AppTheme.miaHex)
+                    )
                 } else {
                     Text("点按成员可修改名字和主题色")
                         .font(.footnote)
@@ -453,7 +454,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: 24, padding: 20)
+            .appCard(cornerRadius: Radius.card, padding: 20)
         }
     }
 
@@ -500,7 +501,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .appCard(cornerRadius: 24, padding: 20)
+        .appCard(cornerRadius: Radius.card, padding: 20)
     }
 
     private func syncBudgetTexts() {
@@ -575,7 +576,7 @@ struct SettingsView: View {
                         .transition(.opacity)
                 }
             }
-            .appCard(cornerRadius: 24, padding: 20)
+            .appCard(cornerRadius: Radius.card, padding: 20)
         }
     }
 

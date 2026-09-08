@@ -192,7 +192,7 @@ struct SpendStatsView: View {
             ])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .appCard(cornerRadius: 24, padding: Space.xl)
+        .appCard(cornerRadius: Radius.card, padding: Space.xl)
     }
 
     /// 生活成本：把窗口内的花费摊成「每天多少钱」。
@@ -234,7 +234,7 @@ struct SpendStatsView: View {
             ])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .appCard(cornerRadius: 24, padding: Space.xl)
+        .appCard(cornerRadius: Radius.card, padding: Space.xl)
     }
 
     /// 生活成本卡的身份色。用暖橙——它讲的是「日子花多少」，
@@ -283,7 +283,7 @@ struct SpendStatsView: View {
             TrendChart(points: points, labels: labels, averageMajor: averageMajor)
                 .frame(height: trendChartHeight)
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     @ViewBuilder
@@ -352,13 +352,13 @@ struct SpendStatsView: View {
                     Text(over
                          ? "超支 \(Money(minorUnits: spent - budgetMinor, currency: selectedCurrency).displayString)"
                          : "结余 \(Money(minorUnits: remaining, currency: selectedCurrency).displayString)")
-                        .font(.caption.weight(.semibold))
+                        .font(.fieldLabel)
                         .foregroundStyle(over ? AppTheme.negative : (willOver ? AppTheme.muted : AppTheme.primary))
                         .monospacedDigit()
                 }
                 if let forecastLine {
                     Text(forecastLine.text)
-                        .font(forecastLine.isWarning ? .caption.weight(.semibold) : .caption)
+                        .font(forecastLine.isWarning ? .fieldLabel : .caption)
                         .foregroundStyle(forecastLine.isWarning ? AppTheme.negative : AppTheme.muted)
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -369,7 +369,7 @@ struct SpendStatsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
             }
-            .appCard(cornerRadius: 24, padding: 22)
+            .appCard(cornerRadius: Radius.card, padding: 22)
         }
     }
 
@@ -387,7 +387,7 @@ struct SpendStatsView: View {
                         innerRadius: .ratio(0.62),
                         angularInset: 1.5
                     )
-                    .cornerRadius(4)
+                    .cornerRadius(Radius.chart)
                     .foregroundStyle(AppTheme.categoryColor(entry.category))
                 }
                 .chartLegend(.hidden)
@@ -414,7 +414,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: 24, padding: 22)
+            .appCard(cornerRadius: Radius.card, padding: 22)
         }
     }
 
@@ -440,7 +440,7 @@ struct SpendStatsView: View {
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
             Text("\(Self.percent(entry.amountMinor, of: total))%")
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.muted)
                 .monospacedDigit()
                 .frame(width: 40, alignment: .trailing)
@@ -465,7 +465,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: 24, padding: 22)
+            .appCard(cornerRadius: Radius.card, padding: 22)
         }
     }
 
@@ -505,13 +505,13 @@ struct SpendStatsView: View {
                 )
                 .frame(width: proxy.size.width)
                 .mask(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
                         .frame(width: max(proxy.size.width * ratio, 36))
                 }
             }
         }
         .background(AppTheme.surfaceTint)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
     }
 
     /// Categorical colors for the merchant ranking, drawn from the app's person
@@ -536,7 +536,7 @@ struct SpendStatsView: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Text("×\(item.count)")
-                            .font(.caption.weight(.semibold))
+                            .font(.fieldLabel)
                             .foregroundStyle(AppTheme.primary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -549,7 +549,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: 24, padding: 22)
+            .appCard(cornerRadius: Radius.card, padding: 22)
         }
     }
 
@@ -816,7 +816,7 @@ struct ProteinTrendChart: View {
                     y: .value("当周采购", row.weekly)
                 )
                 .foregroundStyle(tint.opacity(0.22))
-                .cornerRadius(4)
+                .cornerRadius(Radius.chart)
             }
             ForEach(rows.filter { $0.rolling != nil }) { row in
                 LineMark(

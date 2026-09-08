@@ -141,13 +141,13 @@ struct FridgeView: View {
                     .padding(.horizontal, Space.lg)
                     .padding(.vertical, Space.md)
                     .background(Self.stockTint.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
 
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     // MARK: - 三段库存
@@ -192,7 +192,7 @@ struct FridgeView: View {
                 )
             }
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     // MARK: - 蛋白质趋势
@@ -263,7 +263,7 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     private func contextRow(icon: String, text: String) -> some View {
@@ -326,12 +326,12 @@ struct FridgeView: View {
                     .padding(.vertical, Space.md)
                     .background(Self.nutritionTint.opacity(0.14))
                     .foregroundStyle(Self.nutritionTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
             }
             .buttonStyle(.plain)
             .disabled(gaps.isEmpty || estimationState == .running)
         }
-        .appCard(cornerRadius: 24, padding: 22)
+        .appCard(cornerRadius: Radius.card, padding: 22)
     }
 
     private func runEstimation(for gaps: [PantryProfileGap]) async {

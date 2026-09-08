@@ -386,7 +386,7 @@ struct FridgeUrgencyList: View {
 
                 if !row.decisionCaption.isEmpty {
                     Text(row.decisionCaption)
-                        .font(.caption.weight(.semibold))
+                        .font(.fieldLabel)
                         .foregroundStyle(row.urgencyTint)
                         .fixedSize(horizontal: true, vertical: false)
                         .layoutPriority(1)

@@ -23,11 +23,11 @@ struct RecurringBillsView: View {
                         .foregroundStyle(AppTheme.muted)
 
                     if bills.isEmpty {
-                        Text("还没有定期账单")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 12)
+                        EmptyStateView(
+                            icon: "calendar.badge.plus",
+                            title: "还没有定期账单",
+                            tint: Color(hex: AppTheme.warmHex)
+                        )
                     } else {
                         VStack(spacing: 0) {
                             ForEach(Array(bills.enumerated()), id: \.element.id) { index, bill in
@@ -43,7 +43,7 @@ struct RecurringBillsView: View {
                                 }
                             }
                         }
-                        .appCard(cornerRadius: 22, padding: 4)
+                        .appCard(cornerRadius: Radius.card, padding: 4)
                     }
                 }
                 .padding(24)
@@ -59,7 +59,7 @@ struct RecurringBillsView: View {
                     Button {
                         isCreating = true
                     } label: {
-                        Image(systemName: "plus")
+                        AddButtonLabel()
                     }
                     .accessibilityLabel("添加定期账单")
                 }
@@ -105,7 +105,7 @@ struct RecurringBillsView: View {
             Spacer()
             if bill.isPaused {
                 Text("已暂停")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -113,7 +113,7 @@ struct RecurringBillsView: View {
                     .clipShape(Capsule())
             }
             Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.quiet)
         }
         .padding(.horizontal, 14)

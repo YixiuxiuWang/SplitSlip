@@ -54,9 +54,9 @@ struct SplitMatrixView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 16)
                             .background(AppTheme.chipTint)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
                                     .stroke(AppTheme.line, lineWidth: 1)
                             }
                     }
@@ -110,10 +110,9 @@ struct SplitMatrixView: View {
             Button {
                 showAddPerson = true
             } label: {
-                Image(systemName: "plus")
+                AddButtonLabel()
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(AppTheme.ink)
-                    .frame(width: 40, height: 40)
                     .background(AppTheme.surfaceTint)
                     .clipShape(Circle())
                     .overlay {
@@ -150,16 +149,16 @@ struct SplitMatrixView: View {
                         viewModel.applyEqualSplitToAllItems()
                     }
                 }
-                .font(.caption.weight(.semibold))
+                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
                 .buttonStyle(.plain)
                 .fixedSize()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(AppTheme.chipTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(AppTheme.chipTint, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
                     .stroke(AppTheme.line, lineWidth: 1)
             }
         }
@@ -169,7 +168,7 @@ struct SplitMatrixView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("本次参与人")
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
                 Spacer()
                 Text("\(viewModel.activePeople.count)/\(viewModel.people.count)")
@@ -220,7 +219,7 @@ struct SplitMatrixView: View {
                     }
 
                 Text(person.name)
-                    .font(.caption.weight(.semibold))
+                    .font(.fieldLabel)
                     .foregroundStyle(isActive ? AppTheme.ink : AppTheme.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -252,9 +251,9 @@ struct SplitMatrixView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
                 .stroke(AppTheme.line.opacity(0.7), lineWidth: 1)
         }
         .shadow(color: AppTheme.cardShadow, radius: 12, x: 0, y: 6)
@@ -318,7 +317,7 @@ struct SplitMatrixView: View {
                     .foregroundStyle(AppTheme.muted)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
-                    .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
             } else {
                 ForEach(viewModel.items) { item in
                     itemRow(item)
@@ -444,9 +443,9 @@ struct SplitMatrixView: View {
             cellStrip(for: item)
         }
         .padding(12)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
                 .stroke(AppTheme.lineSoft, lineWidth: 1)
         }
     }
