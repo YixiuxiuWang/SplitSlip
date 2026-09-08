@@ -23,15 +23,22 @@ enum AppTheme {
     static let miaHex = "#D88090"
     static let benHex = "#947D99"
     static let warmHex = "#D89161"
+    static let stoneHex = "#8A9278"
     static let negativeHex = "#DD4E70"
 
+    /// 给成员分色用的一组色。
+    ///
+    /// 和下面的商品色板同理，刻意**不含 `negativeHex`**：那个红是「欠款/超支」的语义色，
+    /// 拿它当某个人的代表色，在分账矩阵和欠款列表里就分不清「这是他的标志」还是
+    /// 「这笔有问题」。第六位用 `stoneHex`，是这套色板里唯一的黄绿区间（78°），
+    /// 和现有五色都拉得开。
     static let personColorPalette = [
         selfHex,
         alexHex,
         miaHex,
         benHex,
         warmHex,
-        negativeHex
+        stoneHex
     ]
 
     /// 给商品分色用的一组色。
