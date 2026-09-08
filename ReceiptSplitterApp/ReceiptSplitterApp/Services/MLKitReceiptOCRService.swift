@@ -114,11 +114,23 @@ enum OCRRecognitionScalePlanner {
     ) -> OCRRecognitionScaleDecision {
         let nominalFactor = Double(policy.nominalLongEdge) / Double(source.longEdge)
         guard isAdaptive else {
-            let shouldResample = abs(nominalFactor - 1) > resamplingTolerance
+            // 普通手机照片永远是 3:4，永远走这一支。以前它无条件把长边压到 3000——
+            // 那是为超长小票定的名义尺寸，对正常拍的票纯粹是在丢信息：一张
+            // 4284×5712 的照片被压成 2250×3000，而小票只占画面约三分之一宽，
+            // 于是每个字符从 37px 掉到 20px，淡墨的 `$` 就开始被读成 9 或 5。
+            //
+            // 现在这一支不再向下缩：小图仍按名义尺寸放大（保持原有行为），
+            // 大图原样送进识别器——这正是 86599cd 之前的做法，那时它是能用的。
+            // 8MP 硬顶留给自适应分片那一支：那里一张长条会被切成好几片，
+            // 每片都要单独常驻内存，才真的需要封顶。
+            let factor = max(1, nominalFactor)
+            let wasPixelCapped = false
+            let shouldResample = abs(factor - 1) > resamplingTolerance
             let targetSize: OCRPixelSize
             if shouldResample {
-                let targetShort = Int(ceil(nominalFactor * Double(source.shortEdge)))
-                targetSize = source.oriented(longEdge: policy.nominalLongEdge, shortEdge: targetShort)
+                let targetLong = max(1, Int((factor * Double(source.longEdge)).rounded(.down)))
+                let targetShort = max(1, Int((factor * Double(source.shortEdge)).rounded(.down)))
+                targetSize = source.oriented(longEdge: targetLong, shortEdge: targetShort)
             } else {
                 targetSize = source
             }
@@ -127,7 +139,7 @@ enum OCRRecognitionScalePlanner {
                 nominalLongEdge: policy.nominalLongEdge,
                 minimumShortEdge: policy.minimumShortEdge,
                 targetSize: targetSize,
-                wasPixelCapped: false,
+                wasPixelCapped: wasPixelCapped,
                 meetsMinimumShortEdge: true,
                 shouldResample: shouldResample,
                 allowsOriginalFallback: policy.role == .primary
