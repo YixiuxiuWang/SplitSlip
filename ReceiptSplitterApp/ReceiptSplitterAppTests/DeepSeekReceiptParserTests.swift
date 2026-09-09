@@ -220,6 +220,95 @@ final class DeepSeekReceiptParserTests: XCTestCase {
         XCTAssertTrue(feedback.contains("do not invent amounts"))
     }
 
+    func testVisionRequestCarriesOCRDraftImageAndV4SafetyFields() throws {
+        let parser = DeepSeekReceiptParser(apiKey: "sk-test")
+        let layout = OCRLayout(lines: [
+            OCRLine(text: "NOODLES 390", x: 0, y: 0.8, width: 1, height: 0.05)
+        ])
+        let previous = ParsedReceipt(
+            merchantName: "Great Wall",
+            dateISO8601: "",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Noodles", quantity: 1, amountMinor: 390, sourceLine: "NOODLES 390")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 300,
+            unassignedAmountLines: []
+        )
+        let jpegData = Data([0xFF, 0xD8, 0xFF])
+
+        let request = try parser.makeVisionRequest(
+            layout: layout,
+            currency: .usd,
+            previousReceipt: previous,
+            jpegData: jpegData
+        )
+        let body = try requestBodyJSON(from: request)
+
+        XCTAssertEqual(body["model"] as? String, "deepseek-v4-flash-vision-exp")
+        XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "disabled")
+        XCTAssertEqual(request.timeoutInterval, 60)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertTrue((messages[1]["content"] as? String)?.contains("1| NOODLES 390") == true)
+        XCTAssertTrue((messages[2]["content"] as? String)?.contains("\"amountMinor\":390") == true)
+        let correctionBlocks = try XCTUnwrap(messages[3]["content"] as? [[String: Any]])
+        XCTAssertTrue((correctionBlocks[0]["text"] as? String)?.contains("photograph is the source of truth") == true)
+        let imageBlock = try XCTUnwrap(correctionBlocks[1]["image_url"] as? [String: String])
+        XCTAssertEqual(imageBlock["detail"], "original")
+        XCTAssertEqual(imageBlock["url"], "data:image/jpeg;base64,\(jpegData.base64EncodedString())")
+    }
+
+    func testVisionCorrectionParsesFakeResponseAndRestoresOCRSourceLines() async throws {
+        let parser = makeStubbedParser()
+        let layout = OCRLayout(lines: [
+            OCRLine(text: "NOODLES 390", x: 0, y: 0.8, width: 1, height: 0.05)
+        ])
+        let previous = ParsedReceipt(
+            merchantName: "Great Wall",
+            dateISO8601: "",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Noodles", quantity: 1, amountMinor: 390, sourceLine: "NOODLES 390")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 998,
+            unassignedAmountLines: []
+        )
+        let fixture = """
+        {"merchantName":"Great Wall","dateISO8601":"","currency":"USD","items":[
+          {"name":"Noodles","quantity":1,"amountMinor":300,"line":1,"taxable":false},
+          {"name":"OCR missed item","quantity":1,"amountMinor":698,"line":null,"taxable":false}
+        ],"taxMinor":0,"tipMinor":0,"discountMinor":0,"totalMinor":998,"unassignedAmountLines":[]}
+        """
+        try StubURLProtocol.stubSingleResponse(content: fixture)
+
+        let corrected = try await parser.correctUsingVision(
+            layout: layout,
+            currency: .usd,
+            previousReceipt: previous,
+            jpegData: Data([0xFF, 0xD8, 0xFF])
+        )
+
+        XCTAssertEqual(corrected.items.map(\.amountMinor), [300, 698])
+        XCTAssertEqual(corrected.items.map(\.sourceLine), ["NOODLES 390", "OCR missed item"])
+        XCTAssertEqual(ParsedReceiptValidator.validate(corrected), [])
+    }
+
+    func testVisionImageCompressorCapsLongEdgeAt2400Pixels() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1500)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 3000, height: 1500))
+        }
+
+        let data = try XCTUnwrap(ReceiptVisionImageCompressor.jpegData(from: image))
+        let compressed = try XCTUnwrap(UIImage(data: data)?.cgImage)
+
+        XCTAssertEqual(compressed.width, 2400)
+        XCTAssertEqual(compressed.height, 1200)
+    }
+
     func testParseDecodesJSONMessageContentIntoParsedReceipt() async throws {
         let parser = makeStubbedParser()
         let content = """

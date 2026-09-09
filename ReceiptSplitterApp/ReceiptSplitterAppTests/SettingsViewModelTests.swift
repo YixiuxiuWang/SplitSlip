@@ -57,6 +57,50 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertEqual(vm.connectionTestState, .failure(message: "API Key 无效或已过期（401），请检查后重新保存"))
     }
 
+    func testVisionComparisonRunsWithTrimmedKeyAndSelectedCurrency() async throws {
+        let settings = InMemoryAppSettingsStore(defaultCurrency: .rmb)
+        let imageData = Data([1, 2, 3])
+        let vm = SettingsViewModel(
+            apiKeyStore: InMemoryAPIKeyStore(),
+            settingsStore: settings,
+            visionComparisonRunner: { apiKey, receivedData, currency in
+                XCTAssertEqual(apiKey, "sk-test")
+                XCTAssertEqual(receivedData, imageData)
+                XCTAssertEqual(currency, .rmb)
+                return ReceiptVisionComparisonResult(
+                    textOnlyJSON: "{\"path\":\"text\"}",
+                    visionJSON: "{\"path\":\"vision\"}",
+                    visionFailure: nil
+                )
+            }
+        )
+        vm.apiKey = " sk-test "
+
+        await vm.runVisionComparison(imageData: imageData)
+
+        XCTAssertFalse(vm.isRunningVisionComparison)
+        XCTAssertNil(vm.visionComparisonError)
+        XCTAssertEqual(try XCTUnwrap(vm.visionComparisonResult).textOnlyJSON, "{\"path\":\"text\"}")
+        XCTAssertEqual(vm.visionComparisonResult?.visionJSON, "{\"path\":\"vision\"}")
+    }
+
+    func testVisionComparisonRequiresAPIKeyBeforeReadingPhoto() async {
+        let vm = SettingsViewModel(
+            apiKeyStore: InMemoryAPIKeyStore(),
+            settingsStore: InMemoryAppSettingsStore(),
+            visionComparisonRunner: { _, _, _ in
+                XCTFail("没有 Key 时不应启动 OCR 或视觉请求")
+                return ReceiptVisionComparisonResult(textOnlyJSON: "", visionJSON: nil, visionFailure: nil)
+            }
+        )
+        vm.apiKey = "  "
+
+        await vm.runVisionComparison(imageData: Data([1]))
+
+        XCTAssertEqual(vm.visionComparisonError, "请先填写并保存 API Key")
+        XCTAssertNil(vm.visionComparisonResult)
+    }
+
     func testConnectionTesterMapsTimeoutAndStatusCodes() async {
         let timeoutResult = await stubbedTesterResult { request in
             throw URLError(.timedOut)
