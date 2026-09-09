@@ -29,6 +29,9 @@ final class RecordViewModel {
     /// screen can export the raw OCR for debugging (pendingOCRLayout is cleared
     /// once parsing succeeds). Reset on a new capture / after a receipt is saved.
     private(set) var lastOCRLayout: OCRLayout?
+    /// 这张拍得够不够读。识别之后立刻算，因为这时才知道字有多大——
+    /// 拍摄时看不出来，解析完再说就晚了（用户已经在对着一堆错值了）。
+    private(set) var captureAdvice: String?
     /// 上一次识别的几何矫正结果，只喂给调试导出。
     private(set) var lastOCRDiagnostics: ReceiptOCRDiagnostics?
 
@@ -111,6 +114,10 @@ final class RecordViewModel {
         pendingOCRLayout = layout
         lastOCRLayout = layout
         lastOCRDiagnostics = ocrService.lastDiagnostics
+        captureAdvice = ReceiptCaptureQuality.evaluate(
+            lines: layout.lines,
+            imagePixelWidth: Int(image.size.width * image.scale)
+        ).advice
         await parse(layout: layout)
     }
 

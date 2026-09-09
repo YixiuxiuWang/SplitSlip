@@ -182,7 +182,27 @@ struct RecordView: View {
                 .foregroundStyle(AppTheme.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
+        } else if let advice = viewModel.captureAdvice {
+            captureAdviceCard(advice)
         }
+    }
+
+    /// 识别完成但拍摄质量不足时的提示。
+    ///
+    /// 措辞刻意不说「失败」——结果照样往下走，用户可以直接改。这只是告诉他
+    /// 「重拍一次会省掉很多手改」，因为构图带来的增益比任何后处理都大。
+    private func captureAdviceCard(_ advice: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "camera.viewfinder")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(hex: AppTheme.warmHex))
+            Text(advice)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .appCard(cornerRadius: 20, padding: 16)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private var processingCard: some View {
