@@ -2,6 +2,20 @@
 
 个人 iPhone 记账分账应用：拍小票、本机 OCR、DeepSeek 结构化解析、按项目分账、双币种账本与结清记录。
 
+## 动手之前先读
+
+这几份记的是**试过什么、量到什么、什么已经被证伪**——代码看得出「现在怎么做」，
+看不出「为什么不那么做」。跳过它们的代价是把已经走死的路再走一遍。
+
+| 要动什么 | 先读 |
+|---|---|
+| OCR / 解析 / 识别质量 | [`docs/OCR-pipeline-log.md`](docs/OCR-pipeline-log.md) — 管线形状、决策日志、**已证伪清单** |
+| 图像预处理 | [`docs/A-preprocessing-experiments.md`](docs/A-preprocessing-experiments.md) — 逐轮实验数据 |
+| UI / 视觉 | [`docs/UI-polish-log.md`](docs/UI-polish-log.md) — R1–R27，含「刻意不做」的判断 |
+
+改完请回去追加一节：**问题是什么、为什么这么改、量到了什么、踩了什么坑**。
+「没效果」和「有效果」一样值得写下来——被证伪的方向才是最省后人时间的东西。
+
 ## 功能
 
 - SwiftUI iPhone 应用，数据全部保存在本机，无账号、无 iCloud。
