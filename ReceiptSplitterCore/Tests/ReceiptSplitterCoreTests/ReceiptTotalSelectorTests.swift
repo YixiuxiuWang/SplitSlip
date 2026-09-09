@@ -112,3 +112,49 @@ final class ReceiptTotalSelectorTests: XCTestCase {
         ReceiptTotalSelector.Candidate(valueMinor: valueMinor, ownedRowRange: range)
     }
 }
+
+/// 印刷的 `Total:` 行即便没被任何分片提名为候选，也该胜出。
+///
+/// 2026-09-08 真机实测的那一档。Great Wall 的票在满分辨率下 OCR 把
+/// `Total: 81.85` 读得完全正确，但分片解析器只上报了自己加出来的 5316，
+/// 8185 从来没进过候选，于是 App 报出 $53.16——票面上唯一正确的答案没有参选资格。
+final class PrintedTotalCandidateTests: XCTestCase {
+    private let footer = [
+        "lax: 58.98",
+        "Total: 81.85",
+        "Paynent: $31.85",
+        "Cash thalige: $a.88",
+        "You Saved: $6.45",
+    ]
+
+    private func candidate(_ minor: Int) -> ReceiptTotalSelector.Candidate {
+        .init(valueMinor: minor, ownedRowRange: 1...5)
+    }
+
+    func testPrintedTotalBeatsAnItemSumThatNobodyPrinted() {
+        let decision = ReceiptTotalSelector.select(
+            composedRows: footer,
+            candidates: [candidate(5316)]
+        )
+        XCTAssertEqual(decision.selectedValueMinor, 8185, "票面印着 81.85，不该报 53.16")
+    }
+
+    /// 读坏的标签不给参选资格——猜标签比不猜更容易把错值扶上位。
+    func testCorruptedTotalLabelDoesNotEarnACandidateSlot() {
+        let corrupted = footer.map { $0.replacingOccurrences(of: "Total:", with: "lotal:") }
+        let decision = ReceiptTotalSelector.select(
+            composedRows: corrupted,
+            candidates: [candidate(5316)]
+        )
+        XCTAssertEqual(decision.selectedValueMinor, 5316, "标签读坏时不该凭空提名 8185")
+    }
+
+    /// `You Saved:` 这类已经在 non-payable 表里的行，印的金额不能当总额。
+    func testSavingsLineIsNotTreatedAsAPrintedTotal() {
+        let decision = ReceiptTotalSelector.select(
+            composedRows: ["You Saved: $6.45", "Subtotal: $81.85"],
+            candidates: [candidate(5316)]
+        )
+        XCTAssertNotEqual(decision.selectedValueMinor, 645)
+    }
+}

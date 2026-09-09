@@ -67,7 +67,15 @@ public enum ReceiptTotalSelector {
     /// Selects by printed label evidence, never by whether a value balances the
     /// receipt. Conflicting candidates at the same evidence grade stay unresolved.
     public static func select(composedRows: [String], candidates: [Candidate]) -> Decision {
-        let positiveCandidates = candidates.filter { $0.valueMinor > 0 }
+        // 分片解析器只上报它自己算出来的总额，票面那行 `Total:` 未必在里面。
+        // 2026-09-08 实测：一张 Great Wall 的票 OCR 把 `Total: 81.85` 读得完全正确，
+        // 却因为没有任何分片提名 8185，选择器只能在 [5316] 里挑，报出 $53.16。
+        //
+        // 印刷的总额行是票面最直接的证据——比任何一个分片自己加出来的数都硬。
+        // 所以给它参选资格。**只认精确命中的标签**：`Total:` 算，读坏成 `lotal:` 不算。
+        // 猜标签是另一回事，那条路更容易把错值扶上位。
+        let printedCandidates = printedExplicitTotalCandidates(in: composedRows)
+        let positiveCandidates = (candidates + printedCandidates).filter { $0.valueMinor > 0 }
         guard !positiveCandidates.isEmpty else {
             return Decision(selectedValueMinor: nil, reason: .noPositiveCandidate)
         }
@@ -196,6 +204,18 @@ public enum ReceiptTotalSelector {
     /// Extracts visibly printed decimal money tokens. Dot and comma decimal
     /// separators are accepted, but malformed OCR such as `$65,5a` is not
     /// promoted into evidence.
+    /// 票面上被标成「总额」的行印着的金额，包装成候选。
+    private static func printedExplicitTotalCandidates(in composedRows: [String]) -> [Candidate] {
+        composedRows.enumerated().flatMap { offset, rowText -> [Candidate] in
+            guard labelKind(in: rowText) == .explicitTotal else { return [] }
+            let rowNumber = offset + 1
+            return amountMinors(in: rowText)
+                .filter { $0 > 0 }
+                .sorted()
+                .map { Candidate(valueMinor: $0, ownedRowRange: rowNumber...rowNumber) }
+        }
+    }
+
     private static func amountMinors(in text: String) -> Set<Int> {
         guard let regex = try? NSRegularExpression(
             pattern: #"(?<![0-9])([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)([.,])([0-9]{2})(?![0-9])"#
