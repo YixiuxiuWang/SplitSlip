@@ -3,6 +3,13 @@ import ReceiptSplitterCore
 import UIKit
 
 typealias DeepSeekReceiptParsing = (String, OCRLayout, Currency) async throws -> ParsedReceipt
+typealias DeepSeekReceiptVisionCorrecting = @Sendable (
+    String,
+    OCRLayout,
+    Currency,
+    ParsedReceipt,
+    Data
+) async throws -> ParsedReceipt
 typealias ReceiptItemNamesTranslating = (String, ParsedReceipt) async -> ParsedReceipt
 /// 本地分类（同步、免费、可离线）。命中就不必起任何网络任务。
 typealias ReceiptCategoryLocalResolving = @Sendable (ParsedReceipt, [String]) -> ReceiptCategoryGuess?
@@ -25,6 +32,9 @@ final class RecordViewModel {
     var parsedReceipt: ParsedReceipt?
     var errorMessage: String?
     private(set) var pendingOCRLayout: OCRLayout?
+    /// Retained only while text parsing can still be retried. Vision fallback
+    /// needs the original pixels; OCR geometry alone cannot recover a glyph.
+    private var pendingReceiptImage: UIImage?
     /// Last recognized layout, kept alive past a successful parse so the review
     /// screen can export the raw OCR for debugging (pendingOCRLayout is cleared
     /// once parsing succeeds). Reset on a new capture / after a receipt is saved.
@@ -42,6 +52,7 @@ final class RecordViewModel {
     private let ocrService: ReceiptOCRServicing
     private let apiKeyStore: APIKeyStoring
     private let deepSeekReceiptParser: DeepSeekReceiptParsing
+    private let deepSeekReceiptVisionCorrector: DeepSeekReceiptVisionCorrecting
     private let receiptItemNamesTranslator: ReceiptItemNamesTranslating
     private let localCategoryResolver: ReceiptCategoryLocalResolving
     private let remoteCategoryResolver: ReceiptCategoryRemoteResolving
@@ -52,6 +63,14 @@ final class RecordViewModel {
         apiKeyStore: APIKeyStoring = KeychainAPIKeyStore(),
         deepSeekReceiptParser: @escaping DeepSeekReceiptParsing = { apiKey, layout, currency in
             try await DeepSeekReceiptParser(apiKey: apiKey).parse(layout: layout, currency: currency)
+        },
+        deepSeekReceiptVisionCorrector: @escaping DeepSeekReceiptVisionCorrecting = { apiKey, layout, currency, receipt, jpegData in
+            try await DeepSeekReceiptParser(apiKey: apiKey).correctUsingVision(
+                layout: layout,
+                currency: currency,
+                previousReceipt: receipt,
+                jpegData: jpegData
+            )
         },
         receiptItemNamesTranslator: @escaping ReceiptItemNamesTranslating = { apiKey, receipt in
             await ReceiptItemTranslationService(
@@ -76,6 +95,7 @@ final class RecordViewModel {
         self.ocrService = ocrService
         self.apiKeyStore = apiKeyStore
         self.deepSeekReceiptParser = deepSeekReceiptParser
+        self.deepSeekReceiptVisionCorrector = deepSeekReceiptVisionCorrector
         self.receiptItemNamesTranslator = receiptItemNamesTranslator
         self.localCategoryResolver = localCategoryResolver
         self.remoteCategoryResolver = remoteCategoryResolver
@@ -94,6 +114,7 @@ final class RecordViewModel {
         errorMessage = nil
         parsedReceipt = nil
         pendingOCRLayout = nil
+        pendingReceiptImage = nil
         lastOCRLayout = nil
         lastOCRDiagnostics = nil
         defer {
@@ -112,13 +133,14 @@ final class RecordViewModel {
         }
 
         pendingOCRLayout = layout
+        pendingReceiptImage = image
         lastOCRLayout = layout
         lastOCRDiagnostics = ocrService.lastDiagnostics
         captureAdvice = ReceiptCaptureQuality.evaluate(
             lines: layout.lines,
             imagePixelWidth: Int(image.size.width * image.scale)
         ).advice
-        await parse(layout: layout)
+        await parse(layout: layout, image: image)
     }
 
     func retryParse() async {
@@ -133,7 +155,7 @@ final class RecordViewModel {
             backgroundKeeper.end()
         }
 
-        await parse(layout: layout)
+        await parse(layout: layout, image: pendingReceiptImage)
     }
 
     func resetAfterReceiptSaved() {
@@ -141,11 +163,12 @@ final class RecordViewModel {
         parsedReceipt = nil
         errorMessage = nil
         pendingOCRLayout = nil
+        pendingReceiptImage = nil
         lastOCRLayout = nil
         lastOCRDiagnostics = nil
     }
 
-    private func parse(layout: OCRLayout) async {
+    private func parse(layout: OCRLayout, image: UIImage?) async {
         let apiKey: String
         do {
             apiKey = try apiKeyStore.loadAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -162,7 +185,23 @@ final class RecordViewModel {
         do {
             processingStatusText = "正在解析项目和金额…"
             processingStage = .parsing
-            let receipt = try await deepSeekReceiptParser(apiKey, layout, selectedCurrency)
+            var receipt = try await deepSeekReceiptParser(apiKey, layout, selectedCurrency)
+
+            let visionDecision = ReceiptVisionFallbackPolicy.decision(for: receipt, layout: layout)
+            if visionDecision.shouldEscalate,
+               let image,
+               let jpegData = ReceiptVisionImageCompressor.jpegData(from: image) {
+                processingStatusText = "正在用照片核对淡墨金额…"
+                let correctWithVision = deepSeekReceiptVisionCorrector
+                let originalReceipt = receipt
+                let currency = selectedCurrency
+                receipt = await ReceiptVisionFallbackPolicy.resolving(
+                    original: originalReceipt,
+                    layout: layout
+                ) {
+                    try await correctWithVision(apiKey, layout, currency, originalReceipt, jpegData)
+                }
+            }
 
             // 分类只影响一个下拉框，不该让任何人多等：本地词表先跑（同步、免费），
             // 落空了才起一个子任务去问模型，然后和翻译并发，墙钟时间取两者较大者。
@@ -188,6 +227,7 @@ final class RecordViewModel {
             }
             parsedReceipt = translated
             pendingOCRLayout = nil
+            pendingReceiptImage = nil
         } catch {
             errorMessage = Self.parseFailureMessage(for: error)
             return

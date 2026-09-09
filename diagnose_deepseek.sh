@@ -21,6 +21,7 @@ run_test() {
   "model": "$model",
   "temperature": 0,
   "max_tokens": $max_tokens,
+  "thinking": {"type": "disabled"},
   $response_format
   "messages": [
     {"role": "system", "content": "You convert receipt OCR text into structured receipt JSON with items, taxMinor, tipMinor, discountMinor, totalMinor in integer minor units."},

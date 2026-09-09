@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import ReceiptSplitterCore
 import UniformTypeIdentifiers
@@ -18,6 +19,9 @@ struct SettingsView: View {
     @State private var budgetTexts: [String: String] = [:]
     @State private var showPantryProfiles = false
     @State private var showRecurringBills = false
+#if DEBUG
+    @State private var visionComparisonPhoto: PhotosPickerItem?
+#endif
     @FocusState private var apiKeyFieldFocused: Bool
 
     private struct SaveFeedback: Equatable {
@@ -42,6 +46,9 @@ struct SettingsView: View {
                     .cardEntrance(0)
 
                     apiSection.cardEntrance(1)
+#if DEBUG
+                    visionDiagnosticSection.cardEntrance(2)
+#endif
                     preferencesSection.cardEntrance(2)
                     budgetSection.cardEntrance(3)
                     membersSection.cardEntrance(4)
@@ -100,6 +107,11 @@ struct SettingsView: View {
             } message: {
                 Text(backupErrorMessage ?? "请稍后再试")
             }
+#if DEBUG
+            .sheet(item: visionComparisonBinding) { result in
+                visionComparisonSheet(result)
+            }
+#endif
         }
     }
 
@@ -239,6 +251,109 @@ struct SettingsView: View {
             }
         }
     }
+
+#if DEBUG
+    // MARK: - 开发对照
+
+    private var visionDiagnosticSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                sectionIcon("eye", tint: Color(hex: AppTheme.warmHex))
+                Text("开发工具：视觉解析对照")
+                    .font(.title3.weight(.bold))
+            }
+
+            Text("选同一张小票，先跑纯 OCR 文本解析，再让视觉模型根据照片纠正，两份 JSON 会并排显示。")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            PhotosPicker(selection: $visionComparisonPhoto, matching: .images) {
+                HStack(spacing: 8) {
+                    if viewModel.isRunningVisionComparison {
+                        ProgressView().controlSize(.small)
+                        Text("正在跑两路解析…")
+                    } else {
+                        Image(systemName: "photo.badge.magnifyingglass")
+                        Text("选照片开始对照")
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(AppTheme.chipTint)
+                .clipShape(Capsule())
+            }
+            .disabled(viewModel.isRunningVisionComparison)
+            .onChange(of: visionComparisonPhoto) { _, item in
+                guard let item else { return }
+                Task {
+                    defer { visionComparisonPhoto = nil }
+                    guard let data = try? await item.loadTransferable(type: Data.self) else {
+                        viewModel.reportVisionComparisonPhotoLoadFailure()
+                        return
+                    }
+                    await viewModel.runVisionComparison(imageData: data)
+                }
+            }
+
+            if let error = viewModel.visionComparisonError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.negative)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .appCard(cornerRadius: Radius.card, padding: 20)
+    }
+
+    private var visionComparisonBinding: Binding<ReceiptVisionComparisonResult?> {
+        Binding(
+            get: { viewModel.visionComparisonResult },
+            set: { value in
+                if value == nil { viewModel.clearVisionComparison() }
+            }
+        )
+    }
+
+    private func visionComparisonSheet(_ result: ReceiptVisionComparisonResult) -> some View {
+        NavigationStack {
+            ScrollView([.horizontal, .vertical]) {
+                HStack(alignment: .top, spacing: 16) {
+                    diagnosticJSONColumn(title: "纯文本解析", json: result.textOnlyJSON)
+                    diagnosticJSONColumn(
+                        title: "视觉纠正",
+                        json: result.visionJSON ?? "调用失败，已保留纯文本结果。\n\(result.visionFailure ?? "未知错误")"
+                    )
+                }
+                .padding(20)
+            }
+            .navigationTitle("视觉解析对照")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { viewModel.clearVisionComparison() }
+                }
+            }
+        }
+    }
+
+    private func diagnosticJSONColumn(title: String, json: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.headline)
+            Text(json)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .frame(width: 320, alignment: .topLeading)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
+    }
+#endif
 
     // MARK: - 偏好
 

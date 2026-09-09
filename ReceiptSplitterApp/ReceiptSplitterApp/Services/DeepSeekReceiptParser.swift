@@ -1,5 +1,6 @@
 import Foundation
 import ReceiptSplitterCore
+import UIKit
 
 final class DeepSeekReceiptParser: Sendable {
     private let apiKey: String
@@ -51,6 +52,55 @@ final class DeepSeekReceiptParser: Sendable {
             ["role": "assistant", "content": previousJSON],
             ["role": "user", "content": ReceiptPromptBuilder.repairPrompt(for: issues)]
         ], model: Self.repairPassModel)
+    }
+
+    func makeVisionRequest(
+        layout: OCRLayout,
+        currency: Currency,
+        previousReceipt: ParsedReceipt,
+        jpegData: Data
+    ) throws -> URLRequest {
+        let rows = OCRRowComposer.composedRows(from: layout.lines)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let previousPayload = ReceiptVisionCorrectionPayload(receipt: previousReceipt, rows: rows)
+        let previousJSON = String(data: try encoder.encode(previousPayload), encoding: .utf8) ?? "{}"
+        let bodyData = try DeepSeekReceiptVisionRequestBuilder.bodyData(
+            systemPrompt: ReceiptPromptBuilder.systemPrompt,
+            ocrPrompt: userPrompt(layout: layout, currency: currency),
+            previousJSON: previousJSON,
+            correctionPrompt: ReceiptPromptBuilder.visionCorrectionPrompt(
+                currency: currency,
+                issues: ParsedReceiptValidator.validate(previousReceipt)
+            ),
+            jpegData: jpegData
+        )
+        return makeAuthorizedRequest(bodyData: bodyData)
+    }
+
+    /// Forced vision correction used by both the automatic fallback and the
+    /// DEBUG A/B diagnostic. Callers own fallback selection so a failed vision
+    /// request can never erase the already available text-only receipt.
+    func correctUsingVision(
+        layout: OCRLayout,
+        currency: Currency,
+        previousReceipt: ParsedReceipt,
+        jpegData: Data
+    ) async throws -> ParsedReceipt {
+        let request = try makeVisionRequest(
+            layout: layout,
+            currency: currency,
+            previousReceipt: previousReceipt,
+            jpegData: jpegData
+        )
+        let content = try await streamedContent(for: request)
+        let rows = OCRRowComposer.composedRows(from: layout.lines)
+        let payload = try JSONDecoder().decode(ReceiptVisionCorrectionPayload.self, from: Data(content.utf8))
+        return normalized(
+            payload.parsedReceipt(rows: rows, requestedCurrency: currency),
+            rows: rows,
+            currency: currency
+        )
     }
 
     func parse(layout: OCRLayout, currency: Currency) async throws -> ParsedReceipt {
@@ -261,12 +311,6 @@ final class DeepSeekReceiptParser: Sendable {
     }
 
     private func makeChatRequest(messages: [[String: String]], model: String) throws -> URLRequest {
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = Self.idleTimeout
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
         // v4 系列默认开启思考模式；不显式关闭的话，长收据的推理 token 会吃光
         // max_tokens 预算，导致正文为空（"返回了空结果"）。
         let body: [String: Any] = [
@@ -278,7 +322,17 @@ final class DeepSeekReceiptParser: Sendable {
             "response_format": ["type": "json_object"],
             "messages": messages
         ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let bodyData = try JSONSerialization.data(withJSONObject: body)
+        return makeAuthorizedRequest(bodyData: bodyData)
+    }
+
+    private func makeAuthorizedRequest(bodyData: Data) -> URLRequest {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = Self.idleTimeout
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = bodyData
         return request
     }
 
@@ -417,8 +471,12 @@ final class DeepSeekReceiptParser: Sendable {
         let content = try await streamedContent(for: request)
         let rows = OCRRowComposer.composedRows(from: layout.lines)
         let payload = try JSONDecoder().decode(ModelReceiptPayload.self, from: Data(content.utf8))
+        return normalized(payload.parsedReceipt(rows: rows), rows: rows, currency: currency)
+    }
+
+    private func normalized(_ receipt: ParsedReceipt, rows: [String], currency: Currency) -> ParsedReceipt {
         var normalized = ParsedReceiptNormalizer.applyReceiptLevelDiscountCandidates(
-            payload.parsedReceipt(rows: rows),
+            receipt,
             ocrTextLines: rows
         )
         normalized = ParsedReceiptNormalizer.applyingPerItemTaxAndCRV(normalized, ocrTextLines: rows)
@@ -431,6 +489,35 @@ final class DeepSeekReceiptParser: Sendable {
         normalized.rawTextLines = rows
         normalized.currency = currency
         return normalized
+    }
+}
+
+enum ReceiptVisionImageCompressor {
+    /// The API's `original` detail mode still normalizes large images to about
+    /// 800×800 total pixels before inference. A 2400 px client-side cap keeps
+    /// the upload far below a 24.5 MP camera original while leaving the service,
+    /// rather than an aggressive local resize, in control of the final sample.
+    static let maximumLongEdge: CGFloat = 2400
+    static let jpegQuality: CGFloat = 0.84
+
+    static func jpegData(from image: UIImage) -> Data? {
+        let sourceSize = image.size
+        guard sourceSize.width > 0, sourceSize.height > 0 else { return nil }
+        let sourceLongEdge = max(sourceSize.width, sourceSize.height)
+        let scale = min(1, maximumLongEdge / sourceLongEdge)
+        let targetSize = CGSize(
+            width: max(1, (sourceSize.width * scale).rounded()),
+            height: max(1, (sourceSize.height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { context in
+            UIColor.white.setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: targetSize))
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return rendered.jpegData(compressionQuality: jpegQuality)
     }
 }
 
@@ -743,6 +830,24 @@ enum ReceiptPromptBuilder {
         The JSON object you returned has these problems:
         \(issueLines)
         Return the complete corrected JSON object with the same shape. Fix the problems by reassigning amounts already present in the OCR layout; do not invent amounts that are not in the OCR text.
+        """
+    }
+
+    static func visionCorrectionPrompt(
+        currency: Currency,
+        issues: [ParsedReceiptValidationIssue]
+    ) -> String {
+        let issueText = issues.isEmpty
+            ? "The local suspect-amount detector found character-level OCR evidence even though the arithmetic may balance."
+            : issues.map { "- \(description(for: $0))" }.joined(separator: "\n")
+        return """
+        Correct the previous JSON by reading the attached receipt photograph. Currency must remain \(currency.rawValue).
+        The photograph is the source of truth for faint or missing characters; the OCR rows and previous JSON are hints that preserve reliable structure and reduce rework.
+        Current reasons for escalation:
+        \(issueText)
+        Pay special attention to decimal points and single-character confusions in prices (for example 390 versus 3.00, 609 versus 6.00, and 693 versus 6.98), promotion notation such as 2/$3.00, and merchandise rows omitted entirely by OCR.
+        Keep fields that the photograph confirms, correct wrong amounts and names, and add an item only when its merchandise row is visibly present in the photograph. Never invent a value merely to balance the equation.
+        Return the complete JSON object with the same shape as before. Use the matching 1-based OCR line number when one exists; use null for line when the photograph reveals a merchandise row absent from OCR. The final numbers must match the printed total.
         """
     }
 

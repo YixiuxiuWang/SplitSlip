@@ -90,6 +90,97 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.errorMessage)
     }
 
+    func testBalancedCleanReceiptSkipsVisionCorrection() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let visionCalls = CallCounter()
+        let viewModel = RecordViewModel(
+            ocrService: ocr,
+            apiKeyStore: keyStore,
+            deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
+            deepSeekReceiptVisionCorrector: { _, _, _, receipt, _ in
+                await visionCalls.increment()
+                return receipt
+            },
+            receiptItemNamesTranslator: { _, receipt in receipt },
+            localCategoryResolver: { _, _ in ReceiptCategoryGuess(category: .groceries, source: .merchantRule) }
+        )
+
+        await viewModel.process(image: makeTestImage())
+
+        let callCount = await visionCalls.count
+        XCTAssertEqual(callCount, 0)
+        let parsed = try XCTUnwrap(viewModel.parsedReceipt)
+        XCTAssertEqual(parsed.items, sampleParsedReceipt.items)
+        XCTAssertEqual(parsed.totalMinor, sampleParsedReceipt.totalMinor)
+    }
+
+    func testMismatchEscalatesToVisionAndUsesImprovedResult() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let expectedLayout = sampleLayout
+        let textReceipt = ParsedReceipt(
+            merchantName: "Great Wall",
+            dateISO8601: "",
+            currency: .usd,
+            items: [ParsedReceiptItem(name: "Milk", quantity: 1, amountMinor: 300, sourceLine: "MILK 5.00")],
+            taxMinor: 0,
+            tipMinor: 0,
+            discountMinor: 0,
+            totalMinor: 500,
+            unassignedAmountLines: []
+        )
+        let corrected: ParsedReceipt = {
+            var value = textReceipt
+            value.items[0].amountMinor = 500
+            return value
+        }()
+        let viewModel = RecordViewModel(
+            ocrService: ocr,
+            apiKeyStore: keyStore,
+            deepSeekReceiptParser: { _, _, _ in textReceipt },
+            deepSeekReceiptVisionCorrector: { apiKey, layout, currency, previous, jpegData in
+                XCTAssertEqual(apiKey, "sk-test")
+                XCTAssertEqual(layout, expectedLayout)
+                XCTAssertEqual(currency, .usd)
+                XCTAssertEqual(previous, textReceipt)
+                XCTAssertFalse(jpegData.isEmpty)
+                return corrected
+            },
+            receiptItemNamesTranslator: { _, receipt in receipt },
+            localCategoryResolver: { _, _ in ReceiptCategoryGuess(category: .groceries, source: .merchantRule) }
+        )
+
+        await viewModel.process(image: makeTestImage())
+
+        XCTAssertEqual(try XCTUnwrap(viewModel.parsedReceipt).items.map(\.amountMinor), [500])
+    }
+
+    func testVisionFailureFallsBackToTextReceipt() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let keyStore = StubAPIKeyStore(apiKey: "sk-test")
+        let textReceipt: ParsedReceipt = {
+            var value = sampleParsedReceipt
+            value.totalMinor = 900
+            return value
+        }()
+        let viewModel = RecordViewModel(
+            ocrService: ocr,
+            apiKeyStore: keyStore,
+            deepSeekReceiptParser: { _, _, _ in textReceipt },
+            deepSeekReceiptVisionCorrector: { _, _, _, _, _ in throw URLError(.timedOut) },
+            receiptItemNamesTranslator: { _, receipt in receipt },
+            localCategoryResolver: { _, _ in ReceiptCategoryGuess(category: .groceries, source: .merchantRule) }
+        )
+
+        await viewModel.process(image: makeTestImage())
+
+        XCTAssertNil(viewModel.errorMessage)
+        let parsed = try XCTUnwrap(viewModel.parsedReceipt)
+        XCTAssertEqual(parsed.items, textReceipt.items)
+        XCTAssertEqual(parsed.totalMinor, textReceipt.totalMinor)
+    }
+
     /// 本地词表命中时，一个网络分类任务都不该起。
     func testLocalCategoryHitSkipsTheRemoteClassifier() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
