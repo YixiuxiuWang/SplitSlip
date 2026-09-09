@@ -309,12 +309,28 @@ final class OCRRecognitionScalePlannerTests: XCTestCase {
         XCTAssertFalse(high.meetsMinimumShortEdge)
     }
 
-    func testCostcoKeepsLegacyFixedLongEdgeRasterDimensions() throws {
+    /// 非自适应的三个尺度现在**相对原图**取，不再钉在固定的 3000/2500/3500。
+    ///
+    /// 2026-09-08 换的。固定长边是为超长小票定的，而普通手机照片是 3:4、永远走这一支：
+    /// 一张 4284×5712 被压成 2250×3000，小票只占画面三分之一宽，每字符从 37px 掉到
+    /// 20px，淡墨的 `$` 就被读成 9 或 5。primary 现在拿满原图（86599cd 之前就是这么做的，
+    /// 真机上跑过两周）。
+    ///
+    /// 另外两个仍必须**互不相同**：它们是金额读畸形时换尺度补跑、再由
+    /// MultiScaleAmountMerger 合并用的。中途有一版让三个角色一律返回原图，
+    /// 尺度塌成 1/3，等于把这套纠错废掉了——这条测试就是拦它的。
+    func testNonAdaptiveScalesAnchorToTheSourceAndStayDistinct() throws {
         let plan = try OCRRecognitionScalePlanner.plan(sourceWidth: 1_841, sourceHeight: 5_452)
         XCTAssertFalse(plan.isAdaptive)
-        XCTAssertEqual(try decision(.primary, in: plan).targetSize, OCRPixelSize(width: 1_014, height: 3_000))
-        XCTAssertEqual(try decision(.repairLow, in: plan).targetSize, OCRPixelSize(width: 845, height: 2_500))
-        XCTAssertEqual(try decision(.repairHigh, in: plan).targetSize, OCRPixelSize(width: 1_182, height: 3_500))
+
+        let primary = try decision(.primary, in: plan).targetSize
+        let high = try decision(.repairHigh, in: plan).targetSize
+        let low = try decision(.repairLow, in: plan).targetSize
+
+        XCTAssertEqual(primary, OCRPixelSize(width: 1_841, height: 5_452), "primary 应当拿满原图")
+        XCTAssertEqual(high, OCRPixelSize(width: 1_380, height: 4_089))
+        XCTAssertEqual(low, OCRPixelSize(width: 920, height: 2_726))
+        XCTAssertEqual(Set([primary, high, low]).count, 3, "三个尺度塌成一个就没法补跑了")
         XCTAssertFalse(plan.decisions.contains { $0.wasPixelCapped })
     }
 

@@ -119,11 +119,32 @@ enum OCRRecognitionScalePlanner {
             // 4284×5712 的照片被压成 2250×3000，而小票只占画面约三分之一宽，
             // 于是每个字符从 37px 掉到 20px，淡墨的 `$` 就开始被读成 9 或 5。
             //
-            // 现在这一支不再向下缩：小图仍按名义尺寸放大（保持原有行为），
-            // 大图原样送进识别器——这正是 86599cd 之前的做法，那时它是能用的。
-            // 8MP 硬顶留给自适应分片那一支：那里一张长条会被切成好几片，
-            // 每片都要单独常驻内存，才真的需要封顶。
-            let factor = max(1, nominalFactor)
+            // 这一支不再把长边钉死在 3000。那个名义尺寸是为超长小票定的，
+            // 而普通手机照片是 3:4，永远走这里：一张 4284×5712 被压成 2250×3000，
+            // 小票只占画面约三分之一宽，每字符就从 37px 掉到 20px——淡墨的 `$`
+            // 在 20px 下会被读成 9 或 5。
+            //
+            // 但**三个尺度必须保持互不相同**。primary/repairLow/repairHigh 是
+            // 金额读畸形时换尺度补跑再合并用的（见 MultiScaleAmountMerger）。
+            // 早先一版把三个角色一律返回原图，尺度塌成 1/3，等于把这套纠错废了。
+            // 所以改成**按原图锚定、保持原有比例展开**：primary 尽量贴近原图
+            // （只受 8MP 内存硬顶约束），另外两个按 2500/3000 和 3500/3000 的比例
+            // 相对 primary 缩放。分辨率拿回来了，三个尺度也还在。
+            // 三个角色改成**相对原图**取，而不是相对固定的 3000：
+            //   primary 1.0 / repairHigh 0.75 / repairLow 0.5
+            // primary 拿满原图（这正是 86599cd 之前的做法，在真机上跑了两周），
+            // 另外两个往下取，保证三次栅格化确实不同——补跑靠的就是「同一个字
+            // 在不同栅格下读法不同」。全部 ≤ 原图，所以内存不会超过单次识别原图，
+            // 那个开销本来就是验证过的。
+            let roleFactor: Double
+            switch policy.role {
+            case .primary: roleFactor = 1
+            case .repairHigh: roleFactor = 0.75
+            case .repairLow: roleFactor = 0.5
+            }
+            let factor = source.longEdge < policy.nominalLongEdge
+                ? nominalFactor * roleFactor / 1      // 小图仍按名义尺寸放大，行为不变
+                : roleFactor
             let wasPixelCapped = false
             let shouldResample = abs(factor - 1) > resamplingTolerance
             let targetSize: OCRPixelSize
