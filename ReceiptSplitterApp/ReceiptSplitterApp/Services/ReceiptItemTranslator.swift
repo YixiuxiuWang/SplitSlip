@@ -13,7 +13,9 @@ protocol ReceiptItemTranslationCaching {
 
 final class UserDefaultsReceiptItemTranslationCache: ReceiptItemTranslationCaching {
     // v2：值从纯中文名升级为 {name, icon}；旧 v1 缓存直接弃用（会自动重建）
-    private static let storageKey = "receiptItemTranslationCache.v2"
+    // v3：提示词改成「丢掉 OCR 残片」之后，v2 里存的是旧语义的结果
+    //     （`N ASS4 茉莉牛奶绿` 这类中英混杂名），命中缓存就看不到新行为。换 key 重建。
+    private static let storageKey = "receiptItemTranslationCache.v3"
     private static let maxEntries = 1000
     private let defaults: UserDefaults
 
@@ -53,9 +55,24 @@ final class DeepSeekReceiptItemTranslator {
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     private static let requestTimeout: TimeInterval = 60
 
+    /// 输入是**淡墨小票 OCR 的产物**，不是干净文本。这一点必须写进提示词。
+    ///
+    /// 早先这里写的是「缩写或无法确定含义的商品名保留原文」。那条规则假设看不懂的
+    /// 东西是值得保留的真缩写（`LKK` 确实是李锦记）。但实际输入长这样：
+    /// `N ASS4 JASAIRE MILK GREEN`、`NISHI f PAEMU4 GRADE RICE`、`PIiiN RCAS BONELESS`。
+    /// 模型认得出后半截、认不出前半截，就照规则把乱码原样留下，产出
+    /// `N ASS4 茉莉牛奶绿` 这种中英混杂的名字——用户看到的就是这个。
+    ///
+    /// 所以改成显式区分「真缩写」和「OCR 残渣」：残渣要丢掉，不是保留。
     private static let systemPrompt = """
     你把小票上的外文商品名翻译成简洁的简体中文商品名，并为每个商品选一个最贴切的单个 emoji 图标。
-    品牌使用常见中文译名；保留口味、规格等关键信息；缩写或无法确定含义的商品名保留原文。
+
+    重要：输入来自热敏小票的 OCR，字迹淡、常有识别错误，商品名里可能混着无意义的残片
+    （例如 `N ASS4`、`PAEMU4`、`PIiiN RCAS`、`0GN`、单个字母 `f`）。
+    - 认得出商品是什么时，只输出干净的中文名，**把认不出的残片丢掉**，不要拼在中文名里。
+    - 真正的品牌缩写（如 LKK、CX）按常见中文译名处理；口味、规格、重量、数量要保留。
+    - 整个名字都无法辨认时，才原样返回输入。
+
     只返回一个 JSON 对象：{"translations": {"<原文>": {"name": "<中文名>", "icon": "<单个emoji>"}}}。
     translations 的 key 必须与输入的商品名逐字一致，不要增删 key；选不出合适 emoji 时 icon 用 "🛒"。
     """

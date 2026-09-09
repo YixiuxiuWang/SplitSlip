@@ -34,7 +34,14 @@ final class ReceiptItemTranslatorTests: XCTestCase {
         let systemContent = try XCTUnwrap(messages[0]["content"])
         XCTAssertTrue(systemContent.contains("简体中文"))
         XCTAssertTrue(systemContent.contains("translations"))
-        XCTAssertTrue(systemContent.contains("保留原文"))
+        // 提示词必须告诉模型输入来自 OCR、可能有残片，并且残片要**丢掉**。
+        // 早先写的是「无法确定含义的商品名保留原文」，那条规则让模型把
+        // `N ASS4` 这种乱码原样留下，再把认得出的部分译成中文，
+        // 产出 `N ASS4 茉莉牛奶绿` 这类中英混杂的名字。
+        XCTAssertTrue(systemContent.contains("OCR"), "要让模型知道输入是 OCR 产物")
+        XCTAssertTrue(systemContent.contains("丢掉"), "要明确要求丢弃识别残片")
+        // 整名不可辨时仍应原样返回，别让模型编一个。
+        XCTAssertTrue(systemContent.contains("原样返回输入"))
 
         let userContent = try XCTUnwrap(messages[1]["content"])
         XCTAssertTrue(userContent.contains("99 Ranch Market"))
