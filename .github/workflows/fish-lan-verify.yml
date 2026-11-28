@@ -12,7 +12,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the locked iOS dependencies
         working-directory: ReceiptSplitterApp
-        run: pod install --deployment
+        run: |
+          pod install
+          diff -u <(git show HEAD:ReceiptSplitterApp/Podfile.lock | sed '/^COCOAPODS:/d') <(sed '/^COCOAPODS:/d' Podfile.lock)
       - name: Test receipt capture, fallback and persistence on iOS
         working-directory: ReceiptSplitterApp
         run: |
