@@ -10,6 +10,24 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Select an Xcode 26 SDK with its installed iOS simulator
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          apps = sorted(glob.glob('/Applications/Xcode_26*.app'), key=lambda p: tuple(map(int, re.findall(r'\d+', p))), reverse=True)
+          for app in apps:
+              developer = app + '/Contents/Developer'
+              env = dict(os.environ, DEVELOPER_DIR=developer)
+              sdk = subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-version'], env=env, text=True).strip()
+              devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','-j'], env=env))['devices']
+              if any(k.endswith('.iOS-' + sdk.replace('.', '-')) and any(d['name'].startswith('iPhone') for d in v) for k,v in devices.items()):
+                  with open(os.environ['GITHUB_ENV'], 'a') as out:
+                      print('DEVELOPER_DIR=' + developer, file=out)
+                  print(app, sdk)
+                  break
+          else:
+              raise SystemExit('An Xcode 26 SDK and a matching iPhone simulator are required')
+          PY
       - name: Install the locked iOS dependencies
         working-directory: ReceiptSplitterApp
         run: |
