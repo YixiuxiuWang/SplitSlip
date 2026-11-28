@@ -69,9 +69,9 @@ final class SplitMatrixViewModel {
         people: [Person],
         source: ReceiptSource,
         defaultParticipants: [Person]? = nil,
-        history: SplitHistory = .empty
+        history: SplitHistory = .empty,
+        receiptId: UUID = UUID()
     ) {
-        let receiptId = UUID()
         let now = Date()
         let receipt = Receipt(
             id: receiptId,

@@ -44,7 +44,7 @@ struct RecordView: View {
                         CircularIconButton(
                             systemName: "camera.fill",
                             title: "拍照识别",
-                            subtitle: "本机 OCR 后再整理文本",
+                            subtitle: "拍摄小票并识别",
                             size: 152,
                             variant: .primary,
                             action: openCamera
@@ -76,6 +76,17 @@ struct RecordView: View {
 
                     Spacer(minLength: 12)
 
+                    Button("收取电脑小票") {
+                        Task { await viewModel.collectDesktop(savedIDs: ledgerViewModel.persistedReceiptIDs()) }
+                    }
+                    .disabled(viewModel.isProcessing || viewModel.parsedReceipt != nil)
+                    if let notice = viewModel.desktopNotice { Text(notice).font(.footnote) }
+                    if viewModel.canUsePhoneInstead {
+                        Button("这张改用手机识别") { Task { await viewModel.usePhoneInstead() } }
+                    }
+                    if viewModel.canRetryParse {
+                        Button("用手机 OCR 文字手动校对") { viewModel.reviewPhoneOCRManually() }
+                    }
                     statusContent
                     pendingRecurringEntry
                     draftEntry.cardEntrance(hasPendingRecurring ? 2 : 1)
@@ -100,10 +111,13 @@ struct RecordView: View {
                     ReceiptReviewView(
                         viewModel: ReceiptReviewViewModel(
                             parsedReceipt: parsedReceipt,
-                            ocrLayout: viewModel.lastOCRLayout
+                            ocrLayout: viewModel.lastOCRLayout,
+                            desktopChecked: viewModel.desktopTicket != nil
                         ),
                         ledgerViewModel: ledgerViewModel,
                         source: pendingSource,
+                        importedID: viewModel.receiptIdentity,
+                        desktopChecked: viewModel.desktopTicket != nil,
                         debugOCRLayout: viewModel.lastOCRLayout,
                         debugOCRDiagnostics: viewModel.lastOCRDiagnostics,
                         onReceiptSaved: handleReceiptSaved
@@ -391,7 +405,8 @@ struct RecordView: View {
     }
 
     private func handleReceiptSaved() {
-        viewModel.resetAfterReceiptSaved()
+        let savedIDs = viewModel.desktopTicket == nil ? Set<UUID>() : ledgerViewModel.persistedReceiptIDs()
+        viewModel.resetAfterReceiptSaved(persistedIDs: savedIDs)
         selectedPhotoItem = nil
         showReview = false
         showManualEntry = false

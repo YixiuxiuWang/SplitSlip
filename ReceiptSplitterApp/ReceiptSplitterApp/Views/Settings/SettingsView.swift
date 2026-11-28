@@ -19,6 +19,9 @@ struct SettingsView: View {
     @State private var budgetTexts: [String: String] = [:]
     @State private var showPantryProfiles = false
     @State private var showRecurringBills = false
+    @State private var fishPairCode = ""
+    @State private var fishFeedback = ""
+    @State private var fishHost = (try? FishPairing(FishPairing.store.loadAPIKey() ?? "").base.host) ?? ""
 #if DEBUG
     @State private var visionComparisonPhoto: PhotosPickerItem?
 #endif
@@ -46,6 +49,7 @@ struct SettingsView: View {
                     .cardEntrance(0)
 
                     apiSection.cardEntrance(1)
+                    fishSection
 #if DEBUG
                     visionDiagnosticSection.cardEntrance(2)
 #endif
@@ -116,6 +120,42 @@ struct SettingsView: View {
     }
 
     // MARK: - DeepSeek
+
+    private var fishSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("鱼的电脑").font(.title3.weight(.bold))
+            Text(fishHost.isEmpty ? "在电脑的小票校对页获取配对码。电脑不可用时，拍照会使用手机识别。" : "已配对 · " + fishHost)
+                .font(.footnote)
+            SecureField("粘贴局域网配对码", text: $fishPairCode)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            HStack {
+                Button("配对") {
+                    do {
+                        let pairing = try FishPairing(fishPairCode)
+                        try FishPairing.store.saveAPIKey(fishPairCode.trimmingCharacters(in: .whitespacesAndNewlines))
+                        fishHost = pairing.base.host ?? ""
+                        fishPairCode = ""; fishFeedback = "配对已保存。"
+                    } catch { fishFeedback = "配对码无效，或钥匙串无法保存。" }
+                }.disabled(fishPairCode.isEmpty)
+                if !fishHost.isEmpty {
+                    Button("测试连接") {
+                        Task {
+                            do {
+                                guard let client = FishReceiptClient.configured() else { throw FishReceiptError.invalidPairing }
+                                try await client.available(); fishFeedback = "已连接鱼的电脑。"
+                            } catch { fishFeedback = "连接失败，请检查 Wi-Fi 和电脑校对页。" }
+                        }
+                    }
+                    Button("解除配对") {
+                        do { try FishPairing.store.saveAPIKey(""); fishHost = ""; fishFeedback = "已改用手机识别。" }
+                        catch { fishFeedback = "未能清除配对。" }
+                    }
+                }
+            }
+            if !fishFeedback.isEmpty { Text(fishFeedback).font(.footnote) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private var apiSection: some View {
         VStack(alignment: .leading, spacing: 14) {

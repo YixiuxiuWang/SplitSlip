@@ -5,6 +5,41 @@ import ReceiptSplitterCore
 
 @MainActor
 final class RecordViewModelTests: XCTestCase {
+    func testPairedComputerReceivesPhotoWithoutRunningPhoneOCROrRequiringADeepSeekKey() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let computer = TestFishComputer(receipt: sampleParsedReceipt)
+        let vm = RecordViewModel(desktopClient: { computer }, ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        await vm.process(image: makeTestImage())
+        XCTAssertEqual(ocr.recognizeCallCount, 0)
+        XCTAssertNil(vm.parsedReceipt)
+        XCTAssertTrue(vm.canUsePhoneInstead)
+        await vm.collectDesktop(savedIDs: [])
+        XCTAssertEqual(vm.parsedReceipt, sampleParsedReceipt)
+        XCTAssertEqual(vm.receiptIdentity, vm.desktopTicket?.id)
+        XCTAssertNil(vm.errorMessage)
+    }
+
+    func testUnreachableComputerRunsExistingPhoneOCRAndAllowsOfflineManualReview() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let computer = TestFishComputer(receipt: sampleParsedReceipt, offline: true)
+        let vm = RecordViewModel(desktopClient: { computer }, ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        await vm.process(image: makeTestImage())
+        XCTAssertEqual(ocr.recognizeCallCount, 1)
+        XCTAssertTrue(vm.canRetryParse)
+        vm.reviewPhoneOCRManually()
+        XCTAssertEqual(vm.parsedReceipt?.unassignedAmountLines, ["MILK 5.00"])
+        XCTAssertTrue(vm.parsedReceipt?.items.isEmpty == true)
+    }
+
+    func testPairedHostMustBePrivateHTTPSWithACompletePinAndToken() throws {
+        let hex = String(repeating: "a", count: 64)
+        let fragment = "#" + hex + "." + hex
+        XCTAssertEqual(try FishPairing("https://192.168.1.10:3093" + fragment).base.absoluteString, "https://192.168.1.10:3093")
+        for origin in ["http://192.168.1.10:3093", "https://example.org:3093", "https://192.168.1.10:3093/path"] {
+            XCTAssertThrowsError(try FishPairing(origin + fragment))
+        }
+        XCTAssertThrowsError(try FishPairing("https://192.168.1.10:3093#bad"))
+    }
     func testInitialSelectedCurrencyUsesInjectedDefaultCurrency() {
         let viewModel = RecordViewModel(selectedCurrency: .rmb)
 
@@ -702,6 +737,27 @@ private actor CallCounter {
 
 private enum TestError: Error {
     case expected
+}
+
+private actor TestFishComputer: FishReceiptComputing {
+    let receipt: ParsedReceipt
+    let offline: Bool
+    private var lastID: UUID?
+    init(receipt: ParsedReceipt, offline: Bool = false) { self.receipt = receipt; self.offline = offline }
+    func available() async throws { if offline { throw FishReceiptError.unavailable } }
+    func submit(photo: Data, currency: Currency, id: UUID) async throws -> FishTicket {
+        guard !photo.isEmpty else { throw FishReceiptError.invalidDraft }
+        lastID = id
+        return FishTicket(id: id, source: "iphone", state: "queued", revision: 0, receipt: nil)
+    }
+    func ticket(_ id: UUID) async throws -> FishTicket {
+        FishTicket(id: id, source: "iphone", state: "ready", revision: 1, receipt: receipt)
+    }
+    func inbox() async throws -> [FishTicket] {
+        guard let id = lastID else { return [] }
+        return [try await ticket(id)]
+    }
+    func acknowledge(_ ticket: FishTicket) async throws {}
 }
 
 private final class StubReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {

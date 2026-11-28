@@ -335,6 +335,7 @@ final class LedgerViewModel {
     }
 
     func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
+        guard !receipts.contains(where: { $0.id == receipt.id }) else { return }
         receipts.append(receipt)
         receiptItems.append(contentsOf: items)
         itemShares.append(contentsOf: shares)
@@ -814,6 +815,12 @@ final class LedgerViewModel {
     /// about to be backgrounded so a pending change is never lost.
     func flushPendingSave() {
         storage?.flush()
+    }
+
+    /// Only acknowledge a remote ticket after the debounced ledger write can be read back.
+    func persistedReceiptIDs() -> Set<UUID> {
+        storage?.flush()
+        return Set(storage?.loadSnapshot()?.receipts.map(\.id) ?? [])
     }
 
     /// The full ledger as a serializable snapshot — used both for persistence and

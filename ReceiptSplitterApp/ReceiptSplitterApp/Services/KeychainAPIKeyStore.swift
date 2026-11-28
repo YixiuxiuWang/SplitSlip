@@ -11,8 +11,13 @@ enum KeychainError: Error {
 }
 
 final class KeychainAPIKeyStore: APIKeyStoring {
-    private let service = "ReceiptSplitter.DeepSeek"
-    private let account = "apiKey"
+    private let service: String
+    private let account: String
+
+    init(service: String = "ReceiptSplitter.DeepSeek", account: String = "apiKey") {
+        self.service = service
+        self.account = account
+    }
 
     func loadAPIKey() throws -> String? {
         let query: [String: Any] = [

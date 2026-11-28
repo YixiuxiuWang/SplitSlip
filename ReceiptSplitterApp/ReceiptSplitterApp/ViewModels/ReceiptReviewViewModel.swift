@@ -54,9 +54,10 @@ final class ReceiptReviewViewModel {
     init(
         parsedReceipt: ParsedReceipt,
         ocrLayout: OCRLayout? = nil,
+        desktopChecked: Bool = false,
         recordUserCategoryChoice: @escaping @Sendable (ReceiptCategory, String) -> Void = ReceiptReviewViewModel.defaultCategoryChoiceRecorder
     ) {
-        self.parsedReceipt = Self.localizedReceipt(parsedReceipt)
+        self.parsedReceipt = desktopChecked ? parsedReceipt : Self.localizedReceipt(parsedReceipt)
         self.tipBase = parsedReceipt.customTip?.base ?? .preTax
         self.tipMode = Self.entryMode(for: parsedReceipt.customTip)
         self.itemRowIDs = parsedReceipt.items.map { _ in UUID() }

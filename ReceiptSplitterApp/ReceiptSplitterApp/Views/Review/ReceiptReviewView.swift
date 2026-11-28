@@ -7,6 +7,8 @@ struct ReceiptReviewView: View {
     let ledgerViewModel: LedgerViewModel
     let source: ReceiptSource
     let existingReceipt: Receipt?
+    let importedID: UUID?
+    let desktopChecked: Bool
     let existingItems: [ReceiptItem]
     let existingShares: [ItemShare]
     /// Raw OCR layout behind this receipt, if any. When present, a debug toolbar
@@ -45,6 +47,8 @@ struct ReceiptReviewView: View {
         viewModel: ReceiptReviewViewModel,
         ledgerViewModel: LedgerViewModel,
         source: ReceiptSource,
+        importedID: UUID? = nil,
+        desktopChecked: Bool = false,
         existingReceipt: Receipt? = nil,
         existingItems: [ReceiptItem] = [],
         existingShares: [ItemShare] = [],
@@ -58,6 +62,8 @@ struct ReceiptReviewView: View {
         )
         self.ledgerViewModel = ledgerViewModel
         self.source = source
+        self.importedID = importedID
+        self.desktopChecked = desktopChecked
         self.existingReceipt = existingReceipt
         self.existingItems = existingItems
         self.existingShares = existingShares
@@ -82,17 +88,23 @@ struct ReceiptReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(existingReceipt == nil ? "校对" : "编辑账单")
+                    Text(desktopChecked ? "分账" : (existingReceipt == nil ? "校对" : "编辑账单"))
                         .font(.largeTitle.weight(.bold))
-                    Text("确认项目、金额、优惠和付款人")
+                    Text(desktopChecked ? "电脑已校对 · " + viewModel.parsedReceipt.merchantName : "确认项目、金额、优惠和付款人")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.muted)
                 }
 
-                receiptCard.cardEntrance(0)
-                itemsSection.cardEntrance(1)
-                unassignedLinesSection
-                summarySection.cardEntrance(hasUnassignedLines ? 3 : 2)
+                if desktopChecked {
+                    Picker("付款人", selection: $selectedPayerId) {
+                        ForEach(people, id: \.id) { person in Text(person.name).tag(person.id) }
+                    }
+                } else {
+                    receiptCard.cardEntrance(0)
+                    itemsSection.cardEntrance(1)
+                    unassignedLinesSection
+                    summarySection.cardEntrance(hasUnassignedLines ? 3 : 2)
+                }
                 tipSection.cardEntrance(hasUnassignedLines ? 4 : 3)
                 continueButton
             }
@@ -101,7 +113,7 @@ struct ReceiptReviewView: View {
         }
         .appScreenBackground()
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("校对小票")
+        .navigationTitle(desktopChecked ? "小票分账" : "校对小票")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -134,7 +146,8 @@ struct ReceiptReviewView: View {
                         people: people,
                         source: source,
                         defaultParticipants: participants,
-                        history: ledgerViewModel.splitHistory
+                        history: ledgerViewModel.splitHistory,
+                        receiptId: importedID ?? UUID()
                     )
                 }
             } else {
@@ -739,7 +752,8 @@ struct ReceiptReviewView: View {
             parsedReceipt: viewModel.parsedReceipt,
             payer: selectedPayer,
             people: people,
-            source: source
+            source: source,
+            receiptId: importedID ?? UUID()
         )
     }
 }
