@@ -818,9 +818,13 @@ final class LedgerViewModel {
     }
 
     /// Only acknowledge a remote ticket after the debounced ledger write can be read back.
-    func persistedReceiptIDs() -> Set<UUID> {
+    func persistedDesktopRevisions() -> [UUID: Int] {
         storage?.flush()
-        return Set(storage?.loadSnapshot()?.receipts.map(\.id) ?? [])
+        var revisions: [UUID: Int] = [:]
+        for receipt in storage?.loadSnapshot()?.receipts ?? [] {
+            revisions[receipt.id] = receipt.desktopRevision
+        }
+        return revisions
     }
 
     /// The full ledger as a serializable snapshot — used both for persistence and

@@ -77,10 +77,13 @@ struct RecordView: View {
                     Spacer(minLength: 12)
 
                     Button("收取电脑小票") {
-                        Task { await viewModel.collectDesktop(savedIDs: ledgerViewModel.persistedReceiptIDs()) }
+                        Task { await viewModel.collectDesktop(savedRevisions: ledgerViewModel.persistedDesktopRevisions()) }
                     }
                     .disabled(viewModel.isProcessing || viewModel.parsedReceipt != nil)
                     if let notice = viewModel.desktopNotice { Text(notice).font(.footnote) }
+                    if viewModel.revisedSavedTicket != nil {
+                        Button("以手机已保存版本为准") { Task { await viewModel.keepSavedVersion() } }
+                    }
                     if viewModel.canUsePhoneInstead {
                         Button("这张改用手机识别") { Task { await viewModel.usePhoneInstead() } }
                     }
@@ -117,6 +120,7 @@ struct RecordView: View {
                         ledgerViewModel: ledgerViewModel,
                         source: pendingSource,
                         importedID: viewModel.receiptIdentity,
+                        desktopRevision: viewModel.receiptIdentity.map { _ in viewModel.desktopTicket?.revision ?? 0 },
                         desktopChecked: viewModel.desktopTicket != nil,
                         debugOCRLayout: viewModel.lastOCRLayout,
                         debugOCRDiagnostics: viewModel.lastOCRDiagnostics,
@@ -405,8 +409,8 @@ struct RecordView: View {
     }
 
     private func handleReceiptSaved() {
-        let savedIDs = viewModel.desktopTicket == nil ? Set<UUID>() : ledgerViewModel.persistedReceiptIDs()
-        viewModel.resetAfterReceiptSaved(persistedIDs: savedIDs)
+        let revisions = viewModel.desktopTicket == nil ? [:] : ledgerViewModel.persistedDesktopRevisions()
+        viewModel.resetAfterReceiptSaved(persistedRevisions: revisions)
         selectedPhotoItem = nil
         showReview = false
         showManualEntry = false

@@ -95,6 +95,8 @@ public struct Receipt: Codable, Identifiable, Hashable, Sendable {
     /// 每次保存全量重写，词框约 18 KB/张（200 张 = 每次写 3.6 MB），
     /// 行文本约 2 KB/张，而且正好是解析真正读的那一层。
     public var rawTextLines: [String]?
+    /// Positive for a checked computer draft. Zero records the phone's own fallback for the same capture.
+    public var desktopRevision: Int?
     public var createdAt: Date
     public var updatedAt: Date
     public var category: ReceiptCategory?
@@ -103,7 +105,7 @@ public struct Receipt: Codable, Identifiable, Hashable, Sendable {
     /// 以及在账本里单独显示成一行"小费 20%"。
     public var customTip: CustomTip?
 
-    public init(id: UUID, merchantName: String, date: Date, currency: Currency, payerPersonId: UUID, source: ReceiptSource, rawTotalMinor: Int, taxMinor: Int, tipMinor: Int, discountMinor: Int, rawOCRLayout: OCRLayout?, createdAt: Date, updatedAt: Date, category: ReceiptCategory? = nil, customTip: CustomTip? = nil, rawTextLines: [String]? = nil) {
+    public init(id: UUID, merchantName: String, date: Date, currency: Currency, payerPersonId: UUID, source: ReceiptSource, rawTotalMinor: Int, taxMinor: Int, tipMinor: Int, discountMinor: Int, rawOCRLayout: OCRLayout?, createdAt: Date, updatedAt: Date, category: ReceiptCategory? = nil, customTip: CustomTip? = nil, rawTextLines: [String]? = nil, desktopRevision: Int? = nil) {
         self.id = id
         self.merchantName = merchantName
         self.date = date
@@ -116,6 +118,7 @@ public struct Receipt: Codable, Identifiable, Hashable, Sendable {
         self.discountMinor = discountMinor
         self.rawOCRLayout = rawOCRLayout
         self.rawTextLines = rawTextLines
+        self.desktopRevision = desktopRevision
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.category = category

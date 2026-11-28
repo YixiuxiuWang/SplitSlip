@@ -13,10 +13,22 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertEqual(ocr.recognizeCallCount, 0)
         XCTAssertNil(vm.parsedReceipt)
         XCTAssertTrue(vm.canUsePhoneInstead)
-        await vm.collectDesktop(savedIDs: [])
+        await vm.collectDesktop(savedRevisions: [:])
         XCTAssertEqual(vm.parsedReceipt, sampleParsedReceipt)
         XCTAssertEqual(vm.receiptIdentity, vm.desktopTicket?.id)
         XCTAssertNil(vm.errorMessage)
+    }
+
+    func testChangedDesktopRevisionAfterLedgerSaveRequiresAnExplicitChoice() async throws {
+        let computer = TestFishComputer(receipt: sampleParsedReceipt)
+        let vm = RecordViewModel(desktopClient: { computer })
+        await vm.process(image: makeTestImage())
+        let id = try XCTUnwrap(vm.receiptIdentity)
+        await vm.collectDesktop(savedRevisions: [id: 9])
+        XCTAssertEqual(vm.revisedSavedTicket?.id, id)
+        XCTAssertNil(vm.parsedReceipt)
+        await vm.keepSavedVersion()
+        XCTAssertNil(vm.revisedSavedTicket)
     }
 
     func testUnreachableComputerRunsExistingPhoneOCRAndAllowsOfflineManualReview() async throws {

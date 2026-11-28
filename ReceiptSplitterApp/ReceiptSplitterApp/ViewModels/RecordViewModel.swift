@@ -37,6 +37,7 @@ final class RecordViewModel {
     private var pendingReceiptImage: UIImage?
     private var desktopImage: UIImage?
     private(set) var desktopTicket: FishTicket?
+    private(set) var revisedSavedTicket: FishTicket?
     private(set) var receiptIdentity: UUID?
     private(set) var desktopNotice: String?
     var canUsePhoneInstead: Bool { desktopImage != nil && !isProcessing && parsedReceipt == nil }
@@ -191,8 +192,8 @@ final class RecordViewModel {
         await parse(layout: layout, image: pendingReceiptImage)
     }
 
-    func resetAfterReceiptSaved(persistedIDs: Set<UUID> = []) {
-        if let ticket = desktopTicket, persistedIDs.contains(ticket.id), let client = desktopClient() {
+    func resetAfterReceiptSaved(persistedRevisions: [UUID: Int] = [:]) {
+        if let ticket = desktopTicket, persistedRevisions[ticket.id] == ticket.revision, let client = desktopClient() {
             Task { try? await client.acknowledge(ticket) }
         }
         desktopTicket = nil
@@ -238,21 +239,38 @@ final class RecordViewModel {
         parsedReceipt = receipt
     }
 
-    func collectDesktop(savedIDs: Set<UUID>) async {
+    func collectDesktop(savedRevisions: [UUID: Int]) async {
         guard !isProcessing, parsedReceipt == nil else { return }
         guard let client = desktopClient() else { desktopNotice = "请先在设置中配对鱼的电脑。"; return }
         isProcessing = true
         defer { isProcessing = false }
         do {
             let ready = try await client.inbox()
-            // A previous response may have been lost after this phone saved the bill.
-            for t in ready where savedIDs.contains(t.id) { try await client.acknowledge(t) }
-            let pending = ready.filter { !savedIDs.contains($0.id) }
+            revisedSavedTicket = nil
+            for ticket in ready {
+                guard let saved = savedRevisions[ticket.id] else { continue }
+                if saved == 0 || saved == ticket.revision {
+                    try await client.acknowledge(ticket)
+                } else if revisedSavedTicket == nil {
+                    revisedSavedTicket = ticket
+                }
+            }
+            let pending = ready.filter { savedRevisions[$0.id] == nil }
             guard let next = pending.first(where: { $0.id == receiptIdentity }) ?? pending.first else {
-                desktopNotice = "还没有校对完成的小票。"; return
+                desktopNotice = revisedSavedTicket == nil ? "还没有校对完成的小票。" : "这张小票已入账，电脑端之后又修改过。可先在电脑对照差异。"
+                return
             }
             try acceptDesktop(try await client.ticket(next.id))
         } catch { desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。" }
+    }
+
+    func keepSavedVersion() async {
+        guard let ticket = revisedSavedTicket, let client = desktopClient() else { return }
+        do {
+            try await client.acknowledge(ticket)
+            revisedSavedTicket = nil
+            desktopNotice = "已保留手机账本里的版本。"
+        } catch { desktopNotice = "电脑版本可能又有更新，请重新收取。" }
     }
 
     private func parse(layout: OCRLayout, image: UIImage?) async {

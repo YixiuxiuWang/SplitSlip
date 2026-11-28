@@ -70,7 +70,8 @@ final class SplitMatrixViewModel {
         source: ReceiptSource,
         defaultParticipants: [Person]? = nil,
         history: SplitHistory = .empty,
-        receiptId: UUID = UUID()
+        receiptId: UUID = UUID(),
+        desktopRevision: Int? = nil
     ) {
         let now = Date()
         let receipt = Receipt(
@@ -91,7 +92,8 @@ final class SplitMatrixViewModel {
             updatedAt: now,
             category: parsedReceipt.category,
             customTip: parsedReceipt.customTip,
-            rawTextLines: parsedReceipt.rawTextLines
+            rawTextLines: parsedReceipt.rawTextLines,
+            desktopRevision: desktopRevision
         )
 
         self.receipt = receipt
@@ -165,7 +167,8 @@ final class SplitMatrixViewModel {
             customTip: parsedReceipt.customTip,
             // 重新校对时 parsedReceipt 是从已存的 Receipt 重建的，原文跟着一起回来；
             // 万一没带（手工加的行），退回已存的那份，别把原文洗掉。
-            rawTextLines: parsedReceipt.rawTextLines ?? existingReceipt.rawTextLines
+            rawTextLines: parsedReceipt.rawTextLines ?? existingReceipt.rawTextLines,
+            desktopRevision: existingReceipt.desktopRevision
         )
         // 认行不认下标：删掉中间某项后 parsedReceipt.items 会整体前移，按下标配对
         // 会让每一行认领上一项的 id 和承担人，静默把钱记到别人头上。

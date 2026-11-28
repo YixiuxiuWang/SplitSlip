@@ -8,6 +8,7 @@ struct ReceiptReviewView: View {
     let source: ReceiptSource
     let existingReceipt: Receipt?
     let importedID: UUID?
+    let desktopRevision: Int?
     let desktopChecked: Bool
     let existingItems: [ReceiptItem]
     let existingShares: [ItemShare]
@@ -48,6 +49,7 @@ struct ReceiptReviewView: View {
         ledgerViewModel: LedgerViewModel,
         source: ReceiptSource,
         importedID: UUID? = nil,
+        desktopRevision: Int? = nil,
         desktopChecked: Bool = false,
         existingReceipt: Receipt? = nil,
         existingItems: [ReceiptItem] = [],
@@ -63,6 +65,7 @@ struct ReceiptReviewView: View {
         self.ledgerViewModel = ledgerViewModel
         self.source = source
         self.importedID = importedID
+        self.desktopRevision = desktopRevision
         self.desktopChecked = desktopChecked
         self.existingReceipt = existingReceipt
         self.existingItems = existingItems
@@ -147,7 +150,8 @@ struct ReceiptReviewView: View {
                         source: source,
                         defaultParticipants: participants,
                         history: ledgerViewModel.splitHistory,
-                        receiptId: importedID ?? UUID()
+                        receiptId: importedID ?? UUID(),
+                        desktopRevision: desktopRevision
                     )
                 }
             } else {
@@ -753,7 +757,8 @@ struct ReceiptReviewView: View {
             payer: selectedPayer,
             people: people,
             source: source,
-            receiptId: importedID ?? UUID()
+            receiptId: importedID ?? UUID(),
+            desktopRevision: desktopRevision
         )
     }
 }
