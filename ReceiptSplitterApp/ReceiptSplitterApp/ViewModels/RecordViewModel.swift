@@ -150,7 +150,7 @@ final class RecordViewModel {
                 let ticket = try await client.submit(photo: data, currency: selectedCurrency, id: id)
                 desktopImage = image
                 if ticket.state == "ready" { try acceptDesktop(ticket) }
-                else { desktopNotice = "电脑已收图。校对完成后，点「收取电脑小票」即可分账。" }
+                else { desktopNotice = "鱼已收图，识别结果会发到你的微信。校对好后回到这里分账。" }
                 return
             } catch {
                 if Task.isCancelled { return }
@@ -239,9 +239,12 @@ final class RecordViewModel {
         parsedReceipt = receipt
     }
 
-    func collectDesktop(savedRevisions: [UUID: Int]) async {
-        guard !isProcessing, parsedReceipt == nil else { return }
-        guard let client = desktopClient() else { desktopNotice = "请先在设置中配对鱼的电脑。"; return }
+    func collectDesktop(savedRevisions: [UUID: Int], quietly: Bool = false) async {
+        guard !isProcessing, parsedReceipt == nil, !quietly || pendingOCRLayout == nil else { return }
+        guard let client = desktopClient() else {
+            if !quietly { desktopNotice = "在微信对鱼说「配对手机」，然后在同一 Wi-Fi 打开 SplitSlip。" }
+            return
+        }
         isProcessing = true
         defer { isProcessing = false }
         do {
@@ -256,12 +259,13 @@ final class RecordViewModel {
                 }
             }
             let pending = ready.filter { savedRevisions[$0.id] == nil }
-            guard let next = pending.first(where: { $0.id == receiptIdentity }) ?? pending.first else {
-                desktopNotice = revisedSavedTicket == nil ? "还没有校对完成的小票。" : "这张小票已入账，电脑端之后又修改过。可先在电脑对照差异。"
+            guard let next = pending.first(where: { $0.id == receiptIdentity }) ?? (quietly && desktopImage != nil ? nil : pending.first) else {
+                if revisedSavedTicket != nil { desktopNotice = "这张小票已入账，鱼后来又修改过。可以在微信对照。" }
+                else if !quietly { desktopNotice = "还没有校对完成的小票。" }
                 return
             }
             try acceptDesktop(try await client.ticket(next.id))
-        } catch { desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。" }
+        } catch { if !quietly { desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。" } }
     }
 
     func keepSavedVersion() async {

@@ -15,6 +15,7 @@ struct RootTabView: View {
     @State private var ledgerViewModel: LedgerViewModel
     @State private var settingsViewModel: SettingsViewModel
     @State private var isKeyboardVisible = false
+    @StateObject private var fishPairing = FishWeChatPairing()
 
     init(ledgerStateStore: LedgerStateStoring? = nil) {
         _selectedTab = State(initialValue: .record)
@@ -24,7 +25,8 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            RecordView(ledgerViewModel: ledgerViewModel, defaultCurrency: settingsViewModel.defaultCurrency) {
+            RecordView(ledgerViewModel: ledgerViewModel, defaultCurrency: settingsViewModel.defaultCurrency,
+                       autoPickup: selectedTab == .record && scenePhase == .active, pairingEpoch: fishPairing.pairedEpoch) {
                 selectedTab = .ledger
             }
             .tag(RootTab.record)
@@ -38,6 +40,19 @@ struct RootTabView: View {
             SettingsView(viewModel: settingsViewModel, ledgerViewModel: ledgerViewModel)
                 .tag(RootTab.settings)
                 .toolbar(.hidden, for: .tabBar)
+        }
+        .environmentObject(fishPairing)
+        .task(id: scenePhase) {
+            if scenePhase == .active { await fishPairing.run() }
+        }
+        .safeAreaInset(edge: .top) {
+            if let code = fishPairing.shownCode {
+                HStack {
+                    Text("在微信回复鱼「配对 " + code + "」").textSelection(.enabled)
+                    ShareLink(item: "配对 " + code) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("分享给鱼")
+                }.padding(8).background(.regularMaterial)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             // Slide the bar away while typing; a floating capsule hovering on

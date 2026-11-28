@@ -6,6 +6,8 @@ import UIKit
 struct RecordView: View {
     let ledgerViewModel: LedgerViewModel
     let defaultCurrency: Currency
+    let autoPickup: Bool
+    let pairingEpoch: Int
     let onReceiptSaved: () -> Void
 
     @State private var viewModel: RecordViewModel
@@ -16,9 +18,11 @@ struct RecordView: View {
     @State private var pendingSource: ReceiptSource = .photo
     @State private var showPendingRecurring = false
 
-    init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, onReceiptSaved: @escaping () -> Void) {
+    init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, autoPickup: Bool = false, pairingEpoch: Int = 0, onReceiptSaved: @escaping () -> Void) {
         self.ledgerViewModel = ledgerViewModel
         self.defaultCurrency = defaultCurrency
+        self.autoPickup = autoPickup
+        self.pairingEpoch = pairingEpoch
         self.onReceiptSaved = onReceiptSaved
         _viewModel = State(initialValue: RecordViewModel(selectedCurrency: defaultCurrency))
     }
@@ -127,6 +131,10 @@ struct RecordView: View {
                         onReceiptSaved: handleReceiptSaved
                     )
                 }
+            }
+            .task(id: autoPickup ? pairingEpoch : -1) {
+                guard autoPickup, !showManualEntry, !showCamera, FishReceiptClient.configured() != nil else { return }
+                await viewModel.collectDesktop(savedRevisions: ledgerViewModel.persistedDesktopRevisions(), quietly: true)
             }
             .sheet(isPresented: $showCamera) {
                 CameraCaptureView { image in

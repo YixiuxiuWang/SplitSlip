@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		B1B2C3D4E5F60000000002F4 /* FishReceiptClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */; };
+		B1B2C3D4E5F60000000002F5 /* FishWeChatPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */; };
 		8F36CC89AE975E35E969E389 /* Pods_ReceiptSplitterAppTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */; };
 		B1B2C3D4E5F6000000000201 /* ReceiptSplitterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */; };
 		B1B2C3D4E5F6000000000202 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000102 /* RootTabView.swift */; };
@@ -91,6 +92,7 @@
 
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishReceiptClient.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishWeChatPairing.swift; sourceTree = "<group>"; };
 		32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.debug.xcconfig"; sourceTree = "<group>"; };
 		3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		9130FDB0836B76D8CF4FB8EE /* Pods-ReceiptSplitterApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.release.xcconfig"; sourceTree = "<group>"; };
@@ -374,6 +376,7 @@
 				A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */,
 				A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */,
 				A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */,
+				A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */,
 				A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */,
 				A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */,
 				A1B2C3D4E5F600000000011F /* DeepSeekReceiptParser.swift */,
@@ -617,6 +620,7 @@
 				B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */,
 				B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F60000000002F4 /* FishReceiptClient.swift in Sources */,
+				B1B2C3D4E5F60000000002F5 /* FishWeChatPairing.swift in Sources */,
 				B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F600000000021F /* DeepSeekReceiptParser.swift in Sources */,
@@ -817,6 +821,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SplitSlip;
+				INFOPLIST_FILE = ReceiptSplitterApp/FishNetworking.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to photograph receipts for local OCR.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你配对的电脑，在局域网内处理小票并收取校对结果。";
@@ -857,6 +862,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SplitSlip;
+				INFOPLIST_FILE = ReceiptSplitterApp/FishNetworking.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to photograph receipts for local OCR.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你配对的电脑，在局域网内处理小票并收取校对结果。";

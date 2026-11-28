@@ -4,7 +4,7 @@ import ReceiptSplitterCore
 import Security
 
 enum FishReceiptError: Error {
-    case invalidPairing, unavailable, invalidDraft
+    case invalidPairing, unavailable, invalidDraft, unauthorized
 }
 
 struct FishPairing {
@@ -88,15 +88,23 @@ final class FishReceiptClient: FishReceiptComputing, @unchecked Sendable {
         return FishReceiptClient(pairing: pairing)
     }
     private func request(_ path: String, body: Data? = nil, type: String? = nil,
-                         headers: [String: String] = [:], timeout: TimeInterval = 6) async throws -> Data {
+                         headers: [String: String] = [:], timeout: TimeInterval = 6, authenticated: Bool = true) async throws -> Data {
         var req = URLRequest(url: pairing.base.appendingPathComponent(path), timeoutInterval: timeout)
         req.httpMethod = body == nil ? "GET" : "POST"; req.httpBody = body
-        req.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
+        if authenticated { req.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
         if let type { req.setValue(type, forHTTPHeaderField: "Content-Type") }
         for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
         let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw FishReceiptError.unavailable }
+        guard let http = response as? HTTPURLResponse else { throw FishReceiptError.unavailable }
+        if http.statusCode == 401 { throw FishReceiptError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else { throw FishReceiptError.unavailable }
         return data
+    }
+    struct PairReply: Decodable { let open: Bool?; let expires: Int64?; let state: String?; let proof: String?; let token: String? }
+    func pair(_ step: String, _ fields: [String: String]? = nil) async throws -> PairReply {
+        let data = try await request("v1/pair/" + step, body: try fields.map { try JSONEncoder().encode($0) },
+                                     type: "application/json", timeout: 4, authenticated: false)
+        return try JSONDecoder().decode(PairReply.self, from: data)
     }
     func available() async throws {
         struct Health: Decodable { let service: String; let version: Int }

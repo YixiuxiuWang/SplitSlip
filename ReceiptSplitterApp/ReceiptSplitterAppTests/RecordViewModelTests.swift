@@ -5,6 +5,14 @@ import ReceiptSplitterCore
 
 @MainActor
 final class RecordViewModelTests: XCTestCase {
+    func testWeChatPairingProofUsesSameRolesAndFingerprintAsTheFish() {
+        let claim = FishClaim(origin: "https://192.168.1.10:3093", pin: String(repeating: "b", count: 64),
+                              claim: String(repeating: "a", count: 64), code: "31400112233", expires: 0)
+        XCTAssertEqual(claim.shownCode, "314 0011 2233")
+        XCTAssertEqual(claim.proof("fish"), "a5a19d9bb7e076f3493a7e6d293f0ab5b4011a6a74a34e42117d7f9e6ebe163c")
+        XCTAssertEqual(claim.proof("phone"), "d5d8dd0aa88438b2cba9225704e721abc161321c60ef221c51cd46aa09410e73")
+        XCTAssertTrue((Bundle.main.infoDictionary?["NSBonjourServices"] as? [String])?.contains("_splitslip._tcp") == true)
+    }
     func testPairedComputerReceivesPhotoWithoutRunningPhoneOCROrRequiringADeepSeekKey() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let computer = TestFishComputer(receipt: sampleParsedReceipt)
