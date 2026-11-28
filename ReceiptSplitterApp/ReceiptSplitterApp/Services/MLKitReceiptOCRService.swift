@@ -655,9 +655,13 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {
         guard quad.confidence >= 0.5 else { return false }
 
         let points = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft]
-        let area = abs(zip(points, points.dropFirst() + [points[0]]).reduce(CGFloat.zero) { partial, pair in
-            partial + pair.0.x * pair.1.y - pair.1.x * pair.0.y
-        }) / 2
+        var twiceSignedArea: CGFloat = 0
+        for index in points.indices {
+            let current = points[index]
+            let next = points[(index + 1) % points.count]
+            twiceSignedArea += current.x * next.y - next.x * current.y
+        }
+        let area = abs(twiceSignedArea) / 2
         func distance(_ first: CGPoint, _ second: CGPoint) -> CGFloat {
             hypot(first.x - second.x, first.y - second.y)
         }
