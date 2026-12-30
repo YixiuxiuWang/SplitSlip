@@ -890,7 +890,8 @@ struct ReceiptDetailView: View {
     private func itemRow(_ item: ReceiptItem) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.name)
+                Text(UserDefaultsReceiptItemTranslationCache().translation(
+                    forNormalizedName: ReceiptItemTranslationService.normalizedKey(item.name))?.name ?? item.name)
                     .font(.headline)
                     .foregroundStyle(AppTheme.ink)
                 if let originalText = originalText(for: item) {

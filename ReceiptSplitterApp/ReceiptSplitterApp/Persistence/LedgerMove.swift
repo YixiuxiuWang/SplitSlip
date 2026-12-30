@@ -1,0 +1,373 @@
+import CryptoKit
+import Foundation
+import ReceiptSplitterCore
+
+extension LedgerBackup {
+    static func totalDifference(_ receipt: Receipt, _ rows: [ReceiptItem]) -> Int? {
+        let range = 0...maxFishInteger
+        guard [receipt.rawTotalMinor, receipt.taxMinor, receipt.tipMinor, receipt.discountMinor]
+            .allSatisfy(range.contains) else { return nil }
+        var total = receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
+        for row in rows where !isReceiptAdjustmentItem(row) {
+            guard range.contains(row.amountMinor), total <= maxFishInteger - row.amountMinor else { return nil }
+            total += row.amountMinor
+        }
+        return range.contains(total) ? total - receipt.rawTotalMinor : nil
+    }
+
+    static func canRound(_ receipt: Receipt, _ difference: Int) -> Bool {
+        receipt.desktopRevision == nil && abs(difference) <= min(100, receipt.rawTotalMinor / 100)
+    }
+
+    static func mismatches(_ book: LedgerSnapshot) -> [(receipt: Receipt, difference: Int)] {
+        let rows = Dictionary(grouping: book.receiptItems, by: \.receiptId)
+        return book.receipts.compactMap { receipt in
+            guard let delta = totalDifference(receipt, rows[receipt.id, default: []]),
+                  delta != 0, !canRound(receipt, delta) else { return nil }
+            return (receipt, delta)
+        }
+    }
+}
+
+struct MoveProblem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct MovePhoto: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let merchantName: String
+    let dateISO8601: String
+    let currency: Currency
+    let totalMinor: Int
+    let originalImageJPEG: Data
+}
+
+// Persist the cache additions with the ledger. If the process stops after committing
+// the blob, the next launch can finish projecting them into UserDefaults.
+struct MoveExtras: Codable, Equatable, Sendable {
+    typealias Entries = [String: [String: String]]
+    var merchantCategories: Entries?
+    var translations: Entries?
+    var defaultCurrency: Currency?
+
+    static let categoriesKey = "merchantCategoryMemory.v1"
+    static let namesKey = "receiptItemTranslationCache.v3"
+    static let currencyKey = "receipt-splitter.settings.default-currency"
+
+    func install(in defaults: UserDefaults) {
+        for (key, values) in [(Self.categoriesKey, merchantCategories), (Self.namesKey, translations)] {
+            guard let values else { continue }
+            let existing = defaults.dictionary(forKey: key) ?? [:]
+            var entries = existing
+            for (name, entry) in values where entries[name] == nil { entries[name] = entry }
+            if entries.count != existing.count { defaults.set(entries, forKey: key) }
+        }
+        if let defaultCurrency, defaults.object(forKey: Self.currencyKey) == nil {
+            defaults.set(defaultCurrency.rawValue, forKey: Self.currencyKey)
+        }
+    }
+}
+
+struct MoveHistory: Codable, Equatable, Sendable {
+    var fingerprints = [String: String]()
+    var openings = [String: CurrencyBalanceTotals]()
+    var pending = [MovePhoto]()
+    var handled = [UUID]()
+    var extras = MoveExtras()
+    var projectionID: UUID?
+
+    func project(to defaults: UserDefaults) {
+        let key = "xiaoyu.move.installed"
+        guard let id = projectionID?.uuidString, defaults.string(forKey: key) != id else { return }
+        extras.install(in: defaults)
+        defaults.set(id, forKey: key)
+    }
+}
+
+struct MovePackage: Sendable {
+    var old: LedgerSnapshot
+    var photos: [MovePhoto] = []
+    var extras = MoveExtras()
+    var ignored = [String]()
+
+    private typealias Object = [String: Any]
+    private struct Envelope: Decodable {
+        let version: Int
+        let receipts: [MovePhoto]?
+    }
+
+    static func read(_ data: Data) throws -> Self {
+        do { return try parse(data) }
+        catch let problem as MoveProblem { throw problem }
+        catch let error as DecodingError {
+            var field = ""
+            switch error {
+            case .keyNotFound(let key, _): field = key.stringValue
+            case .typeMismatch(_, let c), .valueNotFound(_, let c), .dataCorrupted(let c):
+                field = c.codingPath.map(\.stringValue).joined(separator: ".")
+            @unknown default: break
+            }
+            throw MoveProblem("账本里的「\(field)」读不出来，请重新导出。")
+        } catch { throw MoveProblem("文件不完整或账目有误，请从旧 App 重新导出账本。") }
+    }
+
+    private static func parse(_ data: Data) throws -> Self {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? Object else {
+            throw MoveProblem("请选择导出的账本或搬家包。")
+        }
+        var body = root
+        var ignored = Set<String>()
+        var extras = MoveExtras()
+        var photos = [MovePhoto]()
+        let decoder = JSONDecoder()
+        if let format = root["format"] as? String {
+            let package = format == "xiaoyu.move"
+            guard package || format == LedgerBackupEnvelope.currentFormat,
+                  let inner = root["snapshot"] as? Object else { throw MoveProblem("这不是小鱼能读的账本。") }
+            guard (try? decoder.decode(Int.self, from: JSONSerialization.data(
+                withJSONObject: root["version"] ?? NSNull(), options: .fragmentsAllowed))) == 1 else {
+                throw MoveProblem("这个版本的文件还不能搬，请用第 1 版。")
+            }
+            body = inner
+            var keys = ["format", "version", "snapshot", "exportedAt"]
+            if package {
+                keys += ["createdAt", "receipts", "merchantCategories", "translations", "defaultCurrency"]
+                photos = try decoder.decode(Envelope.self, from: data).receipts ?? []
+                extras = try decoder.decode(MoveExtras.self, from: data)
+                guard Set(photos.map(\.id)).count == photos.count,
+                      photos.allSatisfy({ !$0.originalImageJPEG.isEmpty && (0...LedgerBackup.maxFishInteger).contains($0.totalMinor) })
+                else { throw MoveProblem("待记的小票不完整或重复，请检查搬家包。") }
+            }
+            ignored.formUnion(root.keys.filter { !keys.contains($0) })
+        }
+        guard body["selfPerson"] != nil, body["receipts"] != nil else {
+            throw MoveProblem("找不到旧账，请选导出的账本。")
+        }
+        // Never trust another installation's deletion history or import baselines.
+        if body.removeValue(forKey: "moveHistory") != nil { ignored.insert("moveHistory") }
+        let snapshot = try decoder.decode(LedgerSnapshot.self, from: JSONSerialization.data(withJSONObject: body))
+        let canonical = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? Object ?? [:]
+
+        func clean(_ raw: Any, _ expected: Any, _ path: String, _ loose: Bool) throws -> Any {
+            if var fields = raw as? Object, let reference = expected as? Object {
+                for (key, value) in fields {
+                    let label = path.isEmpty ? key : "\(path).\(key)"
+                    guard let known = reference[key] else {
+                        guard loose || path.isEmpty else { throw MoveProblem("账目里有不认识的栏目「\(label)」，先不搬。") }
+                        fields.removeValue(forKey: key)
+                        ignored.insert(label)
+                        continue
+                    }
+                    fields[key] = try clean(value, known, label, loose || ["pantryProfiles", "pantryStockRecords"].contains(key))
+                }
+                return fields
+            }
+            if let values = raw as? [Any], let reference = expected as? [Any], values.count == reference.count {
+                return try zip(values, reference).map { try clean($0, $1, path, loose) }
+            }
+            return raw
+        }
+        try snapshot.checkFields(in: clean(body, canonical, "", false))
+        try LedgerBackup.validateMove(snapshot)
+        return Self(old: snapshot, photos: photos, extras: extras, ignored: ignored.sorted())
+    }
+}
+
+struct MovePlan: Sendable {
+    struct Comparison: Identifiable, Sendable {
+        let person: Person
+        let match: Person?
+        let before: CurrencyBalanceTotals
+        let after: CurrencyBalanceTotals
+        var id: UUID { person.id }
+    }
+
+    let base: LedgerSnapshot
+    var result: LedgerSnapshot
+    var added = [Receipt]()
+    var updated = [Receipt]()
+    var existing = [Receipt]()
+    var conflicts = [Receipt]()
+    var deleted = [Receipt]()
+    var possible = [Receipt]()
+    var comparisons = [Comparison]()
+    var notices = [String]()
+    var count: Int { added.count + updated.count }
+
+    static func balances(_ book: LedgerSnapshot) -> [UUID: CurrencyBalanceTotals] {
+        var initial = LedgerCalculator.receiptBalances(receipts: book.receipts, receiptItems: book.receiptItems,
+            itemShares: book.itemShares, people: [book.selfPerson] + book.people, selfPersonId: book.selfPerson.id)
+        for (id, value) in book.balanceBasis {
+            for currency in Currency.allCases {
+                initial.append(.init(personId: id, currency: currency, netMinor: value.amount(for: currency)))
+            }
+        }
+        return CurrencyBalanceTotals.from(balances: LedgerCalculator.applySettlements(initial: initial,
+            settlements: book.settlements, selfPersonId: book.selfPerson.id))
+    }
+
+    private static func fingerprint(_ graph: FishGraph) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return Data(SHA256.hash(data: try encoder.encode(graph))).base64EncodedString()
+    }
+
+    static func make(_ package: MovePackage, into base: LedgerSnapshot, include: Set<UUID> = []) throws -> Self {
+        let old = package.old
+        var plan = Self(base: base, result: base)
+        if !package.ignored.isEmpty {
+            plan.notices.append("略过了不影响金额的栏目：" + package.ignored.joined(separator: "、"))
+        }
+        var book = base
+        var history = base.moveHistory ?? MoveHistory()
+        let retired = Set(base.retiredFishIDs ?? [])
+        var ids = [old.selfPerson.id: base.selfPerson.id]
+        func name(_ person: Person) -> String { person.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for person in old.people {
+            guard person.id != base.selfPerson.id else { throw MoveProblem("朋友的编号和「我」相同，请先核对。") }
+            if let match = book.people.first(where: { $0.id == person.id }) ??
+                book.people.first(where: { !name(person).isEmpty && name($0) == name(person) }) {
+                ids[person.id] = match.id
+            } else {
+                book.people.append(person)
+                ids[person.id] = person.id
+            }
+        }
+        func mapped(_ id: UUID) throws -> UUID {
+            guard let target = ids[id] else { throw MoveProblem("有一位朋友不在名单里，请先核对。") }
+            return target
+        }
+        for (id, amount) in old.balanceBasis where history.openings[id.uuidString] == nil {
+            let target = try mapped(id)
+            let local = book.balanceBasis[target] ?? .zero
+            book.balanceBasis[target] = .init(usd: local.usd + amount.usd, rmb: local.rmb + amount.rmb)
+            history.openings[id.uuidString] = amount
+        }
+        for var settlement in old.settlements {
+            if retired.contains(settlement.id) {
+                plan.notices.append("已删的结清记录没有搬回。")
+                continue
+            }
+            settlement.fromPersonId = try mapped(settlement.fromPersonId)
+            settlement.toPersonId = try mapped(settlement.toPersonId)
+            if let local = book.settlements.first(where: { $0.id == settlement.id }) {
+                if local != settlement { plan.notices.append("有一笔结清不一样，保留了本机的。") }
+            } else { book.settlements.append(settlement) }
+        }
+        for var bill in old.recurringBills {
+            bill.payerPersonId = try mapped(bill.payerPersonId)
+            if let index = book.recurringBills.firstIndex(where: { $0.id == bill.id }) {
+                if let date = bill.lastGeneratedOccurrence, date > book.recurringBills[index].lastGeneratedOccurrence ?? .distantPast {
+                    book.recurringBills[index].lastGeneratedOccurrence = date
+                }
+            } else { book.recurringBills.append(bill) }
+        }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Legacy recurring receipts have no billId. Only infer one for an unambiguous bill.
+        func billID(_ receipt: Receipt, in bills: [RecurringBill]) -> UUID? {
+            guard receipt.source == .recurring else { return nil }
+            let matches = bills.filter {
+                $0.displayName == receipt.merchantName && $0.currency == receipt.currency &&
+                    $0.payerPersonId == receipt.payerPersonId
+            }
+            return matches.count == 1 ? matches[0].id : nil
+        }
+        var imported = Set<UUID>()
+        let lines = Dictionary(grouping: old.receiptItems, by: \.receiptId)
+        let splits = Dictionary(grouping: old.itemShares, by: \.receiptItemId)
+        for original in old.receipts {
+            var receipt = original
+            receipt.payerPersonId = try mapped(original.payerPersonId)
+            let id = receipt.id
+            let rows = lines[id, default: []]
+            let shares = try rows.flatMap { splits[$0.id, default: []] }.map { share in
+                var copy = share
+                copy.personId = try mapped(share.personId)
+                return copy
+            }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let graph = FishGraph(receipt: receipt, receiptItems: rows, itemShares: shares)
+            if let local = FishGraph.read(id, in: base) {
+                if local == graph { plan.existing.append(receipt); continue }
+                guard let prior = history.fingerprints[id.uuidString], try fingerprint(local) == prior,
+                      receipt.updatedAt >= local.receipt.updatedAt else {
+                    plan.conflicts.append(receipt)
+                    continue
+                }
+                plan.updated.append(receipt)
+                let previous = Set(local.receiptItems.map(\.id))
+                book.receipts.removeAll { $0.id == id }
+                book.receiptItems.removeAll { $0.receiptId == id }
+                book.itemShares.removeAll { previous.contains($0.receiptItemId) }
+            } else if retired.contains(id) {
+                plan.deleted.append(receipt)
+                continue
+            } else {
+                let sameDay = base.receipts.filter { utc.isDate($0.date, inSameDayAs: receipt.date) &&
+                    $0.currency == receipt.currency && $0.merchantName == receipt.merchantName }
+                if let bill = billID(original, in: old.recurringBills),
+                   sameDay.contains(where: { billID($0, in: base.recurringBills) == bill }) {
+                    plan.existing.append(receipt)
+                    continue
+                }
+                if sameDay.contains(where: { $0.rawTotalMinor == receipt.rawTotalMinor }) {
+                    plan.possible.append(receipt)
+                    if !include.contains(id) { continue }
+                }
+                plan.added.append(receipt)
+            }
+            book.receipts.append(receipt)
+            book.receiptItems.append(contentsOf: rows)
+            book.itemShares.append(contentsOf: shares)
+            imported.formUnion(rows.map(\.id))
+            history.fingerprints[id.uuidString] = try fingerprint(graph)
+        }
+        for entry in old.pendingRecurringAmountEntries {
+            guard !book.pendingRecurringAmountEntries.contains(where: { $0.id == entry.id ||
+                ($0.billId == entry.billId && utc.isDate($0.occurrence, inSameDayAs: entry.occurrence)) }),
+                !book.receipts.contains(where: { billID($0, in: book.recurringBills) == entry.billId &&
+                    utc.isDate($0.date, inSameDayAs: entry.occurrence) }) else { continue }
+            book.pendingRecurringAmountEntries.append(entry)
+        }
+
+        for profile in old.pantryProfiles where !book.pantryProfiles.contains(where: {
+            $0.id == profile.id || $0.strictKey == profile.strictKey
+        }) { book.pantryProfiles.append(profile) }
+        let available = Set(book.receiptItems.map(\.id))
+        for record in old.pantryStockRecords where (available.contains(record.receiptItemId) || base.receipts.isEmpty)
+            && !book.pantryStockRecords.contains(where: { $0.id == record.id || $0.receiptItemId == record.receiptItemId }) {
+            book.pantryStockRecords.append(record)
+        }
+        var excluded = Set(base.excludedPantryReceiptItemIDs ?? [])
+        for id in old.excludedPantryReceiptItemIDs ?? [] where (imported.contains(id) || base.receipts.isEmpty) && excluded.insert(id).inserted {
+            if book.excludedPantryReceiptItemIDs == nil { book.excludedPantryReceiptItemIDs = [] }
+            book.excludedPantryReceiptItemIDs?.append(id)
+        }
+        for photo in package.photos where !history.handled.contains(photo.id) &&
+            !history.pending.contains(where: { $0.id == photo.id }) && !retired.contains(photo.id) &&
+            !book.receipts.contains(where: { $0.id == photo.id }) { history.pending.append(photo) }
+        let previous = history.extras
+        if let names = package.extras.translations {
+            history.extras.translations = (previous.translations ?? [:]).merging(names) { local, _ in local }
+        }
+        if let categories = package.extras.merchantCategories {
+            history.extras.merchantCategories = (previous.merchantCategories ?? [:]).merging(categories) { local, _ in local }
+        }
+        history.extras.defaultCurrency = previous.defaultCurrency ?? package.extras.defaultCurrency
+        if history.extras != previous { history.projectionID = UUID() }
+        if history != MoveHistory() { book.moveHistory = history }
+        if book != base { book.retiredFishIDs = base.retiredFishIDs ?? [] }
+        try LedgerBackup.validateMove(book)
+        let before = balances(old)
+        let after = balances(book)
+        for person in old.people {
+            let id = try mapped(person.id)
+            plan.comparisons.append(.init(person: person, match: base.people.first { $0.id == id },
+                before: before[person.id] ?? .zero, after: after[id] ?? .zero))
+        }
+        plan.result = book
+        return plan
+    }
+}

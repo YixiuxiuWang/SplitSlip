@@ -69,6 +69,17 @@ struct FishSyncView: View {
 
     var body: some View {
         Form {
+            ForEach(LedgerBackup.mismatches(ledger.currentSnapshot), id: \.receipt.id) { issue in
+                NavigationLink {
+                    ReceiptDetailView(receipt: issue.receipt, viewModel: ledger)
+                } label: {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("\(issue.receipt.merchantName) · \(issue.receipt.date.formatted(date: .numeric, time: .omitted))")
+                        Text("总额和明细差 \(Money(minorUnits: abs(issue.difference), currency: issue.receipt.currency).displayString)，点开修改")
+                            .foregroundStyle(AppTheme.negative)
+                    }
+                }
+            }
             if !session.busy && session.waiting == .unpaired && session.issue != .permission {
                 FishPairingHint()
             } else {

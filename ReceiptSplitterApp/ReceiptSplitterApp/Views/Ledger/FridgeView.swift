@@ -191,7 +191,7 @@ struct FridgeView: View {
     private var proteinCard: some View {
         let points = PantryProteinTrend.weekly(
             receipts: viewModel.receipts,
-            items: viewModel.receiptItems,
+            items: viewModel.pantryItems,
             shares: viewModel.itemShares,
             profiles: viewModel.pantryProfiles,
             selfPersonId: viewModel.selfPerson.id,
