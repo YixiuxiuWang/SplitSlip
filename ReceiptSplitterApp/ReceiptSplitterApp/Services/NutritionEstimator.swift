@@ -183,7 +183,7 @@ enum NutritionEstimatorError: LocalizedError {
         switch self {
         case .invalidStatusCode(let code): "营养估算请求失败（HTTP \(code)）"
         case .emptyResponse: "营养估算返回了空结果"
-        case .missingAPIKey: "试用版不提供自动估算"
+        case .missingAPIKey: "当前版本不提供自动估算"
         }
     }
 }

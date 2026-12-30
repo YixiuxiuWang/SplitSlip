@@ -276,7 +276,7 @@ final class RecordViewModel {
     func collectDesktop(savedRevisions: [UUID: Int], retired: Set<UUID> = [], quietly: Bool = false) async {
         guard !isProcessing, canReceivePhoto else { return }
         guard let client = desktopClient(), client.isCurrent() else {
-            if !quietly { desktopNotice = "请按本地模拟端的提示配对。试用只用假账，请勿连接真实账号。" }
+            if !quietly { desktopNotice = "请打开电脑上的鱼，在微信里按提示完成配对。" }
             return
         }
         let draft = draftID
@@ -323,7 +323,7 @@ final class RecordViewModel {
         }
 
         guard !apiKey.isEmpty else {
-            errorMessage = "试用版已保留手机识别的文字，请手动校对。"
+            errorMessage = "已保留手机识别的文字，请手动校对。"
             return
         }
 

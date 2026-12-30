@@ -48,7 +48,7 @@ enum DeepSeekConnectionTestFailure: Error, Equatable, Sendable {
         case .invalidKey:
             return "API Key 无效或已过期（401），请检查后重新保存"
         case .insufficientBalance:
-            return "试用版不提供此功能"
+            return "当前版本不提供此功能"
         case .rateLimited:
             return "请求过于频繁（429），请稍后再试"
         case let .serverUnavailable(code):

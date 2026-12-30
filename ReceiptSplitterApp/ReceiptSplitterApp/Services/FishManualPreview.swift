@@ -49,7 +49,7 @@ struct FishManualPreview: View {
                     }
                     if !session.paired || session.issue == .pairing {
                         if let code = pairing.shownCode {
-                            Text("请在本地模拟端输入配对码 " + code).textSelection(.enabled)
+                            Text("请在微信里把配对码发给电脑上的鱼：" + code).textSelection(.enabled)
                         } else if pairing.running {
                             ProgressView("正在检查配对…")
                         }
@@ -65,14 +65,14 @@ struct FishManualPreview: View {
                             .disabled(working || !session.paired)
                     }
                 } footer: {
-                    Text("仅用假账和本地模拟端。配对后会自动同步完整试用账本，包括成员、分摊、还款备注、库存和定期账单。照片和识别原文留在手机。文字手记要点保存才会记账。")
+                    Text("配对后会自动和电脑上的鱼同步完整账本，包括成员、分摊、还款备注、库存和定期账单。照片和识别原文留在手机。文字手记要点保存才会记账。")
                 }
                 if let offer = session.offer {
                     preview(offer)
                 }
             }
             .navigationTitle("鱼的手记")
-            .confirmationDialog("已逐笔核对手机和本地模拟端的账本？", isPresented: Binding(
+            .confirmationDialog("已逐笔核对手机和电脑上的鱼的账本？", isPresented: Binding(
                 get: { activeReviewID != nil }, set: { if !$0 { reviewID = nil } }
             ), titleVisibility: .visible, presenting: activeReviewID) { token in
                 Button("已核对，只发送修订后的手机账本") { submit(.resume(token)) }
@@ -88,7 +88,7 @@ struct FishManualPreview: View {
     }
 
     private var status: String {
-        if !session.paired { return "当前未配对。试用只用假账，请按本地模拟端的提示配对。" }
+        if !session.paired { return "当前未配对。请打开电脑上的鱼，在微信里按提示完成配对。" }
         switch session.phase {
         case .unconfirmed:
             return session.offer == nil ? "同步情况未确认" : "手记未确认，尚未记账"
@@ -107,21 +107,21 @@ struct FishManualPreview: View {
     private func explanation(_ issue: FishDraftIssue) -> String {
         switch issue {
         case .pairing:
-            return "请检查与本地模拟端的配对。之前没有核对完的记录要在原配对下处理。"
+            return "请检查与电脑上的鱼的配对。之前没有核对完的记录要在原配对下处理。"
         case .confirmation:
-            return "请先在本地模拟端核对两本账的差异，再点手动同步查看结果。"
+            return "请先在电脑上的鱼核对两本账的差异，再点手动同步查看结果。"
         case .older:
-            return "本地模拟端已有更新的账本。旧账本已停发。请核对并修订手机账本，或与本地模拟端重新配对。"
+            return "电脑上的鱼已有更新的账本，旧账本已停发。请核对并修订手机账本，或重新配对。"
         case .declined:
-            return "本地模拟端保留了原账。这份账本和相关回执已停发。请先核对两边的记录，再修订手机账本。"
+            return "电脑上的鱼保留了原账，这份账本和相关回执已停发。请先核对两边的记录，再修订手机账本。"
         case .notPersisted:
-            return "手机账本尚未核实。请重新打开分账试用，核对手机记录后再同步，不要重记。"
+            return "手机账本尚未核实。请重新打开 SplitSlip 鱼，核对手机记录后再同步，不要重记。"
         case .changed:
             return "手记或账本有变化，请重新核对。"
         case .conflict, .alreadyRecorded:
-            return "手记或账本有变化，请核对手机记录和本地模拟端的待记账。"
+            return "手记或账本有变化，请核对手机记录和电脑上的鱼的待记账。"
         case .noUsableEntry, .invalid:
-            return "账目内容有出入，请先核对成员、金额和本地模拟端的待记账。"
+            return "账目内容有出入，请先核对成员、金额和电脑上的鱼的待记账。"
         case .unsupported, .invalidResponse:
             return "没有收到能核实的回复，请检查电脑版本后重新同步。"
         case .unreachable:

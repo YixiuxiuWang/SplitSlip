@@ -37,7 +37,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
     private var requested = false
     private var resumeAfterCancellation = false
     private var verifiedID: String?
-    private static let serviceType = "_sliptrial._tcp."
+    private static let serviceType = "_splitslip._tcp."
     private var browser: NetServiceBrowser?
     private var services: [NetService] = []
     private var endpoints: [String: String] = [:]

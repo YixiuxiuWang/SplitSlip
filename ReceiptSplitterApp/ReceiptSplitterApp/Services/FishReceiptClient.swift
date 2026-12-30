@@ -8,7 +8,7 @@ enum FishReceiptError: Error {
 }
 
 struct FishPairing: Equatable, Sendable {
-    static let port = 39729
+    static let port = 3093
     let base: URL
     let pin: String
     let token: String
@@ -175,7 +175,6 @@ protocol FishLedgerTransport: Sendable {
 
 final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
     typealias Send = @Sendable (URLRequest) async throws -> FishLedgerResponse
-    private static let trial = "ledger-trial-v1"
     private static let maxOrder = 9_007_199_254_740_991
     private let pairing: FishPairing
     private let readPairing: @Sendable () throws -> FishPairing?
@@ -219,7 +218,7 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
 
     // A DHCP change keeps the queue, but a new credential starts a different one.
     var pairingID: String {
-        let input = [Self.trial, pairing.pin, pairing.token].joined(separator: "|")
+        let input = ["SplitSlip-v2", pairing.pin, pairing.token].joined(separator: "|")
         return FishClaim.hex(SHA256.hash(data: Data(input.utf8)))
     }
 
@@ -247,7 +246,6 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
     }
 
     struct PairReply: Decodable, Sendable {
-        let trial: String?
         let open: Bool?
         let expires: Int64?
         let state: String?
@@ -263,7 +261,7 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
     private func decodeWindow(_ response: FishLedgerResponse) throws -> PairReply {
         guard response.status == 200 else { throw FishReceiptError.unavailable }
         let window = try JSONDecoder().decode(PairReply.self, from: response.data)
-        guard window.trial == Self.trial, window.open != nil else { throw FishReceiptError.unavailable }
+        guard window.open != nil else { throw FishReceiptError.unavailable }
         return window
     }
 
@@ -300,7 +298,7 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
         if response.status >= 400 { return .healthFailure(response) }
         let reply = try JSONDecoder().decode(Health.self, from: response.checked())
         guard reply.service == "splitslip", reply.version == 1,
-              [Self.trial, "ledger-order-v1", "ledger-drafts-v1"].allSatisfy(reply.capabilities.contains) else {
+              ["ledger-order-v1", "ledger-drafts-v1"].allSatisfy(reply.capabilities.contains) else {
             throw FishReceiptError.unavailable
         }
         return .ready

@@ -157,7 +157,7 @@ final class SettingsViewModel {
 
     func testConnection() async {
         guard apiKeyStore != nil, let connectionTester else {
-            connectionTestState = .failure(message: "试用版不提供此功能")
+            connectionTestState = .failure(message: "当前版本不提供此功能")
             return
         }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,7 +178,7 @@ final class SettingsViewModel {
 
     func runVisionComparison(imageData: Data) async {
         guard apiKeyStore != nil, let visionComparisonRunner else {
-            visionComparisonError = "试用版不提供此功能"
+            visionComparisonError = "当前版本不提供此功能"
             return
         }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)

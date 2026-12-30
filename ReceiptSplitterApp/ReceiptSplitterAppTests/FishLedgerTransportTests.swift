@@ -41,19 +41,19 @@ final class FishLedgerTransportTests: XCTestCase {
     private let pin = String(repeating: "a", count: 64)
     private let token = String(repeating: "b", count: 64)
     private let id = UUID()
-    private let capabilities = ["ledger-trial-v1", "ledger-order-v1", "ledger-drafts-v1"]
+    private let capabilities = ["ledger-order-v1", "ledger-drafts-v1"]
 
     private func pairing(_ host: String = "192.168.1.7", secret: String? = nil) throws -> FishPairing {
-        try FishPairing("https://\(host):39729#\(pin).\(secret ?? token)")
+        try FishPairing("https://\(host):3093#\(pin).\(secret ?? token)")
     }
 
     private func reply(_ json: String, status: Int = 200) -> FishLedgerResponse {
         FishLedgerResponse(status: status, data: Data(json.utf8))
     }
 
-    private var window: FishLedgerResponse { reply(#"{"open":false,"trial":"ledger-trial-v1"}"#) }
+    private var window: FishLedgerResponse { reply(#"{"legacy":false}"#) }
     private var health: FishLedgerResponse {
-        reply(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1","ledger-trial-v1"]}"#)
+        reply(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
     }
 
     private func reject(_ operation: @MainActor () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
@@ -87,7 +87,7 @@ final class FishLedgerTransportTests: XCTestCase {
     func testOldWindowReceivesNeitherRegistrationNorResumedExchange() async throws {
         let candidate = try pairing()
         for step in ["register", "exchange"] {
-            for old in [#"{"open":true}"#, #"{"open":true,"trial":"other"}"#] {
+            for old in [#"{"legacy":true}"#, #"{"open":"yes"}"#] {
                 let stub = TrialWireStub(nil, [reply(old)])
                 let client = stub.client(candidate)
                 await reject { _ = try await client.pair(step, ["claim": "synthetic"]) }
@@ -100,8 +100,8 @@ final class FishLedgerTransportTests: XCTestCase {
 
     func testRegistrationRequiresOpenWindowAndExchangeChecksAgain() async throws {
         let candidate = try pairing()
-        let open = reply(#"{"open":true,"trial":"ledger-trial-v1"}"#)
-        let stub = TrialWireStub(nil, [window, open, reply(#"{"expires":123}"#), reply(#"{"open":true}"#)])
+        let open = reply(#"{"legacy":true}"#)
+        let stub = TrialWireStub(nil, [window, open, reply(#"{"expires":123}"#), reply(#"{"legacy":true}"#)])
         let client = stub.client(candidate)
         let fields = ["tag": "314", "claim": String(repeating: "a", count: 64)]
         await reject { _ = try await client.pair("register", fields) }
@@ -115,7 +115,7 @@ final class FishLedgerTransportTests: XCTestCase {
 
     func testNoBearerOrBodyGoesToLegacyServiceEvenWithSavedPairing() async throws {
         let active = try pairing()
-        let stub = TrialWireStub(active, [reply(#"{"open":false}"#)])
+        let stub = TrialWireStub(active, [reply(#"{"legacy":false}"#)])
         await reject {
             _ = try await stub.client(active).ledgerRequest("/v1/ledger", body: Data("{}".utf8), order: 1, drafts: false)
         }
@@ -124,10 +124,10 @@ final class FishLedgerTransportTests: XCTestCase {
         XCTAssertNil(stub.history.first?.value(forHTTPHeaderField: "Authorization"))
     }
 
-    func testActivationNeedsCorrectHealthAndAllThreeCapabilities() async throws {
+    func testActivationNeedsCorrectHealthAndAllCapabilities() async throws {
         let candidate = try pairing()
-        var invalid = [reply(#"{"service":"other","version":1,"capabilities":["ledger-trial-v1","ledger-order-v1","ledger-drafts-v1"]}"#),
-                       reply(#"{"service":"splitslip","version":2,"capabilities":["ledger-trial-v1","ledger-order-v1","ledger-drafts-v1"]}"#)]
+        var invalid = [reply(#"{"service":"other","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#),
+                       reply(#"{"service":"splitslip","version":2,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)]
         for missing in capabilities {
             let caps = capabilities.filter { $0 != missing }
             let json: [String: Any] = ["service": "splitslip", "version": 1, "capabilities": caps]
@@ -164,7 +164,7 @@ final class FishLedgerTransportTests: XCTestCase {
         XCTAssertEqual(stub.history.compactMap { $0.url?.path }, Array(repeating: ["/v1/pair/window", "/health", "/v1/ledger"], count: 2).flatMap { $0 })
         for request in stub.history {
             XCTAssertEqual(request.url?.host, "192.168.1.7")
-            XCTAssertEqual(request.url?.port, 39729)
+            XCTAssertEqual(request.url?.port, 3093)
             XCTAssertEqual(request.url?.scheme, "https")
             XCTAssertNil(request.url?.fragment)
             XCTAssertNil(request.value(forHTTPHeaderField: "X-Ledger-Drafts"))
@@ -291,7 +291,7 @@ final class FishLedgerTransportTests: XCTestCase {
     func testRelocationChecksTrialBeforeBearerAndRequiresOldPairingToStayCurrent() async throws {
         let previous = try pairing()
         let moved = try pairing("192.168.1.8")
-        let old = TrialWireStub(previous, [reply(#"{"open":false}"#)])
+        let old = TrialWireStub(previous, [reply(#"{"legacy":false}"#)])
         await reject { try await old.client(moved).validateForActivation(replacing: previous) }
         XCTAssertEqual(old.history.count, 1)
         XCTAssertNil(old.history.first?.value(forHTTPHeaderField: "Authorization"))

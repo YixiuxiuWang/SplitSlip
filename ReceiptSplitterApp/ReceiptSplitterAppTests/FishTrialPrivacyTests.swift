@@ -9,11 +9,11 @@ final class FishTrialPrivacyTests: XCTestCase {
         let vm = SettingsViewModel(
             settingsStore: settings,
             connectionTester: { _ in
-                XCTFail("试用设置不应发起连接测试")
+                XCTFail("当前设置不应发起连接测试")
                 return .failure(.offline)
             },
             visionComparisonRunner: { _, _, _ in
-                XCTFail("试用设置不应把照片交给对比服务")
+                XCTFail("当前设置不应把照片交给对比服务")
                 throw URLError(.cancelled)
             }
         )
@@ -21,13 +21,13 @@ final class FishTrialPrivacyTests: XCTestCase {
         XCTAssertEqual(vm.apiKey, "")
         XCTAssertThrowsError(try vm.saveAPIKey()) { error in
             guard let failure = error as? KeychainError, case .disabled = failure else {
-                return XCTFail("试用版必须拒绝保存")
+                return XCTFail("当前版本必须拒绝保存")
             }
         }
         await vm.testConnection()
         await vm.runVisionComparison(imageData: Data([1, 2, 3]))
-        XCTAssertEqual(vm.connectionTestState, .failure(message: "试用版不提供此功能"))
-        XCTAssertEqual(vm.visionComparisonError, "试用版不提供此功能")
+        XCTAssertEqual(vm.connectionTestState, .failure(message: "当前版本不提供此功能"))
+        XCTAssertEqual(vm.visionComparisonError, "当前版本不提供此功能")
         XCTAssertNil(vm.visionComparisonResult)
         XCTAssertFalse(vm.isRunningVisionComparison)
 

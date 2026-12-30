@@ -4,7 +4,7 @@ import XCTest
 
 // Only the synthetic transport is injected. No saved pairing, socket or TLS session.
 private final class EnrollmentPeer: @unchecked Sendable {
-    static let origin = "https://192.168.1.10:39729"
+    static let origin = "https://192.168.1.10:3093"
     static let pin = String(repeating: "b", count: 64)
     static let claim = String(repeating: "a", count: 64)
     static let token = String(repeating: "c", count: 64)
@@ -55,7 +55,7 @@ private final class EnrollmentPeer: @unchecked Sendable {
         if url.path == "/health", request.httpMethod == "GET", step == .activate,
            auth == "Bearer " + Self.token, request.httpBody == nil {
             step = .done
-            return reply(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1","ledger-trial-v1"]}"#)
+            return reply(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
         }
         guard auth == nil else { throw FishReceiptError.unavailable }
         if url.path == "/v1/pair/window", request.httpMethod == "GET", request.httpBody == nil {
@@ -67,7 +67,7 @@ private final class EnrollmentPeer: @unchecked Sendable {
             case .activationWindow: step = .activate
             default: throw FishReceiptError.unavailable
             }
-            return reply(#"{"open":true,"trial":"ledger-trial-v1"}"#)
+            return reply(#"{"open":true}"#)
         }
         guard request.httpMethod == "POST", let body = request.httpBody else { throw FishReceiptError.unavailable }
         let fields = try JSONDecoder().decode([String: String].self, from: body)
@@ -93,7 +93,7 @@ private final class EnrollmentPeer: @unchecked Sendable {
 @MainActor
 final class FishTrialEnrollmentTests: XCTestCase {
     private let first = EnrollmentPeer.origin
-    private let second = "https://192.168.1.11:39729"
+    private let second = "https://192.168.1.11:3093"
     private let pin = EnrollmentPeer.pin
     private let otherPin = String(repeating: "d", count: 64)
     private var now: Int64 = 100
@@ -116,12 +116,12 @@ final class FishTrialEnrollmentTests: XCTestCase {
     private func response(_ status: Int, _ json: String = "{}") -> FishLedgerResponse {
         FishLedgerResponse(status: status, data: Data(json.utf8))
     }
-    private var open: FishLedgerResponse { response(200, #"{"open":true,"trial":"ledger-trial-v1"}"#) }
-    private var closed: FishLedgerResponse { response(200, #"{"open":false,"trial":"ledger-trial-v1"}"#) }
+    private var open: FishLedgerResponse { response(200, #"{"open":true}"#) }
+    private var closed: FishLedgerResponse { response(200, #"{"open":false}"#) }
     private var waiting: FishLedgerResponse { response(200, #"{"state":"waiting"}"#) }
     private var registered: FishLedgerResponse { response(200, #"{"expires":200}"#) }
     private var ready: FishLedgerResponse {
-        response(200, #"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1","ledger-trial-v1"]}"#)
+        response(200, #"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
     }
 
     func testForegroundCheckReentersOnceAndKeepsTheUnexpiredClaim() async throws {
@@ -382,7 +382,6 @@ final class FishTrialEnrollmentTests: XCTestCase {
         let client = try peer.client(pin: EnrollmentPeer.pin, token: placeholder)
         let window = try await client.pair("window")
         XCTAssertEqual(window.open, true)
-        XCTAssertEqual(window.trial, "ledger-trial-v1")
         let registration = try await client.pair("register", ["tag": "314", "claim": claim.claim])
         XCTAssertEqual(registration.expires, 123)
         let challenge = try await client.pair("exchange", ["claim": claim.claim])

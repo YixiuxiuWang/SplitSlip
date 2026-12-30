@@ -12,7 +12,7 @@ enum KeychainError: Error {
 }
 
 final class KeychainAPIKeyStore: APIKeyStoring, Sendable {
-    static let trialService = "org.dsh.trial.ledger.fish"
+    static let trialService = "org.dsh.splitslip.fish"
     private let account: String?
 
     // Default app API-key storage stays disabled, including for an explicitly named old service.

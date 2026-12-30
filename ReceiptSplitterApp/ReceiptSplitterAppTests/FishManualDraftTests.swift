@@ -282,7 +282,7 @@ final class FishManualDraftTests: XCTestCase {
     }
 
     private func foregroundPair() throws -> FishPairing {
-        try FishPairing("https://192.168.1.10:39729#" + String(repeating: "a", count: 64)
+        try FishPairing("https://192.168.1.10:3093#" + String(repeating: "a", count: 64)
                         + "." + String(repeating: "b", count: 64))
     }
 
@@ -291,11 +291,11 @@ final class FishManualDraftTests: XCTestCase {
     }
 
     private var trialWindow: FishLedgerResponse {
-        wire(200, #"{"open":true,"trial":"ledger-trial-v1"}"#)
+        wire(200, #"{"open":true}"#)
     }
 
     private var trialHealth: FishLedgerResponse {
-        wire(200, #"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1","ledger-trial-v1"]}"#)
+        wire(200, #"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
     }
 
     @MainActor

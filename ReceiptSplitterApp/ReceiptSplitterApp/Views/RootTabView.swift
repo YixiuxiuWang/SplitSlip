@@ -89,7 +89,7 @@ struct RootTabView: View {
         .safeAreaInset(edge: .top) {
             if let code = fishPairing.shownCode {
                 HStack {
-                    Text("仅用假账。请在本地模拟端输入配对码 " + code)
+                    Text("请在微信里把配对码发给电脑上的鱼：" + code)
                         .textSelection(.enabled)
                 }.padding(8).background(.regularMaterial)
             }

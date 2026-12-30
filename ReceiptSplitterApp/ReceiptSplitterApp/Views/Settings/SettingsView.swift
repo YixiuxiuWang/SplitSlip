@@ -28,12 +28,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // 英雄面板自带水平内缩，抵掉外层的 24pt。
                     HeroPanel {
-                        HeroPanelTitle(title: "分账试用", subtitle: "设置与成员管理")
+                        HeroPanelTitle(title: "SplitSlip 鱼", subtitle: "设置与成员管理")
                     }
                     .padding(.horizontal, -24)
                     .cardEntrance(0)
 
-                    Text("只用假账练习。配对时，请按独立的试用电脑端上的提示操作。")
+                    Text("配对时，请打开电脑上的鱼，在微信里按提示操作。")
                         .font(.footnote)
                         .foregroundStyle(AppTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +89,7 @@ struct SettingsView: View {
                 Button("覆盖导入", role: .destructive) { confirmImport() }
                 Button("取消", role: .cancel) { pendingImportSnapshot = nil }
             } message: {
-                Text("请确认是试用假账。导入会覆盖当前账本，无法撤销。")
+                Text("请确认备份文件来自 SplitSlip。导入会覆盖当前账本，无法撤销。")
             }
             .alert("操作失败", isPresented: backupErrorBinding) {
                 Button("好", role: .cancel) { backupErrorMessage = nil }
@@ -394,7 +394,7 @@ struct SettingsView: View {
                         .font(.title3.weight(.bold))
                 }
 
-                Text("可以导出试用账本。只导入假账备份，导入会覆盖当前账本。")
+                Text("可以导出当前账本备份。导入备份会覆盖当前账本，请先确认文件正确。")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -511,7 +511,7 @@ struct SettingsView: View {
 
     private var aboutFooter: some View {
         VStack(spacing: 6) {
-            Text("配对后，试用账本会同步到试用电脑端")
+            Text("配对后，账本会同步到电脑上的鱼")
                 .font(.caption)
                 .foregroundStyle(AppTheme.muted)
             Text("版本 \(Self.appVersionText)")

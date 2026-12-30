@@ -42,7 +42,7 @@ private final class PhotoWire: @unchecked Sendable {
     var paths: [String] { requests.compactMap { $0.url?.path } }
     func client(secret: String = "b") throws -> FishReceiptClient {
         let fragment = String(repeating: "a", count: 64) + "." + String(repeating: secret, count: 64)
-        let pair = try FishPairing("https://192.168.1.7:39729#" + fragment)
+        let pair = try FishPairing("https://192.168.1.7:3093#" + fragment)
         return FishReceiptClient(pairing: pair, readPairing: {
             self.lock.withLock { self.scenario.current ? pair : nil }
         }, send: { request in try self.respond(request, pairing: pair) })
@@ -62,9 +62,9 @@ private final class PhotoWire: @unchecked Sendable {
                 XCTFail("Unexpected method, body or authorization on the synthetic photo transport.")
                 throw FishReceiptError.unavailable
             }
-            if path == "/v1/pair/window" { return json(#"{"trial":"ledger-trial-v1","open":false}"#) }
+            if path == "/v1/pair/window" { return json(#"{"open":false}"#) }
             if path == "/health" {
-                return json(#"{"service":"splitslip","version":1,"capabilities":["ledger-trial-v1","ledger-order-v1","ledger-drafts-v1"]}"#)
+                return json(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
             }
             if path == "/v1/inbox" { return json(scenario.inbox) }
             if path == Self.path {
@@ -136,8 +136,8 @@ private final class PhotoFixture {
         paired = client
         let store = try PhotoStorage(root)
         self.store = store
-        let me = Person(id: UUID(), name: "试用甲", themeColorHex: "#007AFF", isSelf: true, createdAt: .now)
-        let payer = Person(id: UUID(), name: "试用乙", themeColorHex: "#007AFF", isSelf: false, createdAt: .now)
+        let me = Person(id: UUID(), name: "测试甲", themeColorHex: "#007AFF", isSelf: true, createdAt: .now)
+        let payer = Person(id: UUID(), name: "测试乙", themeColorHex: "#007AFF", isSelf: false, createdAt: .now)
         store.saveSnapshot(LedgerSnapshot(selfPerson: me, people: [payer], balanceBasis: [:], settlements: [],
                                           receipts: [], receiptItems: [], itemShares: []))
         store.flush()
@@ -546,8 +546,8 @@ final class FishPhotoLedgerTests: XCTestCase {
         f.wire.change {
             $0.inbox = #"{"tickets":[{\#(row)}]}"#
             $0.textDetail = #"""
-            {\#(row),"receipt":{"merchantName":"试用早餐","dateISO8601":"2026-12-28","currency":"USD","category":"dining",
-             "items":[{"name":"试用早餐","quantity":1,"amountMinor":750,"taxMinor":0,"crvMinor":0,"isTaxable":false}],
+            {\#(row),"receipt":{"merchantName":"测试早餐","dateISO8601":"2026-12-28","currency":"USD","category":"dining",
+             "items":[{"name":"测试早餐","quantity":1,"amountMinor":750,"taxMinor":0,"crvMinor":0,"isTaxable":false}],
              "taxMinor":0,"tipMinor":0,"discountMinor":0,"totalMinor":750,"unassignedAmountLines":[],
              "splitPlan":{"version":1,"payerPersonId":"\#(id)","items":[{"shares":[{"personId":"\#(id)","amountMinor":750}]}]}}}
             """#
@@ -589,7 +589,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         f.session.start(f.ledger)
         await f.record.collectDesktop(savedRevisions: [:], quietly: true)
         XCTAssertNil(f.record.desktopPhoto)
-        XCTAssertNotNil(f.ledger.addPerson(name: "试用丙", themeColorHex: "#FF0000"))
+        XCTAssertNotNil(f.ledger.addPerson(name: "测试丙", themeColorHex: "#FF0000"))
         await f.session.automatic?.value
         XCTAssertEqual(try f.ledger.durableFishSnapshot().people.count, 2)
         XCTAssertEqual(f.wire.allRequests.count, 0)

@@ -6,12 +6,12 @@ import ReceiptSplitterCore
 @MainActor
 final class RecordViewModelTests: XCTestCase {
     func testWeChatPairingProofUsesSameRolesAndFingerprintAsTheFish() {
-        let claim = FishClaim(origin: "https://192.168.1.10:39729", pin: String(repeating: "b", count: 64),
+        let claim = FishClaim(origin: "https://192.168.1.10:3093", pin: String(repeating: "b", count: 64),
                               claim: String(repeating: "a", count: 64), code: "31400112233", expires: 0)
         XCTAssertEqual(claim.shownCode, "314 0011 2233")
         XCTAssertEqual(claim.proof("fish"), "a5a19d9bb7e076f3493a7e6d293f0ab5b4011a6a74a34e42117d7f9e6ebe163c")
         XCTAssertEqual(claim.proof("phone"), "d5d8dd0aa88438b2cba9225704e721abc161321c60ef221c51cd46aa09410e73")
-        XCTAssertTrue((Bundle.main.infoDictionary?["NSBonjourServices"] as? [String])?.contains("_sliptrial._tcp") == true)
+        XCTAssertTrue((Bundle.main.infoDictionary?["NSBonjourServices"] as? [String])?.contains("_splitslip._tcp") == true)
     }
     func testPairedComputerReceivesPhotoWithoutRunningPhoneOCROrRequiringADeepSeekKey() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
@@ -287,12 +287,12 @@ final class RecordViewModelTests: XCTestCase {
     func testPairedHostMustBePrivateHTTPSWithACompletePinAndToken() throws {
         let hex = String(repeating: "a", count: 64)
         let fragment = "#" + hex + "." + hex
-        XCTAssertEqual(try FishPairing("https://192.168.1.10:39729" + fragment).base.absoluteString, "https://192.168.1.10:39729")
+        XCTAssertEqual(try FishPairing("https://192.168.1.10:3093" + fragment).base.absoluteString, "https://192.168.1.10:3093")
         for origin in ["https://192.168.1.10:3093", "https://192.168.1.10:39728",
-                       "http://192.168.1.10:39729", "https://example.org:39729", "https://192.168.1.10:39729/path"] {
+                       "http://192.168.1.10:3093", "https://example.org:3093", "https://192.168.1.10:3093/path"] {
             XCTAssertThrowsError(try FishPairing(origin + fragment))
         }
-        XCTAssertThrowsError(try FishPairing("https://192.168.1.10:39729#bad"))
+        XCTAssertThrowsError(try FishPairing("https://192.168.1.10:3093#bad"))
     }
     func testInitialSelectedCurrencyUsesInjectedDefaultCurrency() {
         let viewModel = RecordViewModel(selectedCurrency: .rmb)
@@ -308,7 +308,7 @@ final class RecordViewModelTests: XCTestCase {
         await viewModel.process(image: makeTestImage())
 
         XCTAssertEqual(ocr.recognizeCallCount, 1)
-        XCTAssertEqual(viewModel.errorMessage, "试用版已保留手机识别的文字，请手动校对。")
+        XCTAssertEqual(viewModel.errorMessage, "已保留手机识别的文字，请手动校对。")
         XCTAssertFalse(viewModel.isProcessing)
         XCTAssertTrue(viewModel.canRetryParse)
     }

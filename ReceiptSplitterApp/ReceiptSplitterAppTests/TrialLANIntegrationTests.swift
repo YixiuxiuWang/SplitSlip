@@ -16,7 +16,6 @@ final class TrialLANIntegrationTests: XCTestCase {
                                        readPairing: { nil })
         let window = try await client.pair("window")
         XCTAssertEqual(window.open, true)
-        XCTAssertEqual(window.trial, "ledger-trial-v1")
         _ = try await client.pair("register", ["tag":"314", "claim":claim.claim])
         let challenge = try await client.pair("exchange", ["claim":claim.claim])
         XCTAssertEqual(challenge.proof, claim.proof("fish"))
