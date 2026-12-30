@@ -1342,6 +1342,7 @@ final class LedgerViewModel {
         }
         let next = plan.result
         guard next != plan.base else { return nil }
+        guard beforeFishImport?() ?? true else { throw HistoryProblem.busy }
         try history.moveImages.prepare(plan.images)
         let prior = history.steps.last?.id
         guard persist(next, to: storage, origin: .migration, title: plan.title) else {

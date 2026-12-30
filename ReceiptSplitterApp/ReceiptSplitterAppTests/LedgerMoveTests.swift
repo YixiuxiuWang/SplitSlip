@@ -37,15 +37,16 @@ enum MoveFixture {
 
     static func book(full: Bool) -> LedgerSnapshot {
         let me = person("自己", me: true)
-        let people = ["小草", "白云", "小河", "小山", "青草", "蓝天", "花朵", "树叶", "水滴"].prefix(full ? 9 : 2).map { person($0) }
+        let people = ["小草", "白云", "小河", "小山", "青草", "蓝天", "花朵", "树叶", "水滴", "石桥"].prefix(full ? 10 : 2).map { person($0) }
         var old = LedgerSnapshot(selfPerson: me, people: people, balanceBasis: [people[0].id: .init(usd: 70, rmb: -44)],
             settlements: [], receipts: [], receiptItems: [], itemShares: [])
         for i in 0..<(full ? 106 : 3) {
             add(i, to: &old, rows: full ? (i < 33 ? 6 : 5) : 1, delta: i < 3 ? [2, -6, 10][i] : 0)
         }
         guard full else { return old }
+        old.balanceBasis = Dictionary(uniqueKeysWithValues: people.map { ($0.id, .zero) })
         for i in 0..<10 {
-            old.settlements.append(.init(id: UUID(), fromPersonId: people[i % 9].id, toPersonId: me.id, currency: .usd,
+            old.settlements.append(.init(id: UUID(), fromPersonId: people[i % people.count].id, toPersonId: me.id, currency: .usd,
                 amountMinor: i + 1, date: date, note: nil, createdAt: date))
         }
         old.pantryProfiles = (0..<101).map { .init(strictKey: "商品\($0)", looseKey: "商品\($0)", displayName: "商品\($0)", updatedAt: date) }
@@ -76,6 +77,10 @@ enum MoveFixture {
                 for key in ["unitGramsSource", "gramsPerMilliliterSource", "nutritionSource"] { profiles[i][key] = "manual" }
             }
             raw["pantryProfiles"] = profiles
+        }
+        if var bills = raw["recurringBills"] as? [[String: Any]] {
+            for i in bills.indices { bills[i]["timeZoneIdentifier"] = TimeZone.current.identifier }
+            raw["recurringBills"] = bills
         }
         raw["eggPurchasePreferences"] = []
         raw["eggPurchaseConfirmations"] = []
@@ -131,13 +136,13 @@ final class LedgerMoveTests: XCTestCase {
         XCTAssertEqual(plan.result.moveHistory?.profileSources[old.pantryProfiles[0].id.uuidString]?["nutritionSource"], "manual")
         XCTAssertTrue(input.ignored.contains("eggPurchaseConfirmations"))
         XCTAssertEqual(plan.added.count, 106)
-        XCTAssertEqual(plan.comparisons.count, 9)
+        XCTAssertEqual(plan.comparisons.count, 10)
         XCTAssertTrue(plan.comparisons.allSatisfy { $0.before == $0.after })
         try ledger.commitMove(plan, defaults: defaults)
         let loaded = LedgerViewModel(storage: store)
         XCTAssertEqual(loaded.currentSnapshot, plan.result)
         XCTAssertEqual(loaded.selfPerson, me)
-        XCTAssertEqual(loaded.people.count, 9)
+        XCTAssertEqual(loaded.people.count, 10)
         XCTAssertEqual(loaded.receiptItems.count, 563)
         XCTAssertEqual(loaded.itemShares.count, 1051)
         XCTAssertEqual(loaded.settlements.count, 10)
@@ -531,5 +536,34 @@ extension LedgerMoveTests {
         XCTAssertEqual(save(), "超市：$12.10 → $12.11等 3 处")
         ledger.replaceLedger(with: old)
         XCTAssertEqual(ledger.history.steps.last?.title, "导入了一份备份（4 笔）")
+    }
+}
+
+extension LedgerMoveTests {
+    @MainActor func testPreviewComparesIndependentOriginalAndMergedBalances() throws {
+        let friend = MoveFixture.person("小桥")
+        let here = MoveFixture.person("小桥")
+        var old = LedgerViewModel(storage: HistoryTestStore()).currentSnapshot
+        old.people = [friend]
+        old.balanceBasis = [friend.id: .init(usd: 200, rmb: -30)]
+        let graph = HistorySamples.graph(old, name: "餐馆", amount: 500)
+        HistorySamples.insert(graph, into: &old)
+        old.settlements = [.init(id: UUID(), fromPersonId: friend.id, toPersonId: old.selfPerson.id,
+                                 currency: .usd, amountMinor: 100, date: MoveFixture.date,
+                                 note: nil, createdAt: MoveFixture.date)]
+        let independent = LedgerViewModel(selfPerson: old.selfPerson, people: old.people,
+            initialBalances: old.balanceBasis, settlements: old.settlements, receipts: old.receipts,
+            receiptItems: old.receiptItems, itemShares: old.itemShares)
+        let original = try XCTUnwrap(independent.balances[friend.id])
+        XCTAssertEqual(original, .init(usd: 600, rmb: -30))
+        var local = LedgerViewModel(storage: HistoryTestStore()).currentSnapshot
+        local.people = [here]
+        local.balanceBasis = [here.id: .init(usd: -70, rmb: 80)]
+        let plan = try MovePlan.make(.init(old: old), into: local)
+        let comparison = try XCTUnwrap(plan.comparisons.first { $0.person.id == friend.id })
+        XCTAssertEqual(comparison.match?.id, here.id)
+        XCTAssertEqual(comparison.before, original)
+        XCTAssertEqual(comparison.after, .init(usd: 530, rmb: 50))
+        XCTAssertNotEqual(comparison.before, comparison.after)
     }
 }
