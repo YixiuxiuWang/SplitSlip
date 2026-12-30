@@ -123,6 +123,7 @@ final class LedgerViewModel {
     // category cards on every refresh — doesn't recompute responsibilities for
     // every receipt each time. Rebuilt with the other derived caches.
     private var selfSpendByReceiptId: [UUID: Int] = [:]
+    let history: LedgerHistory
     private let storage: LedgerStateStoring?
     var hasPersistentStore: Bool { storage != nil }
     @ObservationIgnored var onFishChange: (@MainActor () -> Void)?
@@ -160,8 +161,10 @@ final class LedgerViewModel {
         receiptItems: [ReceiptItem] = [],
         itemShares: [ItemShare] = [],
         pantryStockRecords: [PantryStockRecord] = [],
-        storage: LedgerStateStoring? = nil
+        storage: LedgerStateStoring? = nil,
+        history: LedgerHistory = LedgerHistory()
     ) {
+        self.history = history
         self.storage = storage
         let restoring = people == nil && initialBalances == nil && settlements.isEmpty &&
             receipts.isEmpty && receiptItems.isEmpty && itemShares.isEmpty
@@ -189,6 +192,7 @@ final class LedgerViewModel {
                 verifiedPrimary = snapshot
                 lastVerifiedSnapshot = currentSnapshot
             }
+            history.open(lastVerifiedSnapshot)
             return
         }
 
@@ -215,6 +219,7 @@ final class LedgerViewModel {
         } else if storage != nil {
             lastVerifiedSnapshot = currentSnapshot
         }
+        if storage != nil { history.open(lastVerifiedSnapshot) }
     }
 
     @discardableResult
@@ -937,6 +942,7 @@ final class LedgerViewModel {
             lastVerifiedSnapshot = attemptedFishWrite
             retiredFishIDs = attemptedFishWrite.retiredFishIDs
             applySnapshot(attemptedFishWrite)
+            history.open(attemptedFishWrite)
         }
         _ = try durableFishSnapshot()
         attemptedFishWrite = nil
@@ -947,7 +953,7 @@ final class LedgerViewModel {
         guard let storage else { throw FishDraftIssue.notPersisted }
         _ = try LedgerBackup.fishSnapshot(candidate)
         attemptedFishWrite = candidate
-        guard persist(candidate, to: storage) else { throw FishDraftIssue.notPersisted }
+        guard persist(candidate, to: storage, origin: .fish) else { throw FishDraftIssue.notPersisted }
         attemptedFishWrite = nil
         retiredFishIDs = candidate.retiredFishIDs
         applySnapshot(candidate)
@@ -1159,7 +1165,7 @@ final class LedgerViewModel {
         if let now {
             _ = stageDueRecurringBills(now: now, calendar: calendar)
         }
-        return saveSnapshot()
+        return saveSnapshot(origin: .recurring)
     }
 
     @discardableResult
@@ -1168,7 +1174,7 @@ final class LedgerViewModel {
         guard recurringBills.contains(where: { $0.id == billId }) else { return false }
         recurringBills.removeAll { $0.id == billId }
         pendingRecurringAmountEntries.removeAll { $0.billId == billId }
-        return saveSnapshot()
+        return saveSnapshot(origin: .recurring)
     }
 
     /// 把到期的定期账单补进账本。固定金额直接入账；浮动金额只生成待填条目，
@@ -1178,7 +1184,7 @@ final class LedgerViewModel {
         guard readOnlyReason == nil else { return 0 }
         let created = stageDueRecurringBills(now: now, calendar: calendar)
         guard created > 0 else { return 0 }
-        return saveSnapshot() ? created : 0
+        return saveSnapshot(origin: .recurring) ? created : 0
     }
 
     private func stageDueRecurringBills(now: Date, calendar: Calendar) -> Int {
@@ -1264,12 +1270,12 @@ final class LedgerViewModel {
         itemShares.append(contentsOf: materialized.shares)
         pendingRecurringAmountEntries.remove(at: entryIndex)
         recalculateBalances()
-        return saveSnapshot()
+        return saveSnapshot(origin: .recurring)
     }
 
     /// Replaces the ledger with a portable v1 backup. Preserve this device's
     /// deletion history and the opening balances supplied by the backup.
-    /// This wholesale overwrite is irreversible — callers must confirm first.
+    /// Callers must confirm before this wholesale overwrite.
     func replaceLedger(with snapshot: LedgerSnapshot, onSaved: () -> Void = {}) {
         guard readOnlyReason == nil else { return }
         // Portable backups omit the local tombstones that applySnapshot preserves.
@@ -1282,7 +1288,27 @@ final class LedgerViewModel {
         let incoming = Set(snapshot.receipts.map(\.id) + snapshot.settlements.map(\.id))
         retireFishIDs((receipts.map(\.id) + settlements.map(\.id)).filter { !incoming.contains($0) })
         applySnapshot(snapshot)
-        if saveSnapshot(), storage != nil { onSaved() }
+        if saveSnapshot(origin: .migration), storage != nil { onSaved() }
+    }
+
+    @MainActor
+    func historyPlan(_ step: HistoryStep, wholeBook: Bool) throws -> HistoryPlan {
+        guard readOnlyReason == nil, storage != nil else { throw HistoryProblem.locked }
+        return try history.plan(step, wholeBook: wholeBook, current: currentSnapshot)
+    }
+
+    @MainActor
+    func restoreHistory(_ plan: HistoryPlan) throws {
+        guard readOnlyReason == nil, let storage else { throw HistoryProblem.locked }
+        guard currentSnapshot == plan.changes.before, currentSnapshot == lastVerifiedSnapshot else {
+            throw HistoryProblem.stale
+        }
+        guard beforeFishImport?() ?? true else { throw HistoryProblem.busy }
+        let book = plan.changes.after
+        guard persist(book, to: storage, origin: .rollback, title: plan.title) else { throw HistoryProblem.save }
+        retiredFishIDs = book.retiredFishIDs
+        applySnapshot(book)
+        onFishChange?()
     }
 
     private func applySnapshot(_ snapshot: LedgerSnapshot) {
@@ -1315,7 +1341,8 @@ final class LedgerViewModel {
         return true
     }
 
-    private func persist(_ snapshot: LedgerSnapshot, to storage: LedgerStateStoring) -> Bool {
+    private func persist(_ snapshot: LedgerSnapshot, to storage: LedgerStateStoring,
+                         origin: HistoryOrigin = .phone, title: String? = nil) -> Bool {
         // Serialize all model instances on the main thread, including the store's
         // synchronous drain. Never yield between comparing the base and reading back.
         func compareAndWrite() -> Bool {
@@ -1326,6 +1353,9 @@ final class LedgerViewModel {
                 readOnlyReason = .unverifiedWrite
                 return false
             }
+            if let prior = lastVerifiedSnapshot {
+                history.record(from: prior, to: snapshot, origin: origin, title: title)
+            }
             verifiedPrimary = snapshot
             lastVerifiedSnapshot = snapshot
             return true
@@ -1334,14 +1364,14 @@ final class LedgerViewModel {
     }
 
     @discardableResult
-    private func saveSnapshot() -> Bool {
+    private func saveSnapshot(origin: HistoryOrigin = .phone) -> Bool {
         guard readOnlyReason == nil else { return false }
         guard let storage else { return true }
         // Compare before upgrading legacy metadata. Reimporting the same book is not a save.
         guard currentSnapshot != lastVerifiedSnapshot else { return false }
         if retiredFishIDs == nil { retiredFishIDs = [] }
         let snapshot = currentSnapshot
-        guard persist(snapshot, to: storage) else {
+        guard persist(snapshot, to: storage, origin: origin) else {
             // Restore only the UI. Disk may already contain the attempted change.
             if let previous = lastVerifiedSnapshot {
                 retiredFishIDs = previous.retiredFishIDs
