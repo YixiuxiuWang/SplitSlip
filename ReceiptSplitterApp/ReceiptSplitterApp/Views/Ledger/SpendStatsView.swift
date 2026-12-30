@@ -475,11 +475,11 @@ struct SpendStatsView: View {
     /// wall of one green.
     private func merchantRow(rank: Int, merchant: MerchantSpend, maxMajor: Double, color: Color) -> some View {
         let ratio = maxMajor > 0 ? CGFloat(min(Double(merchant.amountMinor) / 100 / maxMajor, 1)) : 0
-        return HStack(spacing: 12) {
+        return AdaptiveHStack(spacing: Space.sm, alignment: .center) {
             Text("\(rank)")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(color)
-                .frame(width: 16)
+                .frame(minWidth: 16)
             Text(merchant.name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppTheme.ink)
@@ -494,6 +494,7 @@ struct SpendStatsView: View {
                 .monospacedDigit()
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, Space.xs)
         .frame(minHeight: 46)
         .background(alignment: .leading) {
             GeometryReader { proxy in

@@ -201,8 +201,6 @@ struct PillSegmentedControl<Value: Hashable>: View {
                         .frame(maxWidth: fills ? .infinity : nil)
                         .frame(height: segmentHeight)
                         .background {
-                            // Shared geometry so the pill slides between
-                            // segments instead of blinking.
                             if selection == value {
                                 Capsule()
                                     .fill(AppTheme.primary)
@@ -410,7 +408,7 @@ extension View {
                             let top = proxy.safeAreaInsets.top
                             LinearGradient(stops: [
                                 .init(color: AppTheme.sky, location: 0),
-                                .init(color: AppTheme.sky, location: 0.7),
+                                .init(color: AppTheme.horizon, location: 0.68),
                                 .init(color: AppTheme.heroTop, location: 1)
                             ], startPoint: .top, endPoint: .bottom)
                             .frame(height: top)
@@ -454,6 +452,7 @@ extension Color {
 
 extension AppTheme {
     static let sky = Color(lightHex: "#9FD7FF", darkHex: "#101D42")
+    static let horizon = Color(lightHex: "#72A7EB", darkHex: "#101D42")
     static let heroTop = Color(lightHex: "#264FAE", darkHex: "#101D42")
     static let heroBottom = Color(lightHex: "#253B91", darkHex: "#0D1530")
     static let glow = Color(lightHex: "#64C4FF", darkHex: "#3686DE")
@@ -484,8 +483,8 @@ private struct OceanEdge: View {
         TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
             let drift = reduceMotion ? 0 : 10 * sin(context.date.timeIntervalSinceReferenceDate * 0.6)
             ZStack {
-                Waterline(offset: 38 - drift).fill(AppTheme.glow.opacity(0.36))
-                Waterline(offset: drift - 4).fill(AppTheme.background)
+                Waterline(offset: 49 - drift).fill(AppTheme.glow.opacity(0.36))
+                Waterline(offset: drift - 12).fill(AppTheme.background)
             }
         }
         .frame(height: 38)
@@ -511,8 +510,8 @@ struct HeroPanel<Content: View>: View {
             LinearGradient(colors: [AppTheme.heroTop, AppTheme.heroBottom],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay {
-                    RadialGradient(colors: [AppTheme.glow.opacity(0.38), .clear],
-                                   center: .topTrailing, startRadius: 0, endRadius: 235)
+                    RadialGradient(colors: [AppTheme.glow.opacity(0.28), .clear],
+                                   center: .bottomTrailing, startRadius: 0, endRadius: 220)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     ZStack {
@@ -567,8 +566,8 @@ struct HeroCircleButton: View {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
                 .frame(width: 48, height: 48)
-                .background(filled ? AnyShapeStyle(Color.white.opacity(0.92)) : AnyShapeStyle(Color.white.opacity(0.13)))
-                .foregroundStyle(filled ? AppTheme.heroTop : Color.white.opacity(0.92))
+                .background(filled ? AnyShapeStyle(AppTheme.onHero.opacity(0.92)) : AnyShapeStyle(AppTheme.onHero.opacity(0.13)))
+                .foregroundStyle(filled ? AppTheme.heroTop : AppTheme.onHero.opacity(0.92))
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
@@ -580,7 +579,6 @@ struct DarkSegmentedControl<Value: Hashable>: View {
     let values: [Value]
     @Binding var selection: Value
     let title: (Value) -> String
-    var segmentWidth: CGFloat?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -589,7 +587,7 @@ struct DarkSegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Capsule().fill(.white.opacity(0.12)))
+        .background(Capsule().fill(AppTheme.onHero.opacity(0.12)))
     }
 
     // 拆成独立方法：整段写在 body 里编译器类型检查会超时。
@@ -605,8 +603,8 @@ struct DarkSegmentedControl<Value: Hashable>: View {
                 .foregroundStyle(textColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(minHeight: 32)
-                .padding(.horizontal, segmentWidth == nil ? 14 : 0)
+                .frame(minHeight: 36)
+                .padding(.horizontal, Space.md)
                 .background { pill(isSelected: isSelected) }
         }
         .buttonStyle(.plain)
@@ -618,7 +616,7 @@ struct DarkSegmentedControl<Value: Hashable>: View {
     private func pill(isSelected: Bool) -> some View {
         if isSelected {
             Capsule()
-                .fill(.white)
+                .fill(AppTheme.onHero)
         }
     }
 }

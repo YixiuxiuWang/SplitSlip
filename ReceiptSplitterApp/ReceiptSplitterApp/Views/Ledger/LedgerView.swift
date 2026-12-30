@@ -126,10 +126,10 @@ struct LedgerView: View {
                             Capsule()
                                 // 用白色而不是强调色：强调色在这块卡里已经由金额扛了，
                                 // 再出现一次就变成两个焦点，谁也不突出。
-                                .fill(.white.opacity(0.85))
+                                .fill(AppTheme.onHero.opacity(0.85))
                                 .frame(width: max(collectWidth - 1.5, 0))
                             Capsule()
-                                .fill(.white.opacity(0.22))
+                                .fill(AppTheme.onHero.opacity(0.22))
                         }
                     }
                     .frame(height: 6)
@@ -147,12 +147,12 @@ struct LedgerView: View {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .bold))
                 .frame(width: 26, height: 26)
-                .background(.white.opacity(0.18))
+                .background(AppTheme.onHero.opacity(0.18))
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(AppTheme.onHeroMuted)
                 Text(Money(minorUnits: amount, currency: selectedCurrency).displayString)
                     .font(.subheadline.weight(.bold))
                     .monospacedDigit()
