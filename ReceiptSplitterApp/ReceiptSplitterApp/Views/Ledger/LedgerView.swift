@@ -79,7 +79,11 @@ struct LedgerView: View {
         let total = totals.theyOweMe + totals.iOwe
         let hasBalance = totals.theyOweMe != 0 || totals.iOwe != 0
 
-        return HeroPanel(pose: showingSavedNotice ? nil : (viewModel.receipts.isEmpty && !hasBalance ? .sleep : .peek)) {
+        // 成功提示暂时接替页头的小鱼，保留原占位，提示消失时名单不会跳动。
+        return HeroPanel(
+            pose: viewModel.receipts.isEmpty && !hasBalance ? .sleep : .peek,
+            hidesFigure: showingSavedNotice
+        ) {
             AdaptiveHStack(spacing: Space.sm, alignment: .center) {
                 Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero)
                     .frame(maxWidth: .infinity, alignment: .leading)

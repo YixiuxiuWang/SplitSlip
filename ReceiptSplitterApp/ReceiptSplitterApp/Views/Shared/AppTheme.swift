@@ -496,6 +496,7 @@ private struct OceanEdge: View {
 struct HeroPanel<Content: View>: View {
     var spacing: CGFloat = Space.md
     var pose: FishPose? = nil
+    var hidesFigure = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -525,7 +526,7 @@ struct HeroPanel<Content: View>: View {
                 }
         }
         .overlay(alignment: .bottomTrailing) {
-            if let pose {
+            if let pose, !hidesFigure {
                 FishFigure(pose: pose, width: 84)
                     .padding(.trailing, Space.xl)
                     .offset(y: pose == .peek ? -Space.xs : -Space.sm)
