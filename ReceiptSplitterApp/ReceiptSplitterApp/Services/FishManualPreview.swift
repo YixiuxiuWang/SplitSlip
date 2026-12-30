@@ -69,9 +69,12 @@ struct FishSyncView: View {
 
     var body: some View {
         Form {
-            FishFigure(pose: .call, width: 108)
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
+            Section {
+                FishFigure(pose: .call, width: 108)
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
             ForEach(LedgerBackup.mismatches(ledger.currentSnapshot), id: \.receipt.id) { issue in
                 NavigationLink {
                     ReceiptDetailView(receipt: issue.receipt, viewModel: ledger)

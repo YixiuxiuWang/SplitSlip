@@ -24,10 +24,8 @@ struct PersonDetailView: View {
             .padding(.bottom, Space.xl)
         }
         .glassTabBarClearance()
-        .appScreenBackground()
-        // inline 标题留给滚动后和返回手势；静止时的身份锁在英雄卡里
-        // （白字压靛蓝，跟栏上 17pt 不是同一件东西）。
-        .navigationTitle(person.name)
+        .oceanScreen()
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: viewModel.settlements.count)
         .toolbar {

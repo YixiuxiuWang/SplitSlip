@@ -18,22 +18,15 @@ struct HistoryLink: View {
             switch placement {
             case .clock:
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.title3.weight(.semibold))
-                    .padding(Space.md)
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 48, height: 48)
                     .foregroundStyle(AppTheme.onHero)
                     .background(AppTheme.onHero.opacity(0.13), in: Circle())
                     .accessibilityLabel("版本记录")
-            case .settings, .receipt:
-                HStack(spacing: Space.md) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundStyle(AppTheme.primary)
-                    Text(receiptID == nil ? "版本记录" : "这笔的记录").font(.headline)
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(AppTheme.muted)
-                }
-                .padding(Space.lg)
-                .foregroundStyle(AppTheme.ink)
-                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact))
+            case .settings:
+                LedgerDataRow("版本记录", "查看每一步改动，按需回退", "clock.arrow.circlepath")
+            case .receipt:
+                LedgerDataRow("这笔的经过", nil, "clock.arrow.circlepath")
             }
         }
         .buttonStyle(.plain)
@@ -81,81 +74,168 @@ private struct HistoryTitle: View {
     }
 }
 
+extension HistoryStep {
+    static func day(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "今天" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "昨天" }
+        let year = calendar.component(.year, from: date)
+        let prefix = year == calendar.component(.year, from: now) ? "" : "\(year)年"
+        return prefix + "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
+    }
+
+    var clock: String {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    // 读取写入时的说明，避免把后来的店名或金额带进旧记录，也不用逐行重建账本。
+    var lines: (heading: String, action: String?) {
+        if origin == .rollback, let split = title.firstIndex(of: "：") {
+            return (String(title[..<split]), String(title[title.index(after: split)...]))
+        }
+        if receipts.count == 1 {
+            for verb in ["记了 ", "删了 "] where title.hasPrefix(verb) {
+                if let boundary = title.lastIndex(of: " "), boundary > title.index(title.startIndex, offsetBy: verb.count) {
+                    return (String(title[..<boundary].dropFirst(verb.count)), verb + title[title.index(after: boundary)...])
+                }
+            }
+            if let split = title.lastIndex(of: "：") {
+                return (String(title[..<split]), String(title[title.index(after: split)...]))
+            }
+        }
+        return (title, nil)
+    }
+
+    var symbol: String {
+        switch origin {
+        case .start: "flag"
+        case .phone: "iphone"
+        case .fish: "bubble.left.and.bubble.right"
+        case .recurring: "calendar"
+        case .migration: "shippingbox"
+        case .rollback: "arrow.uturn.backward"
+        case .missed, .restart: "pencil"
+        }
+    }
+}
+
+private struct TimelineEntry: View {
+    let step: HistoryStep
+    let current: Bool
+    let first: Bool
+    let last: Bool
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let lines = step.lines
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: Space.md))
+        layout {
+            HStack(spacing: Space.sm) {
+                Text(step.clock).font(.subheadline.monospacedDigit().weight(.medium))
+                    .foregroundStyle(AppTheme.muted).fixedSize()
+                if size.isAccessibilitySize { marker }
+            }
+            .padding(.top, Space.lg)
+            if !size.isAccessibilitySize {
+                Color.clear.frame(width: 20)
+                    .overlay {
+                        Rectangle().fill(AppTheme.line).frame(width: 1)
+                            .padding(.top, first ? 26 : 0)
+                            .mask(alignment: .top) {
+                                if last { Rectangle().frame(height: 26) } else { Rectangle() }
+                            }
+                    }
+                    .overlay(alignment: .top) { marker.padding(.top, Space.lg) }
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: Space.sm) {
+                if current {
+                    Text("现在").font(.caption.bold()).foregroundStyle(AppTheme.primary)
+                }
+                Text(lines.heading).font(.headline)
+                if let action = lines.action {
+                    HistoryTitle(text: action).font(.subheadline.monospacedDigit())
+                }
+                Label(step.origin.label, systemImage: step.symbol)
+                    .font(.caption).foregroundStyle(AppTheme.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, size.isAccessibilitySize ? 0 : Space.lg)
+            .padding(.bottom, Space.lg)
+            .overlay(alignment: .bottom) { if !last { Divider() } }
+            if !size.isAccessibilitySize {
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.muted)
+                    .padding(.top, Space.xl).accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var marker: some View {
+        ZStack {
+            AppTheme.background
+            if current {
+                Image(systemName: "fish.fill").font(.body).foregroundStyle(AppTheme.primary)
+            } else {
+                Circle().stroke(AppTheme.muted, lineWidth: 2).frame(width: 8, height: 8)
+            }
+        }
+        .frame(width: 20, height: 20).accessibilityHidden(true)
+    }
+}
+
 struct LedgerHistoryView: View {
     let ledger: LedgerViewModel
     var receiptID: UUID?
     @State private var query = ""
     @State private var pantry = false
     @State private var limit = 80
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    @ViewBuilder private func summary(_ title: String) -> some View {
-        if typeSize.isAccessibilitySize {
-            HistoryTitle(text: title)
-        } else if let amount = title.firstIndex(where: { $0 == "$" || $0 == "¥" }) {
-            let tail = title[amount...]
-            let end = tail.firstIndex(of: "等") ?? title.endIndex
-            HStack(spacing: 0) {
-                Text(String(title[..<amount])).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
-                Text(String(title[amount..<end])).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(2)
-                if end < title.endIndex { Text(String(title[end...])).lineLimit(1).minimumScaleFactor(0.85) }
-            }
-            .font(.subheadline.weight(.medium))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
-        } else {
-            Text(title).lineLimit(1)
-        }
-    }
 
     var body: some View {
         let history = ledger.history
         let days = history.timeline(receiptID: receiptID, query: query, pantry: pantry, limit: limit)
+        let total = receiptID.map { id in history.steps.filter { $0.receipts.contains(id) }.count } ?? history.steps.count
+        let latest = history.steps.last { entry in receiptID.map(entry.receipts.contains) ?? true }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.md) {
-                if let warning = history.warning {
-                    Label(warning, systemImage: "exclamationmark.circle").font(.subheadline)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HeroPanel(spacing: Space.xs, pose: .rewind) {
+                    Text("一共 \(total) 步").font(.title.bold()).foregroundStyle(AppTheme.onHero)
+                    if let latest {
+                        Text("最近一次 \(HistoryStep.day(latest.date)) \(latest.clock)")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(AppTheme.onHeroMuted)
+                    }
                 }
-                if receiptID == nil && history.steps.contains(where: \.pantryOnly) {
-                    Toggle("也看冰箱和商品档案", isOn: $pantry)
-                        .font(.subheadline)
-                        .tint(AppTheme.primary)
+                .padding(.horizontal, -Space.xl)
+                HStack(spacing: Space.sm) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.muted)
+                    TextField("搜人名或商家", text: $query).submitLabel(.search)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .accessibilityLabel("清除搜索").frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+                .padding(.horizontal, Space.md).frame(minHeight: 46)
+                .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
+                if let warning = history.warning {
+                    Label(warning, systemImage: "exclamationmark.circle").font(.subheadline).padding(.top, Space.md)
                 }
                 if days.isEmpty {
                     ContentUnavailableView(query.isEmpty ? "还没有记录" : "没找到相关记录",
-                                           systemImage: "clock.arrow.circlepath",
-                                           description: Text(query.isEmpty ? "下次改动会出现在这里。" : "试试其他人名或商家。"))
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text(query.isEmpty ? "下次改动会出现在这里。" : "试试其他人名或商家。"))
                 }
                 ForEach(days) { day in
-                    Text(AppDateFormat.civilDay(day.id))
-                        .font(.headline)
-                        .padding(.top, Space.sm)
+                    Text(HistoryStep.day(day.id)).font(.title3.bold())
+                        .padding(.top, Space.xl).accessibilityAddTraits(.isHeader)
                     ForEach(day.rows) { step in
-                        NavigationLink {
-                            HistoryDetailView(ledger: ledger, step: step)
-                        } label: {
-                            let layout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
-                                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.md))
-                            layout {
-                                Text(step.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(AppTheme.muted)
-                                    .fixedSize()
-                                VStack(alignment: .leading, spacing: Space.xs) {
-                                    Text(step.origin.label)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(AppTheme.primary)
-                                    summary(step.title).font(.body.weight(.medium))
-                                }
-                                if !typeSize.isAccessibilitySize {
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.muted)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(Space.md)
-                            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact))
+                        NavigationLink { HistoryDetailView(ledger: ledger, step: step) } label: {
+                            TimelineEntry(step: step, current: step.id == latest?.id,
+                                          first: step.id == day.rows.first?.id, last: step.id == day.rows.last?.id)
                         }
                         .buttonStyle(.plain)
                     }
@@ -165,16 +245,29 @@ struct LedgerHistoryView: View {
                         .id(limit).onAppear { limit += 80 }
                 }
             }
-            .padding(Space.lg)
+            .padding(.horizontal, Space.xl)
+            .padding(.bottom, Space.xl)
         }
         .onChange(of: query) { limit = 80 }
         .onChange(of: pantry) { limit = 80 }
-        .foregroundStyle(AppTheme.ink)
-        .background(AppTheme.background)
-        .navigationTitle(receiptID == nil ? "版本记录" : "这笔的记录")
+        .scrollDismissesKeyboard(.interactively)
+        .glassTabBarClearance()
+        .oceanScreen()
+        .navigationTitle(receiptID == nil ? "版本记录" : "这笔的经过")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜人名或商家")
+        .toolbar {
+            if receiptID == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Toggle("也看冰箱和商品档案", isOn: $pantry)
+                    } label: {
+                        Image(systemName: pantry ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .accessibilityLabel("筛选记录")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -194,7 +287,11 @@ struct HistoryDetailView: View {
                     if ledger.history.steps.first == step {
                         Text("当时有 \(change.after.receipts.count) 笔账，\(change.after.people.count) 位其他成员。")
                     } else {
-                        HistoryChanges(change: change)
+                        if step.origin == .migration {
+                        let added = Set(change.after.receipts.map(\.id)).subtracting(change.before.receipts.map(\.id))
+                        Text("撤掉这一步会拿走 \(added.count) 笔账。").foregroundStyle(AppTheme.negative)
+                    }
+                    HistoryChanges(change: change)
                     }
                     if ledger.readOnlyReason != nil {
                         Label("现在只能查看，不能回退。", systemImage: "lock")
@@ -203,7 +300,7 @@ struct HistoryDetailView: View {
                             Button { prepare(false) } label: {
                                 Label("撤掉这一步", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent).tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+                            .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
                         }
                         Button { prepare(true) } label: {
                             Label("整本回到这一刻", systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
@@ -258,6 +355,10 @@ struct HistoryConfirmView: View {
                         .foregroundStyle(AppTheme.negative)
                 }
                 Text(plan.wholeBook ? "整本会变回这一步刚做完时的样子。" : "只撤掉这一步，其他账会保留。")
+                if plan.step.origin == .migration && !plan.wholeBook {
+                    let removed = Set(plan.changes.before.receipts.map(\.id)).subtracting(plan.changes.after.receipts.map(\.id))
+                    Text("确认后会拿走 \(removed.count) 笔账。").bold().foregroundStyle(AppTheme.negative)
+                }
                 HistoryChanges(change: plan.changes)
                 Text("会新增一条回退记录，之后还能撤掉。").font(.footnote).foregroundStyle(AppTheme.muted)
                 Button {
@@ -268,7 +369,7 @@ struct HistoryConfirmView: View {
                 } label: {
                     Text(plan.wholeBook ? "确认整本回退" : "确认撤掉这一步").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+                .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
                 .disabled(ledger.readOnlyReason != nil)
             }
             .padding(Space.lg)
@@ -315,8 +416,8 @@ private struct HistoryChanges: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Space.lg)
-            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact))
+            .padding(.bottom, Space.lg)
+            .overlay(alignment: .bottom) { Divider() }
         }
     }
 
@@ -343,20 +444,24 @@ private struct HistoryChanges: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(field.name).font(.caption).foregroundStyle(AppTheme.muted)
                 if let old = field.old, let new = field.new {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Space.sm) {
-                            Text(old).foregroundStyle(AppTheme.muted)
-                            Image(systemName: "arrow.right").font(.caption)
-                            Text(new).fontWeight(.semibold)
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
+                    if typeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             Text("原来　\(old)").foregroundStyle(AppTheme.muted)
-                            Text("现在　\(new)").fontWeight(.semibold)
+                            Image(systemName: "arrow.down").font(.caption).accessibilityHidden(true)
+                            Text("现在　\(new)").bold()
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                            Text(old).foregroundStyle(AppTheme.muted)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                            Image(systemName: "arrow.right").font(.caption).accessibilityLabel("改为")
+                            Text(new).bold().frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                } else {
-                    Text(field.new ?? field.old ?? "")
+                } else if let new = field.new {
+                    Text(new).bold()
+                } else if let old = field.old {
+                    Text(old).foregroundStyle(AppTheme.muted)
                 }
             }
             .font(.subheadline.monospacedDigit())

@@ -84,21 +84,34 @@ struct LedgerView: View {
             pose: viewModel.receipts.isEmpty && !hasBalance ? .sleep : .peek,
             hidesFigure: showingSavedNotice
         ) {
-            AdaptiveHStack(spacing: Space.sm, alignment: .center) {
-                Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.sm) {
+                    Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero).fixedSize()
+                    Spacer(minLength: 0)
                     DarkCurrencyPicker(selection: $selectedCurrency)
                     HistoryLink(ledger: viewModel, placement: .clock)
-                    HeroCircleButton(
-                        icon: isExporting ? "hourglass" : "square.and.arrow.up",
-                        label: "导出 Excel"
-                    ) { exportLedger() }
-                    .disabled(isExporting)
-
-                    HeroCircleButton(icon: "plus", label: "添加成员", filled: true) {
-                        showAddPerson = true
+                    HeroCircleButton(icon: isExporting ? "hourglass" : "square.and.arrow.up",
+                                     label: "导出 Excel") { exportLedger() }
+                        .disabled(isExporting)
+                    HeroCircleButton(icon: "plus", label: "添加成员", filled: true) { showAddPerson = true }
+                }
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero)
+                    AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+                        DarkCurrencyPicker(selection: $selectedCurrency)
+                        HStack(spacing: Space.sm) {
+                            HistoryLink(ledger: viewModel, placement: .clock)
+                            Menu {
+                                Button("导出 Excel", systemImage: "square.and.arrow.up") { exportLedger() }
+                                    .disabled(isExporting)
+                            } label: {
+                                Image(systemName: "ellipsis").foregroundStyle(AppTheme.onHero)
+                                    .frame(width: 48, height: 48)
+                                    .background(AppTheme.onHero.opacity(0.13), in: Circle())
+                                    .accessibilityLabel("更多账本操作")
+                            }
+                            HeroCircleButton(icon: "plus", label: "添加成员", filled: true) { showAddPerson = true }
+                        }
                     }
                 }
             }

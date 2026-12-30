@@ -396,27 +396,24 @@ extension View {
         tint(AppTheme.primary)
     }
 
-    /// 状态栏沿用系统前景色。上方单独留出亮天光或夜空，滚动时不让正文穿过。
+    /// 内容在安全区内滚动，顶部的实色衬底与水面第一行相连。
     func oceanScreen() -> some View {
         clipped()
             .foregroundStyle(AppTheme.ink)
             .background {
-                AppTheme.background
-                    .ignoresSafeArea()
-                    .overlay(alignment: .top) {
+                AppTheme.background.ignoresSafeArea()
+                    .overlay {
                         GeometryReader { proxy in
                             let top = proxy.safeAreaInsets.top
-                            LinearGradient(stops: [
-                                .init(color: AppTheme.sky, location: 0),
-                                .init(color: AppTheme.horizon, location: 0.68),
-                                .init(color: AppTheme.heroTop, location: 1)
-                            ], startPoint: .top, endPoint: .bottom)
-                            .frame(height: top)
-                            .offset(y: -top)
+                            AppTheme.heroTop.frame(height: top)
+                                .offset(y: -top)
                         }
                         .allowsHitTesting(false)
                     }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .preferredColorScheme(.dark)
     }
 }
 
@@ -451,8 +448,6 @@ extension Color {
 // MARK: - 深色英雄面板
 
 extension AppTheme {
-    static let sky = Color(lightHex: "#9FD7FF", darkHex: "#101D42")
-    static let horizon = Color(lightHex: "#72A7EB", darkHex: "#101D42")
     static let heroTop = Color(lightHex: "#264FAE", darkHex: "#101D42")
     static let heroBottom = Color(lightHex: "#253B91", darkHex: "#0D1530")
     static let glow = Color(lightHex: "#64C4FF", darkHex: "#3686DE")
@@ -509,10 +504,11 @@ struct HeroPanel<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             LinearGradient(colors: [AppTheme.heroTop, AppTheme.heroBottom],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                           startPoint: .top, endPoint: .bottom)
                 .overlay {
                     RadialGradient(colors: [AppTheme.glow.opacity(0.28), .clear],
-                                   center: .bottomTrailing, startRadius: 0, endRadius: 220)
+                                   center: .bottomTrailing, startRadius: 0, endRadius: 160)
+                        .mask(LinearGradient(colors: [.clear, AppTheme.onHero], startPoint: .top, endPoint: .center))
                 }
                 .overlay(alignment: .bottomTrailing) {
                     ZStack {

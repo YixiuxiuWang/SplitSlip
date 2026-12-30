@@ -61,7 +61,6 @@ struct RecordView: View {
                     .font(.headline)
                     .foregroundStyle(AppTheme.primary)
                     .disabled(!viewModel.canStartPhoto)
-                    FishPairingHint()
                     if let notice = FishCopy.arrivals(fishSession.received) {
                         NavigationLink(notice) {
                             FishArrivals(ledger: ledgerViewModel)
@@ -70,21 +69,26 @@ struct RecordView: View {
                     }
 
                     MoveInbox(ledger: ledgerViewModel)
-                    Button(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
-                            (needsNewPickup ? "重新收取小票" : "继续校对小票")) {
-                        if viewModel.desktopPhoto == nil {
-                            Task { await collectDesktop() }
-                        } else if needsNewPickup {
-                            confirmDesktopDiscard = true
-                        } else {
-                            showReview = true
+                    if fishSession.waiting == .unpaired && (viewModel.desktopPhoto == nil || needsNewPickup) {
+                        NavigationLink { FishSyncView(ledger: ledgerViewModel) } label: {
+                            LedgerDataRow("跟鱼同步", nil, "arrow.triangle.2.circlepath")
+                        }.buttonStyle(.plain)
+                    } else {
+                        Button {
+                            if viewModel.desktopPhoto == nil {
+                                Task { await collectDesktop() }
+                            } else if needsNewPickup {
+                                confirmDesktopDiscard = true
+                            } else {
+                                showReview = true
+                            }
+                        } label: {
+                            LedgerDataRow(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
+                                (needsNewPickup ? "重新收取小票" : "继续校对小票"), nil, "tray.and.arrow.down")
                         }
+                        .buttonStyle(.plain)
+                        .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
                     }
-                    .font(.headline)
-                    .padding(.vertical, Space.md)
-                    .frame(maxWidth: .infinity)
-                    .background(AppTheme.chipTint, in: RoundedRectangle(cornerRadius: Radius.small))
-                    .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
                     if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
                         discardDesktopButton
                     }

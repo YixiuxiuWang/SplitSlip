@@ -32,18 +32,12 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, -24)
 
-                    if let ledgerViewModel {
-                        HistoryLink(ledger: ledgerViewModel, placement: .settings)
-                        NavigationLink("从旧 App 搬过来") { MoveFlow(ledger: ledgerViewModel, settings: viewModel) }
-                        FishPairingHint()
-                        NavigationLink("跟鱼同步") { FishSyncView(ledger: ledgerViewModel) }
-                    }
+                    dataBackupSection
                     preferencesSection
                     budgetSection
                     membersSection
                     pantrySection
                     recurringBillsSection
-                    dataBackupSection
                     aboutFooter
                 }
                 .padding(.horizontal, 24)
@@ -388,55 +382,32 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var dataBackupSection: some View {
-        if ledgerViewModel != nil {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    sectionIcon("externaldrive", tint: AppTheme.paletteColor(AppTheme.benHex))
-                    Text("数据备份")
-                        .font(.title3.weight(.bold))
+        if let ledger = ledgerViewModel {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("账本数据").font(.title3.bold()).padding(.bottom, Space.sm)
+                NavigationLink { FishSyncView(ledger: ledger) } label: {
+                    LedgerDataRow("跟鱼同步", "配对设备，查看同步进度", "arrow.triangle.2.circlepath")
                 }
-
-                Text("可以导出当前账本备份。导入备份会覆盖当前账本，请先确认文件正确。")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                AdaptiveHStack(spacing: Space.md, alignment: .center) {
-                    Button {
-                        exportBackup()
-                    } label: {
-                        Label("导出账本", systemImage: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                            .background(AppTheme.primary)
-                            .foregroundStyle(AppTheme.onAccent)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        backupFeedback = nil
-                        showBackupImporter = true
-                    } label: {
-                        Label("覆盖导入", systemImage: "square.and.arrow.down")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.primary)
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                            .background(AppTheme.chipTint)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                NavigationLink { MoveFlow(ledger: ledger, settings: viewModel) } label: {
+                    LedgerDataRow("从旧 App 搬过来", "先核对余额，再搬入旧账", "shippingbox")
                 }
-
+                HistoryLink(ledger: ledger, placement: .settings)
+                Button { exportBackup() } label: {
+                    LedgerDataRow("导出账本", "保存一份当前账本的备份", "square.and.arrow.up")
+                }
+                Button {
+                    backupFeedback = nil
+                    showBackupImporter = true
+                } label: {
+                    LedgerDataRow("覆盖导入", "用备份替换当前账本，请先核对文件", "square.and.arrow.down")
+                }
                 if let backupFeedback {
                     Label(backupFeedback, systemImage: "checkmark.circle.fill")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(AppTheme.primary)
                 }
             }
-            .appCard(cornerRadius: Radius.card, padding: 20)
+            .buttonStyle(.plain)
         }
     }
 
@@ -655,5 +626,38 @@ private struct EditPersonSheet: View {
                 Text("仅删除这个成员本身，不影响任何账单。")
             }
         }
+    }
+}
+
+struct LedgerDataRow: View {
+    let title: String
+    let subtitle: String?
+    let icon: String
+
+    init(_ title: String, _ subtitle: String?, _ icon: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+    }
+
+    var body: some View {
+        HStack(spacing: Space.md) {
+            Image(systemName: icon).foregroundStyle(AppTheme.primary)
+                .frame(width: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(title).font(.headline).foregroundStyle(AppTheme.ink)
+                if let subtitle {
+                    Text(subtitle).font(.subheadline).foregroundStyle(AppTheme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(AppTheme.muted).accessibilityHidden(true)
+        }
+        .padding(.vertical, Space.md)
+        .frame(minHeight: 48)
+        .overlay(alignment: .bottom) { Divider() }
+        .contentShape(Rectangle())
     }
 }
