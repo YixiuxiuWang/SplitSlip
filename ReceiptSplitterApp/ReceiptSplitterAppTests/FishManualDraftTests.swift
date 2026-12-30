@@ -179,7 +179,7 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(FishCopy.sync(.unpaired, .permission), "请在微信里让鱼检查这台手机的记账权限")
         XCTAssertEqual(FishCopy.sync(.weChat, .confirmation, aligned: last), "请在微信里回复鱼的核对消息")
         XCTAssertEqual(FishCopy.sync(.weChat, .changed), "有笔账没对上，请在微信里找鱼核对")
-        XCTAssertEqual(FishCopy.sync(.resend, .declined, aligned: last), "你选了保留原账，想用手机这本就重新发")
+        XCTAssertEqual(FishCopy.sync(.resend, .declined, aligned: last), "想恢复原账，去「版本记录」退回。想用手机这本，就重新发。")
         XCTAssertEqual(FishCopy.sync(.resend, .older, aligned: last), "鱼有更新的账，请先核对手机这本")
         XCTAssertEqual(FishCopy.sync(nil, .unsupported), "请在微信里让鱼检查记账功能")
         XCTAssertEqual(FishCopy.sync(nil, .invalid, split: "面没分完。"), "面没分完。请到账本补齐分摊")
@@ -275,6 +275,31 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(f.link.acks.count, 2)
         XCTAssertEqual(f.link.acks.first, f.link.acks.last)
         XCTAssertEqual(f.link.uploads.count, 1)
+    }
+
+    func testOnlyBackupRequestsReview() async throws {
+        let f = fixture()
+        try f.seed(8)
+        f.session.prepare(f.ledger)
+        f.ledger.onFishChange = nil
+        let start = try XCTUnwrap(f.ledger.history.steps.first)
+        let old = try noodles(10)
+        func move() throws -> HistoryStep {
+            let plan = try MovePlan.make(MovePackage(old: old), into: f.ledger.currentSnapshot)
+            return try XCTUnwrap(f.ledger.commitMove(plan))
+        }
+        let step = try move()
+        try await f.run()
+        XCTAssertNil(try XCTUnwrap(f.link.uploads.last).reviewID)
+        try f.ledger.restoreHistory(f.ledger.historyPlan(step, wholeBook: false))
+        try await f.run()
+        XCTAssertNil(try XCTUnwrap(f.link.uploads.last).reviewID)
+        f.ledger.replaceLedger(with: old)
+        try await f.run()
+        XCTAssertNotNil(try XCTUnwrap(f.link.uploads.last).reviewID)
+        try f.ledger.restoreHistory(f.ledger.historyPlan(start, wholeBook: true))
+        try await f.run()
+        XCTAssertNil(try XCTUnwrap(f.link.uploads.last).reviewID)
     }
 
     func testReimportOfSamePortableBookDoesNotRequestReview() async throws {

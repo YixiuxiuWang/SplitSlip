@@ -127,6 +127,7 @@ final class LedgerViewModel {
     private let storage: LedgerStateStoring?
     var hasPersistentStore: Bool { storage != nil }
     @ObservationIgnored var onFishChange: (@MainActor () -> Void)?
+    @ObservationIgnored var beforeBackupImport: (@MainActor () -> Bool)?
     @ObservationIgnored var beforeFishImport: (@MainActor () -> Bool)?
     // The view owns the lease. Closing a window also releases its target.
     let editingFish = NSHashTable<FishEdit>.weakObjects()
@@ -1294,7 +1295,7 @@ final class LedgerViewModel {
         var incomingBook = snapshot
         incomingBook.retiredFishIDs = retiredFishIDs
         guard incomingBook != currentSnapshot else { return }
-        if let beforeFishImport {
+        if let beforeFishImport = beforeBackupImport ?? beforeFishImport {
             guard Thread.isMainThread, MainActor.assumeIsolated({ beforeFishImport() }) else { return }
         }
         let incoming = Set(snapshot.receipts.map(\.id) + snapshot.settlements.map(\.id))

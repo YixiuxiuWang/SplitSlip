@@ -304,6 +304,13 @@ final class LedgerHistoryTests: XCTestCase {
         XCTAssertEqual(reopened.history.steps.last?.origin, .phone)
     }
 
+    func testTimelineUsesFastestOfThree() {
+        var times = [0.8, 0.2, 0.6]
+        let fastest = UISnapshotHarnessTests.fastestTimeline { times.removeFirst() }
+        XCTAssertTrue(times.isEmpty)
+        XCTAssertEqual(fastest, 0.2)
+    }
+
     func testThreeThousandSteps() throws {
         let url = try file()
         var book = LedgerViewModel(storage: HistoryTestStore()).currentSnapshot

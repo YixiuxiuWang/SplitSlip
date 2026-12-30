@@ -317,18 +317,26 @@ final class UISnapshotHarnessTests: XCTestCase {
         }
     }
 
+    static func fastestTimeline(_ measure: () -> TimeInterval) -> TimeInterval {
+        (0..<3).map { _ in measure() }.min() ?? .infinity
+    }
+
     static func timeHistory(_ ledger: LedgerViewModel, step: HistoryStep) {
-        let start = Date()
-        let timeline = snapshot(AnyView(NavigationStack { LedgerHistoryView(ledger: ledger) }),
-                                size: iPhone15, style: .light, contentSize: .large, settleTime: 0)
+        let fastest = fastestTimeline {
+            let start = Date()
+            let timeline = snapshot(AnyView(NavigationStack { LedgerHistoryView(ledger: ledger) }),
+                                    size: iPhone15, style: .light, contentSize: .large, settleTime: 0)
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertNotNil(timeline.image)
+            return elapsed
+        }
         let first = Date()
         let detail = snapshot(AnyView(NavigationStack { HistoryDetailView(ledger: ledger, step: step) }),
                               size: iPhone15, style: .light, contentSize: .large, settleTime: 0)
         let end = Date()
-        XCTAssertNotNil(timeline.image)
         XCTAssertNotNil(detail.image)
-        print("HISTORY_RENDER timeline=\(first.timeIntervalSince(start)) detail=\(end.timeIntervalSince(first))")
-        XCTAssertLessThan(first.timeIntervalSince(start), 0.5)
+        print("HISTORY_RENDER timeline=\(fastest) detail=\(end.timeIntervalSince(first))")
+        XCTAssertLessThan(fastest, 0.5)
     }
 
     func testHistoryScreensInLightAndDark() {

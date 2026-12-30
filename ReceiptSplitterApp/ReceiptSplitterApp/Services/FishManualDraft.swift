@@ -351,12 +351,16 @@ final class FishManualSession: ObservableObject {
             return
         }
         boundLedger = ledger
-        ledger.beforeFishImport = { [weak self] in
+        let canImport: @MainActor (Bool) -> Bool = { [weak self] review in
             guard let self else { return false }
             guard let client = self.configured() else { return true }
             guard client.isCurrent() else { return false }
-            return (try? FishLedgerQueue(directory: self.directory, pairingID: client.pairingID).requestReview()) != nil
+            guard let queue = try? FishLedgerQueue(directory: self.directory, pairingID: client.pairingID),
+                  !queue.unresolved else { return false }
+            return !review || (try? queue.requestReview()) != nil
         }
+        ledger.beforeFishImport = { canImport(false) }
+        ledger.beforeBackupImport = { canImport(true) }
         ledger.onFishChange = { [weak self, weak ledger] in
             guard let self, let ledger else { return }
             if self.phase == .synced { self.phase = .stored }

@@ -220,14 +220,15 @@ final class FishFirstUseTests: XCTestCase {
     private func query() async throws {
         let all = try await say("查账")
         let one = try await say("白云欠我多少")
+        let groups = all.components(separatedBy: "\n你欠的\n")
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertTrue(all.hasPrefix("欠你的\n"))
         for p in ledger.people {
             let b = try XCTUnwrap(ledger.balances[p.id])
-            for (amount, unit) in [(b.usd, "美元"), (b.rmb, "人民币")] where amount != 0 {
-                let who = amount > 0 ? "\(p.name)欠你" : "你欠\(p.name)"
-                let expected = who + " " + String(format: "%.2f", Double(abs(amount)) / 100) + " " + unit
-                XCTAssertTrue(all.contains(expected), expected)
-                if p.name == "白云" { XCTAssertTrue(one.contains(expected), expected) }
-            }
+            let values = String(format: "%.2f 美元，%.2f 人民币", Double(abs(b.usd)) / 100, Double(abs(b.rmb)) / 100)
+            let group = b.usd > 0 ? groups.first : groups.last
+            XCTAssertTrue(group?.components(separatedBy: "\n").contains(p.name + " " + values) == true, p.name)
+            if p.name == "白云" { XCTAssertEqual(one, p.name + "欠你 " + values + "。") }
         }
     }
 
@@ -251,7 +252,8 @@ final class FishFirstUseTests: XCTestCase {
         let preview = try await say(text)
         XCTAssertTrue(preview.contains("？"), preview)
         let answer = try await say("对")
-        XCTAssertFalse(answer.contains("？"), answer)
+        let verb = text.hasPrefix("删") ? "删" : text.contains("改") ? "改" : "记"
+        XCTAssertTrue(answer.hasPrefix(verb + "好了。"), answer)
         expectedAcks += 1
         await activate()
         try await wait(text) { received() }
@@ -324,14 +326,14 @@ final class FishFirstUseTests: XCTestCase {
         let last = try XCTUnwrap(ledger.history.steps.last)
         try ledger.restoreHistory(ledger.historyPlan(last, wholeBook: false))
         XCTAssertEqual(ledger.receipts.count, 106)
-        try await review("撤一步")
+        try await aligned("撤一步", silent: true)
         let start = try XCTUnwrap(ledger.history.steps.first)
         try ledger.restoreHistory(ledger.historyPlan(start, wholeBook: true))
         XCTAssertTrue(ledger.receipts.isEmpty)
         try await review("回到搬家前", keepOld: true)
         try await review("重新发")
         try move()
-        try await review("再搬家")
+        try await aligned("再搬家", silent: true)
     }
 
     private func disconnects() async throws {
@@ -397,7 +399,7 @@ final class FishFirstUseTests: XCTestCase {
         try await journey {
             try await pair()
             try move()
-            try await review("先配对再搬家")
+            try await aligned("先配对再搬家", silent: true)
             try await taxi()
         }
     }
@@ -410,7 +412,36 @@ final class FishFirstUseTests: XCTestCase {
             XCTAssertEqual(ledger.receipts.count, 2)
             try await pair()
             try move()
-            try await review("手记两笔再搬家")
+            try await aligned("手记两笔再搬家", silent: true)
+        }
+    }
+
+    func testWechatThenPhone() async throws {
+        try await journey {
+            let friend = try XCTUnwrap(ledger.addPerson(name: "白云"))
+            try await pair()
+            try await confirm("打车 15 刀，记一下") { self.ledger.receipts.count == 1 }
+            let ride = try XCTUnwrap(ledger.receipts.first)
+            try await confirm("午饭 30 刀和白云平分，记一下") { self.ledger.receipts.count == 2 }
+            let lunch = try XCTUnwrap(ledger.receipts.first { $0.merchantName == "午饭" })
+            try await confirm("咖啡 6 刀，记一下") { self.ledger.receipts.count == 3 }
+            let coffee = try XCTUnwrap(ledger.history.steps.last)
+            try edit(lunch.id, to: "午餐")
+            try await aligned("手机改午饭", silent: true)
+            XCTAssertTrue(ledger.deleteReceipt(id: ride.id))
+            try await aligned("手机删打车", silent: true)
+            try ledger.restoreHistory(ledger.historyPlan(coffee, wholeBook: false))
+            try await aligned("版本记录撤咖啡", silent: true)
+            XCTAssertEqual(ledger.receipts.map(\.id), [lunch.id])
+            XCTAssertEqual(ledger.receipts.first?.merchantName, "午餐")
+            XCTAssertEqual(ledger.balances[friend.id]?.usd, 1500)
+            let debt = try await say("查账")
+            let sync = try await say("收到没")
+            let tickets = try await say("我的小票")
+            XCTAssertEqual(debt, "白云欠你 15.00 美元。")
+            XCTAssertTrue(sync.hasPrefix("都收到了"), sync)
+            XCTAssertTrue(tickets.contains("没有待处理的小票"), tickets)
+            try await aligned("丁查询后", silent: true)
         }
     }
 

@@ -18,7 +18,7 @@ enum FishCopy {
         switch waiting {
         case .unpaired: return issue == .permission ? "请在微信里让鱼检查这台手机的记账权限" : pair
         case .weChat: return issue == .changed ? "有笔账没对上，请在微信里找鱼核对" : "请在微信里回复鱼的核对消息"
-        case .resend: return issue == .older ? "鱼有更新的账，请先核对手机这本" : "你选了保留原账，想用手机这本就重新发"
+        case .resend: return issue == .older ? "鱼有更新的账，请先核对手机这本" : "想恢复原账，去「版本记录」退回。想用手机这本，就重新发。"
         case .offline: return retry
         case nil:
             switch issue {
