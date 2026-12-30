@@ -360,6 +360,37 @@ final class FishManualDraftTests: XCTestCase {
         return try plan(add(number, "面", amount, [amount / 2, amount / 2]), seed).candidate(in: seed)
     }
 
+    func testQueuedBookDrainsBeforeRollbackAndDeletedTicketCannotReturn() async throws {
+        let f = fixture()
+        try f.seed(8)
+        f.link.tickets = [add()]
+        f.link.books = [.unavailable]
+        await f.reject(.unreachable)
+        let queued = try XCTUnwrap(f.queue().next)
+        XCTAssertEqual(queued.order, 9)
+        let step = try XCTUnwrap(f.ledger.history.steps.last)
+        XCTAssertEqual(step.origin, .fish)
+        // Use explicit cycles so we can observe the queue before reconnecting.
+        f.ledger.onFishChange = nil
+        try f.ledger.restoreHistory(f.ledger.historyPlan(step, wholeBook: false))
+        XCTAssertEqual(f.ledger.currentSnapshot.retiredFishIDs, [id(12)])
+        XCTAssertTrue(f.ledger.receipts.isEmpty)
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.map(\.order), [9, 10])
+        XCTAssertEqual(f.link.uploads.first?.body, queued.body)
+        let final = try LedgerBackup.decodeSnapshot(from: XCTUnwrap(f.link.uploads.last).body)
+        XCTAssertTrue(try final == LedgerBackup.fishSnapshot(f.ledger.currentSnapshot))
+        XCTAssertTrue(final.receipts.isEmpty)
+        XCTAssertEqual(try f.acks().map(\.ledgerOrder), [9])
+        // The same ticket is still offered by the simulated inbox.
+        f.link.high = 10
+        try await f.run()
+        XCTAssertTrue(f.ledger.receipts.isEmpty)
+        XCTAssertTrue(try f.queue().contains(id(12)))
+        XCTAssertThrowsError(try plan(add(), f.ledger.currentSnapshot).candidate(in: f.ledger.currentSnapshot))
+    }
+
     func testHistoryRestoredFishTicketAcceptsNextEdit() throws {
         let f = fixture()
         try f.seed(7)
