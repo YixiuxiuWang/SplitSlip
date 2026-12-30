@@ -257,6 +257,18 @@ final class LedgerHistoryTests: XCTestCase {
         XCTAssertEqual(created.lines.heading, "小林：面馆 2")
     }
 
+    // The old app could save a purchase without a shop name; an empty title says nothing.
+    func testPurchaseWithoutShopNameStillHasATitle() throws {
+        let ledger = LedgerViewModel(storage: HistoryTestStore())
+        let friend = try XCTUnwrap(ledger.addPerson(name: "zq"))
+        let graph = HistorySamples.graph(ledger.currentSnapshot, name: " ", amount: 2600)
+        ledger.recordReceipt(graph.receipt, items: graph.receiptItems, shares: graph.itemShares)
+        XCTAssertEqual(ledger.history.steps.last?.lines.heading, "未命名商家")
+        XCTAssertEqual(ledger.history.steps.last?.lines.action, "记了 $26.00")
+        XCTAssertEqual(ledger.activities(for: friend).map(\.title), ["未命名商家"])
+        XCTAssertEqual(["", " \n", "COSTCO "].map(\.shopTitle), ["未命名商家", "未命名商家", "COSTCO "])
+    }
+
     func testShareOnlyChangeSearchPantryAndGrouping() throws {
         let ledger = LedgerViewModel(storage: HistoryTestStore())
         let history = ledger.history

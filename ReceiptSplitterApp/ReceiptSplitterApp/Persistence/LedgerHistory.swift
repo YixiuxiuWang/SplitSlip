@@ -364,7 +364,7 @@ private extension HistoryDelta {
         let left = receipts.old.first?.value
         let right = receipts.new.first?.value
         if let receipt = right ?? left {
-            let name = receipt.merchantName
+            let name = receipt.merchantName.shopTitle
             if let left, let right {
                 var changes = [String]()
                 if left.historyAmount != right.historyAmount { changes.append("\(left.historyAmount) → \(right.historyAmount)") }

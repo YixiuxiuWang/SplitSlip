@@ -90,7 +90,7 @@ struct RootTabView: View {
                                 Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
                             } label: {
                                 VStack(alignment: .leading) {
-                                    Text(receipt.merchantName)
+                                    Text(receipt.merchantName.shopTitle)
                                     Text(receipt.date, style: .date).font(.caption)
                                 }
                             }

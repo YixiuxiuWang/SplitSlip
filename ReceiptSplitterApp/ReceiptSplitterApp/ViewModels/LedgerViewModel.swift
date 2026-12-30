@@ -750,7 +750,7 @@ final class LedgerViewModel {
                     LedgerActivity(
                         id: receipt.id,
                         kind: .receipt,
-                        title: receipt.merchantName,
+                        title: receipt.merchantName.shopTitle,
                         subtitle: subtitle,
                         currency: receipt.currency,
                         amountMinor: balance.netMinor,
@@ -808,7 +808,7 @@ final class LedgerViewModel {
         return LedgerActivity(
             id: receipt.id,
             kind: .receipt,
-            title: receipt.merchantName,
+            title: receipt.merchantName.shopTitle,
             subtitle: receiptPayerDescription(for: receipt),
             currency: receipt.currency,
             amountMinor: amountMinor,
@@ -1333,7 +1333,7 @@ final class LedgerViewModel {
     func dismissMovePhoto(_ id: UUID) {
         guard readOnlyReason == nil, let photo = moveHistory?.pending.first(where: { $0.id == id }) else { return }
         finishMovePhoto(id)
-        saveSnapshot(origin: .migration, title: "不记这张旧小票：\(photo.merchantName)")
+        saveSnapshot(origin: .migration, title: "不记这张旧小票：\(photo.merchantName.shopTitle)")
     }
 
     @discardableResult
@@ -1468,4 +1468,9 @@ extension ReceiptCategory {
     var sortOrder: Int {
         Self.allCases.firstIndex(of: self) ?? Self.allCases.count
     }
+}
+
+extension String {
+    /// What a purchase is called on screen: the old app could save one without a shop name.
+    var shopTitle: String { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名商家" : self }
 }

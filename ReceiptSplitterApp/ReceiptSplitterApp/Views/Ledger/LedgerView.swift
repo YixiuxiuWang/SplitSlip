@@ -410,7 +410,7 @@ struct ReceiptRowLabel: View {
                     .frame(width: 42, height: 42)
                     .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: Radius.small))
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(receipt.merchantName).font(.rowTitle).lineLimit(2)
+                    Text(receipt.merchantName.shopTitle).font(.rowTitle).lineLimit(2)
                     Text(Self.receiptDateFormatter.string(from: receipt.date))
                         .font(.supporting).foregroundStyle(AppTheme.muted)
                 }
@@ -775,7 +775,7 @@ struct ReceiptDetailView: View {
 
     private func header(for receipt: Receipt) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(receipt.merchantName)
+            Text(receipt.merchantName.shopTitle)
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(AppTheme.ink)
             Text("\(Self.dateFormatter.string(from: receipt.date)) · \(payerText(for: receipt))")

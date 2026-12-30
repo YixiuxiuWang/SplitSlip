@@ -342,7 +342,7 @@ struct MovePreview: View {
     }
 
     private func label(_ receipt: Receipt) -> String {
-        "\(moveDate(receipt.date)) · \(receipt.merchantName) · \(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)"
+        "\(moveDate(receipt.date)) · \(receipt.merchantName.shopTitle) · \(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)"
     }
 
     @ViewBuilder private func summary(_ title: String, _ receipts: [Receipt]) -> some View {
@@ -400,7 +400,7 @@ struct MoveInbox: View {
                         }
                         VStack(alignment: .leading, spacing: Space.sm) {
                             if image == nil { Text("图找不到了").foregroundStyle(AppTheme.muted) }
-                            Text(photo.merchantName).font(.headline)
+                            Text(photo.merchantName.shopTitle).font(.headline)
                             Text("\(photo.dateISO8601) · \(Money(minorUnits: photo.totalMinor, currency: photo.currency).displayString)")
                                 .font(.subheadline).foregroundStyle(AppTheme.muted)
                             let actions = typeSize.isAccessibilitySize

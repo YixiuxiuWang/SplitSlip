@@ -533,10 +533,10 @@ struct MovePlan: Sendable {
         }
         do {
             for receipt in try LedgerBackup.validateMove(book) {
-                plan.notices.append("「\(receipt.merchantName)」还有商品没分完，搬来后请先分好再同步。")
+                plan.notices.append("「\(receipt.merchantName.shopTitle)」还有商品没分完，搬来后请先分好再同步。")
             }
             for issue in LedgerBackup.mismatches(book) {
-                plan.notices.append("「\(issue.receipt.merchantName)」的总额和明细差 \(abs(issue.difference)) 分，核对后才能同步。")
+                plan.notices.append("「\(issue.receipt.merchantName.shopTitle)」的总额和明细差 \(abs(issue.difference)) 分，核对后才能同步。")
             }
             // Prove that the combined blob can be opened by the strict primary store
             // before replacing its previous value. This work stays off the UI thread.

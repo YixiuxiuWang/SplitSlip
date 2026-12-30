@@ -501,8 +501,8 @@ extension HistoryComparison {
         let tickets = receiptIDs
         for (a, b) in pairs(before.receipts, after.receipts) {
             guard let ticket = b ?? a, tickets.contains(ticket.id) else { continue }
-            var c = card(a, b, ticket.merchantName)
-            if let a, let b { c.add("商家", a.merchantName, b.merchantName) }
+            var c = card(a, b, ticket.merchantName.shopTitle)
+            if let a, let b { c.add("商家", a.merchantName.shopTitle, b.merchantName.shopTitle) }
             c.add("金额", a?.historyAmount, b?.historyAmount)
             c.add("日期", a.map { AppDateFormat.civilDay($0.date) }, b.map { AppDateFormat.civilDay($0.date) })
             c.add("付款人", a.map { before.historyName($0.payerPersonId) }, b.map { after.historyName($0.payerPersonId) })
@@ -596,7 +596,7 @@ extension HistoryComparison {
         }
         for (a, b) in pairs(before.moveHistory?.pending ?? [], after.moveHistory?.pending ?? []) where a != b {
             guard let photo = b ?? a else { continue }
-            var c = card(a, b, "待记小票 · \(photo.merchantName)")
+            var c = card(a, b, "待记小票 · \(photo.merchantName.shopTitle)")
             c.add("金额", a.map { Money(minorUnits: $0.totalMinor, currency: $0.currency).displayString },
                   b.map { Money(minorUnits: $0.totalMinor, currency: $0.currency).displayString })
             c.add("日期", a?.dateISO8601, b?.dateISO8601)
