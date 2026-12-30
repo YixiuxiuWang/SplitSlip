@@ -131,7 +131,7 @@ final class RecordViewModel {
         if preferDesktop, let client = desktopClient(), client.isCurrent() {
             let id = UUID()
             receiptIdentity = id
-            processingStatusText = "正在连接鱼的电脑…"
+            processingStatusText = "正在给鱼发小票…"
             do {
                 try await client.available()
                 // Keep the original pixel dimensions. The desktop corrects EXIF orientation.
@@ -152,7 +152,7 @@ final class RecordViewModel {
                 return
             } catch {
                 if Task.isCancelled { return }
-                desktopNotice = "电脑暂不可用，本次使用手机识别。"
+                desktopNotice = "暂时联系不上鱼，这次用手机识别。"
                 processingStatusText = "正在手机上识别小票文字…"
             }
         }
@@ -262,7 +262,7 @@ final class RecordViewModel {
         _ = try FishDraft.day(receipt.dateISO8601, zone: .current)
         desktopPhoto = FishPhotoReview(pairingID: client.pairingID, ticket: ticket)
         receiptIdentity = ticket.id
-        desktopNotice = "电脑已完成校对。"
+        desktopNotice = "鱼已校对好小票。"
         errorMessage = nil
         captureAdvice = nil
         desktopImage = nil
@@ -276,7 +276,7 @@ final class RecordViewModel {
     func collectDesktop(savedRevisions: [UUID: Int], retired: Set<UUID> = [], quietly: Bool = false) async {
         guard !isProcessing, canReceivePhoto else { return }
         guard let client = desktopClient(), client.isCurrent() else {
-            if !quietly { desktopNotice = "请打开电脑上的鱼，在微信里按提示完成配对。" }
+            if !quietly { desktopNotice = "请先在微信里和鱼配对。" }
             return
         }
         let draft = draftID
@@ -295,14 +295,14 @@ final class RecordViewModel {
             }
             let pending = ready.filter { savedRevisions[$0.id] == nil }
             guard let next = pending.first(where: { $0.id == receiptIdentity }) ?? (quietly && desktopImage != nil ? nil : pending.first) else {
-                if revisedSavedTicket != nil { desktopNotice = "这张小票已入账，电脑版本不同，请先核对。" }
+                if revisedSavedTicket != nil { desktopNotice = "这张小票已入账，和鱼校对的不同，请先核对。" }
                 else if !quietly { desktopNotice = "还没有校对完成的小票。" }
                 return
             }
             try await acceptDesktop(next, client: client)
         } catch {
             if !quietly, draftID == draft, canReceivePhoto {
-                desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。"
+                desktopNotice = "没收到小票，请稍后再试或用手机录入。"
             }
         }
     }
@@ -310,7 +310,7 @@ final class RecordViewModel {
     func keepSavedVersion() async {
         guard revisedSavedTicket != nil else { return }
         revisedSavedTicket = nil
-        desktopNotice = "已保留手机版本，未确认电脑上的另一版。"
+        desktopNotice = "已保留手机里的小票。"
     }
 
     private func parse(layout: OCRLayout, image: UIImage?) async {

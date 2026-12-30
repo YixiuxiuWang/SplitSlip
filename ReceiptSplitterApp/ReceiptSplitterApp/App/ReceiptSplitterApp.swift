@@ -42,6 +42,7 @@ struct BlankTrialHost: App {
 
 @MainActor
 struct ReceiptSplitterApp: App {
+    @Environment(\.scenePhase) private var phase
     @StateObject private var fishSession: FishManualSession
     private let ledger: LedgerViewModel
     private let modelContainer: ModelContainer
@@ -61,6 +62,9 @@ struct ReceiptSplitterApp: App {
             .environmentObject(fishSession)
         }
         .modelContainer(modelContainer)
+        .onChange(of: phase) { _, phase in
+            if phase == .background { fishSession.received = 0 }
+        }
     }
 
     private static func makeModelContainer() -> ModelContainer {

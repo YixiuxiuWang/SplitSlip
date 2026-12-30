@@ -6,12 +6,10 @@ struct ReceiptReviewView: View {
     @State var viewModel: ReceiptReviewViewModel
     let ledgerViewModel: LedgerViewModel
     let source: ReceiptSource
-    let existingReceipt: Receipt?
+    let original: FishGraph?
     let importedID: UUID?
     let desktopRevision: Int?
     let desktopChecked: Bool
-    let existingItems: [ReceiptItem]
-    let existingShares: [ItemShare]
     /// Raw OCR layout behind this receipt, if any. When present, a debug toolbar
     /// button lets the user export it to reproduce a misparse off-device.
     let debugOCRLayout: OCRLayout?
@@ -51,9 +49,7 @@ struct ReceiptReviewView: View {
         importedID: UUID? = nil,
         desktopRevision: Int? = nil,
         desktopChecked: Bool = false,
-        existingReceipt: Receipt? = nil,
-        existingItems: [ReceiptItem] = [],
-        existingShares: [ItemShare] = [],
+        original: FishGraph? = nil,
         debugOCRLayout: OCRLayout? = nil,
         debugOCRDiagnostics: ReceiptOCRDiagnostics? = nil,
         onReceiptSaved: @escaping () -> Void
@@ -67,13 +63,11 @@ struct ReceiptReviewView: View {
         self.importedID = importedID
         self.desktopRevision = desktopRevision
         self.desktopChecked = desktopChecked
-        self.existingReceipt = existingReceipt
-        self.existingItems = existingItems
-        self.existingShares = existingShares
+        self.original = original
         self.debugOCRLayout = debugOCRLayout
         self.debugOCRDiagnostics = debugOCRDiagnostics
         self.onReceiptSaved = onReceiptSaved
-        _selectedPayerId = State(initialValue: Self.initialPayerId(existingReceipt: existingReceipt, ledgerViewModel: ledgerViewModel))
+        _selectedPayerId = State(initialValue: Self.initialPayerId(existingReceipt: original?.receipt, ledgerViewModel: ledgerViewModel))
     }
 
     private static func initialPayerId(existingReceipt: Receipt?, ledgerViewModel: LedgerViewModel) -> UUID {
@@ -91,9 +85,9 @@ struct ReceiptReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(desktopChecked ? "分账" : (existingReceipt == nil ? "校对" : "编辑账单"))
+                    Text(desktopChecked ? "分账" : (original == nil ? "校对" : "编辑账单"))
                         .font(.largeTitle.weight(.bold))
-                    Text(desktopChecked ? "电脑已校对 · " + viewModel.parsedReceipt.merchantName : "确认项目、金额、优惠和付款人")
+                    Text(desktopChecked ? "鱼已校对 · " + viewModel.parsedReceipt.merchantName : "确认项目、金额、优惠和付款人")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.muted)
                 }
@@ -138,7 +132,16 @@ struct ReceiptReviewView: View {
             ActivityShareSheet(activityItems: file.urls)
         }
         .navigationDestination(isPresented: $showSplit) {
-            if existingReceipt == nil {
+            if let original {
+                SplitMatrixView(
+                    viewModel: SplitMatrixViewModel(
+                        parsedReceipt: viewModel.parsedReceipt, payer: selectedPayer, people: people, source: source,
+                        existingReceipt: original.receipt, existingItems: original.receiptItems,
+                        existingShares: original.itemShares, itemRowIdentifiers: viewModel.itemRowIdentifiers
+                    ),
+                    ledgerViewModel: ledgerViewModel, original: original, onReceiptSaved: onReceiptSaved
+                )
+            } else {
                 ParticipantSelectionView(
                     ledgerViewModel: ledgerViewModel,
                     onReceiptSaved: onReceiptSaved
@@ -154,12 +157,6 @@ struct ReceiptReviewView: View {
                         desktopRevision: desktopRevision
                     )
                 }
-            } else {
-                SplitMatrixView(
-                    viewModel: splitMatrixViewModel(),
-                    ledgerViewModel: ledgerViewModel,
-                    onReceiptSaved: onReceiptSaved
-                )
             }
         }
     }
@@ -736,30 +733,6 @@ struct ReceiptReviewView: View {
 
     private var selectedPayer: Person {
         people.first { $0.id == selectedPayerId } ?? ledgerViewModel.selfPerson
-    }
-
-    private func splitMatrixViewModel() -> SplitMatrixViewModel {
-        if let existingReceipt {
-            return SplitMatrixViewModel(
-                parsedReceipt: viewModel.parsedReceipt,
-                payer: selectedPayer,
-                people: people,
-                source: source,
-                existingReceipt: existingReceipt,
-                existingItems: existingItems,
-                existingShares: existingShares,
-                itemRowIdentifiers: viewModel.itemRowIdentifiers
-            )
-        }
-
-        return SplitMatrixViewModel(
-            parsedReceipt: viewModel.parsedReceipt,
-            payer: selectedPayer,
-            people: people,
-            source: source,
-            receiptId: importedID ?? UUID(),
-            desktopRevision: desktopRevision
-        )
     }
 }
 

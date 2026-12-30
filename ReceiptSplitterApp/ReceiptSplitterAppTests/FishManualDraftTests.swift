@@ -169,6 +169,31 @@ private final class DraftFixture {
 
 @MainActor
 final class FishManualDraftTests: XCTestCase {
+    func testSyncCopy() {
+        XCTAssertNil(FishCopy.arrivals(0))
+        XCTAssertEqual(FishCopy.arrivals(2), "鱼记的 2 笔已收进账本")
+        let last = "今天 12:35"
+        XCTAssertEqual(FishCopy.sync(nil, nil, aligned: last), "都对齐了，今天 12:35")
+        XCTAssertEqual(FishCopy.sync(.unpaired, nil), "在微信里对鱼说「配对手机」，再把这里的数字发给她")
+        XCTAssertEqual(FishCopy.sync(.unpaired, .pairing), FishCopy.pair)
+        XCTAssertEqual(FishCopy.sync(.unpaired, .permission), "请在微信里让鱼检查这台手机的记账权限")
+        XCTAssertEqual(FishCopy.sync(.weChat, .confirmation, aligned: last), "请在微信里回复鱼的核对消息")
+        XCTAssertEqual(FishCopy.sync(.weChat, .changed), "有笔账没对上，请在微信里找鱼核对")
+        XCTAssertEqual(FishCopy.sync(.resend, .declined, aligned: last), "你选了保留原账，想用手机这本就重新发")
+        XCTAssertEqual(FishCopy.sync(.resend, .older, aligned: last), "鱼有更新的账，请先核对手机这本")
+        XCTAssertEqual(FishCopy.sync(nil, .unsupported), "请在微信里让鱼检查记账功能")
+        XCTAssertEqual(FishCopy.sync(nil, .invalid, split: "面没分完。"), "面没分完。请到账本补齐分摊")
+        XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 413), "账本太大，请先导出备份，再检查有没有重复的账")
+        XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 415), "账本格式不支持，请更新 SplitSlip 鱼")
+        XCTAssertEqual(FishCopy.sync(nil, .invalid), "请到账本核对金额和分摊，改好后会自动同步")
+        XCTAssertEqual(FishCopy.sync(nil, .notPersisted), "请重新打开应用，核对账本后再记")
+        XCTAssertNil(FishCopy.sync(.offline, .unreachable, aligned: last))
+        XCTAssertNil(FishCopy.sync(nil, nil))
+        for issue in [FishDraftIssue.busy, .invalidResponse, .changed, .alreadyRecorded, .conflict] {
+            XCTAssertNil(FishCopy.sync(nil, issue, aligned: last))
+        }
+    }
+
     private func book() -> LedgerSnapshot {
         let me = Person(id: id(1), name: "我", themeColorHex: "#007AFF", isSelf: true, createdAt: .now)
         let lin = Person(id: id(2), name: "小林", themeColorHex: "#007AFF", isSelf: false, createdAt: .now)
@@ -240,6 +265,8 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertNil(f.ledger.addPerson(name: "不能插队"))
         f.restart()
         XCTAssertEqual(f.session.recent.map(\.kind), [.edit, .add])
+        XCTAssertEqual(f.session.received, 0)
+        XCTAssertEqual(f.session.recent.first?.targetID, id(10))
         XCTAssertEqual(f.ledger.receipts.map(\.id), [id(10), id(12)])
         XCTAssertEqual(f.ledger.receipts.map(\.rawTotalMinor), [3200, 600])
         XCTAssertEqual(f.ledger.itemShares.filter { $0.personId == id(1) }.map(\.amountMinor).reduce(0,+), 2200)
@@ -274,6 +301,8 @@ final class FishManualDraftTests: XCTestCase {
         f.store.ignore = false
         f.restart()
         let saved = try XCTUnwrap(f.ledger.settlements.first)
+        XCTAssertEqual(f.session.received, 1)
+        XCTAssertEqual(f.session.recent.first?.action, "还款")
         XCTAssertEqual(saved.id, id(21))
         XCTAssertEqual(saved.fromPersonId, id(2))
         XCTAssertEqual(saved.toPersonId, id(1))
@@ -350,6 +379,7 @@ final class FishManualDraftTests: XCTestCase {
             await f.reject(.invalid)
             XCTAssertNil(try f.queue().next)
             XCTAssertEqual(try f.queue().failure, code)
+            XCTAssertEqual(f.session.bookFailure, code)
             f.restart()
             await f.reject(.invalid)
             XCTAssertEqual(f.link.uploads.count, 1)
@@ -483,6 +513,9 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(revised.receipt.payerPersonId, id(2))
         XCTAssertEqual(revised.receiptItems, stale.receiptItems)
         XCTAssertEqual(revised.itemShares, stale.itemShares)
+        XCTAssertNil(FishCopy.edit(stale, current: stale))
+        XCTAssertEqual(FishCopy.edit(stale, current: revised), "这笔刚在微信里改过，请重新打开")
+        XCTAssertEqual(FishCopy.edit(stale, current: nil), "这笔刚在微信里改过，请重新打开")
         XCTAssertFalse(f.ledger.updateReceipt(stale.receipt, items: stale.receiptItems,
                                              shares: stale.itemShares, original: stale))
         XCTAssertFalse(f.ledger.deleteReceipt(id: id(10), original: stale))
@@ -494,6 +527,8 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertNil(FishGraph.read(id(10), in: f.ledger.currentSnapshot))
         XCTAssertTrue((f.ledger.currentSnapshot.retiredFishIDs ?? []).contains(id(10)))
         XCTAssertEqual(f.session.recent.map(\.kind), [.delete, .edit, .add])
+        XCTAssertEqual(f.session.recent.map(\.action), ["删除", "修改", "记账"])
+        XCTAssertEqual(f.session.recent.first?.targetID, id(10))
     }
 
     func testRosterAndDuplicateDriftInvalidSplitAndNonOwnerOnly() async throws {
@@ -549,7 +584,9 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(f.session.recent.map(\.id), (11...30).reversed().map(id))
         XCTAssertEqual(f.session.recent.first?.amountMinor, 600)
         XCTAssertEqual(f.session.recent.first?.name, "茶30")
+        XCTAssertEqual(f.session.received, 21)
         f.restart()
+        XCTAssertEqual(f.session.received, 0)
         XCTAssertEqual(f.session.recent.count, 20)
         XCTAssertNotNil(f.session.lastAligned)
     }

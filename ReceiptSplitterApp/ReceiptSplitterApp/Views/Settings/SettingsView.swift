@@ -33,11 +33,10 @@ struct SettingsView: View {
                     .padding(.horizontal, -24)
                     .cardEntrance(0)
 
-                    Text("配对时，请打开电脑上的鱼，在微信里按提示操作。")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .cardEntrance(1)
+                    if let ledgerViewModel {
+                        FishPairingHint()
+                        NavigationLink("跟鱼同步") { FishSyncView(ledger: ledgerViewModel) }
+                    }
                     preferencesSection.cardEntrance(2)
                     budgetSection.cardEntrance(3)
                     membersSection.cardEntrance(4)
@@ -511,9 +510,6 @@ struct SettingsView: View {
 
     private var aboutFooter: some View {
         VStack(spacing: 6) {
-            Text("配对后，账本会同步到电脑上的鱼")
-                .font(.caption)
-                .foregroundStyle(AppTheme.muted)
             Text("版本 \(Self.appVersionText)")
                 .font(.caption2)
                 .foregroundStyle(AppTheme.quiet)

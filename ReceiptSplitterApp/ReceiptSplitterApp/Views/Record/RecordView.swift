@@ -20,7 +20,6 @@ struct RecordView: View {
     @State private var pendingSource: ReceiptSource = .photo
     @State private var showPendingRecurring = false
     @EnvironmentObject private var fishSession: FishManualSession
-    @State private var showFishDrafts = false
     @State private var confirmDiscard = false
     @State private var confirmDesktopDiscard = false
 
@@ -43,6 +42,13 @@ struct RecordView: View {
                     header
                         .padding(.horizontal, -24)
                         .cardEntrance(0)
+
+                    FishPairingHint()
+                    if let notice = FishCopy.arrivals(fishSession.received) {
+                        NavigationLink(notice) {
+                            FishArrivals(ledger: ledgerViewModel)
+                        }.font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    }
 
                     // 首屏内容不多，原来全堆在顶上、下面空掉快一半。
                     // 用两个 Spacer 把三个圆钮吊在剩余空间的中间，草稿卡沉到底部。
@@ -90,8 +96,8 @@ struct RecordView: View {
 
                     Spacer(minLength: 12)
 
-                    Button(viewModel.desktopPhoto == nil ? "收取电脑小票" :
-                            (needsNewPickup ? "重新收取电脑小票" : "继续校对电脑小票")) {
+                    Button(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
+                            (needsNewPickup ? "重新收取小票" : "继续校对小票")) {
                         if viewModel.desktopPhoto == nil {
                             Task { await collectDesktop() }
                         } else if needsNewPickup {
@@ -104,17 +110,8 @@ struct RecordView: View {
                     if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
                         discardDesktopButton
                     }
-                    Button("跟鱼同步") { showFishDrafts = true }
-                        .disabled(viewModel.isProcessing || (viewModel.parsedReceipt != nil && viewModel.desktopPhoto == nil))
-                        .sheet(isPresented: $showFishDrafts) {
-                            FishManualPreview(ledger: ledgerViewModel)
-                                .environmentObject(fishSession)
-                        }
-                    if fishSession.paired && fishSession.phase == .needsReview {
-                        Text("同步还需核对，请打开「跟鱼同步」查看。").font(.footnote)
-                    }
                     if needsNewPickup {
-                        Text("配对已变，请重新收取电脑小票。").font(.footnote)
+                        Text("配对已变，请重新收取小票。").font(.footnote)
                     } else if let notice = viewModel.desktopNotice {
                         Text(notice).font(.footnote)
                     }
@@ -176,7 +173,7 @@ struct RecordView: View {
                 }
             }
             .task(id: autoPickup ? pairingEpoch : -1) {
-                guard autoPickup, !showManualEntry, !showCamera, !showFishDrafts, !showReview,
+                guard autoPickup, !showManualEntry, !showCamera, !showReview,
                       FishReceiptClient.configured() != nil else { return }
                 await collectDesktop(quietly: true)
             }
@@ -218,8 +215,8 @@ struct RecordView: View {
     }
 
     private var discardDesktopButton: some View {
-        Button("放弃电脑小票预览", role: .destructive) { confirmDesktopDiscard = true }
-            .confirmationDialog("放弃电脑小票的本机预览？", isPresented: $confirmDesktopDiscard, titleVisibility: .visible) {
+        Button("放弃小票预览", role: .destructive) { confirmDesktopDiscard = true }
+            .confirmationDialog("放弃这张小票的预览？", isPresented: $confirmDesktopDiscard, titleVisibility: .visible) {
                 if needsNewPickup {
                     Button("放弃旧预览并重新收取", role: .destructive) {
                         viewModel.discardDesktopPreview()
@@ -229,7 +226,7 @@ struct RecordView: View {
                 Button("只放弃预览", role: .destructive) { viewModel.discardDesktopPreview() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("不会记账，也不会删除电脑上的小票。")
+                Text("不会记账，鱼还会保留这张小票。")
             }
     }
 

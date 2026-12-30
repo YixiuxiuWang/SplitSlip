@@ -99,14 +99,6 @@ struct RootTabView: View {
         .task(id: scenePhase == .active ? fishPairing.checkID : nil) {
             if scenePhase == .active { await fishSession.runPairing(fishPairing) }
         }
-        .safeAreaInset(edge: .top) {
-            if let code = fishPairing.shownCode {
-                HStack {
-                    Text("请在微信里把配对码发给电脑上的鱼：" + code)
-                        .textSelection(.enabled)
-                }.padding(8).background(.regularMaterial)
-            }
-        }
         .safeAreaInset(edge: .bottom) {
             // Slide the bar away while typing; a floating capsule hovering on
             // top of the keyboard reads as a glitch, not a design choice.

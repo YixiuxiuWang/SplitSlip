@@ -279,7 +279,7 @@ struct FishDraft: Decodable {
         let name = label?.merchantName ?? expected.first(where: { !$0.isSelf })?.name ?? "还款"
         guard let amount = label?.rawTotalMinor ?? paid?.amountMinor,
               let currency = label?.currency ?? paid?.currency else { throw FishDraftIssue.invalid }
-        let summary = FishArrival(id: entry.id, kind: kind, name: name, amountMinor: amount,
+        let summary = FishArrival(id: entry.id, targetID: targetId, kind: kind, name: name, amountMinor: amount,
                                   currency: currency, receivedAt: now)
         return FishIntent(id: entry.id, revision: entry.revision, detail: detail, before: old,
                           after: next, settlement: paid, summary: summary)
@@ -311,6 +311,8 @@ final class FishManualSession: ObservableObject {
     }
 
     @Published private(set) var recent: [FishArrival] = []
+    @Published var received = 0
+    @Published private(set) var bookFailure: Int?
     @Published private(set) var lastAligned: Date?
     @Published private(set) var waiting: Waiting? = .unpaired
     @Published private(set) var busy = false
@@ -347,6 +349,7 @@ final class FishManualSession: ObservableObject {
         }
         ledger.onFishChange = { [weak self, weak ledger] in
             guard let self, let ledger else { return }
+            if self.phase == .synced { self.phase = .stored }
             self.schedule(ledger)
         }
     }
@@ -365,7 +368,7 @@ final class FishManualSession: ObservableObject {
         do {
             let q = try FishLedgerQueue(directory: directory, pairingID: client.pairingID)
             try ledger.reloadFishWrite()
-            try q.recover(ledger)
+            if try q.recover(ledger) { received += 1 }
             recent = q.recent
             lastAdoption = q.lastAdoption
             lastAligned = q.lastAligned
@@ -410,6 +413,9 @@ final class FishManualSession: ObservableObject {
         pairingID = id
         paired = id != nil
         recent = []
+        received = 0
+        bookFailure = nil
+        splitHint = nil
         lastAdoption = nil
         lastAligned = nil
         waiting = id == nil ? .unpaired : nil
@@ -469,13 +475,12 @@ final class FishManualSession: ObservableObject {
         }
         if pairingID != client.pairingID { resetPairing(client.pairingID) }
         if case let .savePhoto(photo, _, _, _) = action, needsPickup(photo) { throw FishDraftIssue.pairing }
-        splitHint = nil
+        var disputed = false
         do {
             let queue = try recover(ledger, client)
+            defer { if pairingID == client.pairingID { bookFailure = queue.failure } }
             let snapshot = try ledger.durableFishSnapshot()
             try checkPairing(client)
-            issue = nil
-            waiting = nil
             paired = true
             if case let .savePhoto(photo, receipt, items, shares) = action {
                 try await decidePhoto(photo, receipt: receipt, items: items, shares: shares,
@@ -491,7 +496,11 @@ final class FishManualSession: ObservableObject {
             try await cycle(queue, ledger: ledger, client: client)
             try checkPairing(client)
             try queue.checkDisk()
-            if queue.disputed { waiting = .weChat; throw FishDraftIssue.changed }
+            disputed = queue.disputed
+            if disputed { throw FishDraftIssue.changed }
+            issue = nil
+            waiting = nil
+            splitHint = nil
             phase = pendingPickup || dirty || lastAdoption == nil ? .stored : .synced
             if phase == .synced {
                 try queue.markAligned()
@@ -499,6 +508,7 @@ final class FishManualSession: ObservableObject {
             }
         } catch {
             let reason: FishDraftIssue
+            splitHint = nil
             switch error {
             case let value as FishDraftIssue: reason = value
             case let gap as LedgerBackup.SplitGap:
@@ -514,9 +524,10 @@ final class FishManualSession: ObservableObject {
             switch reason {
             case .older, .declined: waiting = .resend
             case .confirmation: waiting = .weChat
+            case .changed where disputed: waiting = .weChat
             case .pairing, .permission: paired = false; waiting = .unpaired
             case .unreachable: waiting = .offline
-            default: break
+            default: waiting = nil
             }
             phase = reason == .unreachable ? .unconfirmed : .needsReview
             throw reason
@@ -631,6 +642,8 @@ final class FishManualSession: ObservableObject {
             _ = try ledger.commitFish(candidate)
             try queue.recover(ledger)
             recent = queue.recent
+            phase = .stored
+            if plan.summary != nil { received += 1 }
         } catch {
             ledger.freezeFish()
             throw error

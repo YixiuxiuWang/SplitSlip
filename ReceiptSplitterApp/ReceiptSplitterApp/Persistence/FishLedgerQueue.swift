@@ -4,6 +4,7 @@ import ReceiptSplitterCore
 
 struct FishArrival: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
+    let targetID: UUID?
     let kind: FishDraft.Kind
     let name: String
     let amountMinor: Int
@@ -229,13 +230,15 @@ final class FishLedgerQueue {
         try persist(changed)
     }
 
-    func recover(_ ledger: LedgerViewModel) throws {
+    // Count only a write made now, not a previous launch's completed write.
+    @discardableResult func recover(_ ledger: LedgerViewModel) throws -> Bool {
         try checkDisk()
-        guard let bytes = state.intent else { return }
+        guard let bytes = state.intent else { return false }
         guard Data(SHA256.hash(data: bytes)) == state.fingerprint else { throw FishDraftIssue.conflict }
         let intent = try JSONDecoder().decode(FishIntent.self, from: bytes)
         var book = try ledger.durableFishSnapshot()
-        if !intent.applied(in: book) {
+        let needsWrite = !intent.applied(in: book)
+        if needsWrite {
             // Photos still need a fresh, explicit confirmation after a dropped write.
             guard let data = intent.detail else {
                 guard FishGraph.read(intent.id, in: book) == nil else { throw FishDraftIssue.conflict }
@@ -251,11 +254,12 @@ final class FishLedgerQueue {
                 book = try ledger.commitFish(intent.candidate(in: book))
             } catch FishDraftIssue.changed {
                 try record(intent.id, revision: intent.revision, result: .changed)
-                return
+                return false
             }
         }
         guard intent.applied(in: book) else { throw FishDraftIssue.notPersisted }
         try record(intent.id, revision: intent.revision, result: intent.detail == nil ? nil : .applied, arrival: intent.summary)
+        return needsWrite && intent.summary != nil
     }
 
     func requestReview(resume: Bool = false) throws {

@@ -693,7 +693,9 @@ struct ReceiptDetailView: View {
 
     @State private var editLease: FishEdit?
     @State private var original: FishGraph?
+    @State private var deleteError: String?
     private func protectReceipt() {
+        deleteError = nil
         original = FishGraph.read(receiptId, in: viewModel.currentSnapshot)
         let lease = FishEdit(receiptId)
         editLease = lease
@@ -732,6 +734,9 @@ struct ReceiptDetailView: View {
         .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle("账单详情")
+        .safeAreaInset(edge: .top) {
+            if let deleteError { Text(deleteError).font(.footnote).fixedSize(horizontal: false, vertical: true) }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -767,42 +772,39 @@ struct ReceiptDetailView: View {
             if !open { editLease = nil }
         }
         .navigationDestination(isPresented: $showEditReceipt) {
-            if let receipt {
+            if let original {
                 ReceiptReviewView(
-                    viewModel: ReceiptReviewViewModel(receipt: receipt, items: receiptItems),
+                    viewModel: ReceiptReviewViewModel(receipt: original.receipt, items: original.receiptItems),
                     ledgerViewModel: viewModel,
-                    source: receipt.source,
-                    existingReceipt: receipt,
-                    existingItems: receiptItems,
-                    existingShares: sharesForReceipt,
-                    debugOCRLayout: receipt.rawOCRLayout
+                    source: original.receipt.source,
+                    original: original,
+                    debugOCRLayout: original.receipt.rawOCRLayout
                 ) {
                     showEditReceipt = false
                 }
-                .environment(\.fishOriginal, original)
             }
         }
         .navigationDestination(isPresented: $showEditSplit) {
-            if let receipt {
+            if let original {
                 SplitMatrixView(
                     viewModel: SplitMatrixViewModel(
-                        receipt: receipt,
-                        allItems: viewModel.receiptItems,
-                        allShares: viewModel.itemShares,
+                        receipt: original.receipt,
+                        allItems: original.receiptItems,
+                        allShares: original.itemShares,
                         people: [viewModel.selfPerson] + viewModel.people
                     ),
-                    ledgerViewModel: viewModel
+                    ledgerViewModel: viewModel, original: original
                 ) {
                     showEditSplit = false
                 }
-                .environment(\.fishOriginal, original)
             }
         }
         .confirmationDialog("删除这张账单？", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
             Button("删除账单", role: .destructive) {
-                if let original, viewModel.deleteReceipt(id: receiptId, original: original) {
-                    dismiss()
-                }
+                let changed = FishCopy.edit(original, current: FishGraph.read(receiptId, in: viewModel.currentSnapshot))
+                guard let original, changed == nil else { deleteError = changed; return }
+                if viewModel.deleteReceipt(id: receiptId, original: original) { dismiss() }
+                else { deleteError = "删除结果还没确认，请重新打开账本核对" }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -820,11 +822,6 @@ struct ReceiptDetailView: View {
 
     private var sharesByItemId: [UUID: [ItemShare]] {
         Dictionary(grouping: viewModel.itemShares, by: \.receiptItemId)
-    }
-
-    private var sharesForReceipt: [ItemShare] {
-        let itemIds = Set(receiptItems.map(\.id))
-        return viewModel.itemShares.filter { itemIds.contains($0.receiptItemId) }
     }
 
     private func header(for receipt: Receipt) -> some View {

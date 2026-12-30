@@ -2,17 +2,6 @@ import SwiftUI
 import UIKit
 import ReceiptSplitterCore
 
-private struct FishOriginalKey: EnvironmentKey {
-    static let defaultValue: FishGraph? = nil
-}
-
-extension EnvironmentValues {
-    var fishOriginal: FishGraph? {
-        get { self[FishOriginalKey.self] }
-        set { self[FishOriginalKey.self] = newValue }
-    }
-}
-
 /// Split editor. Interaction model:
 /// - Tap a cell to toggle one person for one item. The whole cell is the target,
 ///   金额那颗胶囊也算在内——点按只有"勾选/取消"一个意思，不会误开金额编辑。
@@ -28,9 +17,9 @@ extension EnvironmentValues {
 struct SplitMatrixView: View {
     @State var viewModel: SplitMatrixViewModel
     let ledgerViewModel: LedgerViewModel
+    var original: FishGraph? = nil
     let onReceiptSaved: () -> Void
     @Environment(RecordViewModel.self) private var recording: RecordViewModel?
-    @Environment(\.fishOriginal) private var original
     @EnvironmentObject private var fishSession: FishManualSession
     @State private var savingPhoto = false
     @State private var photoError: String?
@@ -663,14 +652,14 @@ struct SplitMatrixView: View {
             }
             .font(.headline.weight(.semibold))
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(minHeight: 54)
             .background(canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
             .foregroundStyle(.white)
             .clipShape(Capsule())
             .disabled(!canSave)
 
             if let photoError {
-                Text(photoError).font(.footnote).foregroundStyle(.secondary)
+                Text(photoError).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if let issue {
                 Text(issue)
                     .font(.footnote)
@@ -691,9 +680,11 @@ struct SplitMatrixView: View {
                 ? nil : "付款人或分摊人已不在账本里，请重新选择。"
         }
         if viewModel.isEditingExistingReceipt {
+            let changed = FishCopy.edit(original, current: FishGraph.read(receipt.id, in: ledgerViewModel.currentSnapshot))
+            guard let original, changed == nil else { photoError = changed; return }
             var updatedReceipt = receipt
             updatedReceipt.updatedAt = .now
-            guard let original, ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares, original: original) else {
+            guard ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares, original: original) else {
                 photoError = memberIssue ?? "没能确认修改，请重新打开账本核对。"
                 return
             }
@@ -723,7 +714,7 @@ struct SplitMatrixView: View {
                 } catch FishDraftIssue.notPersisted {
                     photoError = "还不能确认手机是否已保存，请先核对账本。"
                 } catch FishDraftIssue.conflict {
-                    photoError = "请先在「核对鱼的手记」里检查上次同步。"
+                    photoError = "请到设置里的「跟鱼同步」查看。"
                 } catch {
                     photoError = "未能确认保存，请检查分账和连接后再试。"
                 }
