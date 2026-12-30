@@ -1,4 +1,5 @@
 import Combine
+import ReceiptSplitterCore
 import SwiftUI
 import UIKit
 
@@ -16,6 +17,7 @@ struct RootTabView: View {
     @State private var settingsViewModel: SettingsViewModel
     @State private var isKeyboardVisible = false
     @StateObject private var fishPairing = FishWeChatPairing()
+    @EnvironmentObject private var fishSession: FishManualSession
 
     init(ledgerStateStore: LedgerStateStoring? = nil) {
         _selectedTab = State(initialValue: .record)
@@ -24,6 +26,45 @@ struct RootTabView: View {
     }
 
     var body: some View {
+        if let reason = ledgerViewModel.readOnlyReason {
+            // Keep editing, import/export and automatic work out of the view hierarchy.
+            List {
+                Section {
+                    Label("账本只读", systemImage: "lock.fill").font(.headline)
+                    switch reason {
+                    case .preview:
+                        Text("无法核对原账。这里只能查看备用记录，内容可能不全。")
+                    case .unavailable:
+                        Text("暂时读不到原账，没有新建空账本。")
+                    case .unverifiedWrite:
+                        Text("上次保存的结果还没确认。请先别重复记账。")
+                    }
+                    Text("编辑、导入、导出和同步已暂停。请关闭并重新打开应用，再核对账本。")
+                }
+                if reason == .preview {
+                    Section("成员") {
+                        ForEach(ledgerViewModel.people, id: \.id) { Text($0.name) }
+                    }
+                    Section("备用账单") {
+                        ForEach(ledgerViewModel.receipts, id: \.id) { receipt in
+                            LabeledContent {
+                                Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(receipt.merchantName)
+                                    Text(receipt.date, style: .date).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            interactiveTabs
+        }
+    }
+
+    private var interactiveTabs: some View {
         TabView(selection: $selectedTab) {
             RecordView(ledgerViewModel: ledgerViewModel, defaultCurrency: settingsViewModel.defaultCurrency,
                        autoPickup: selectedTab == .record && scenePhase == .active, pairingEpoch: fishPairing.pairedEpoch) {
@@ -42,15 +83,14 @@ struct RootTabView: View {
                 .toolbar(.hidden, for: .tabBar)
         }
         .environmentObject(fishPairing)
-        .task(id: scenePhase) {
-            if scenePhase == .active { await fishPairing.run() }
+        .task(id: scenePhase == .active ? fishPairing.checkID : nil) {
+            if scenePhase == .active { await fishSession.runPairing(fishPairing) }
         }
         .safeAreaInset(edge: .top) {
             if let code = fishPairing.shownCode {
                 HStack {
-                    Text("在微信回复鱼「配对 " + code + "」").textSelection(.enabled)
-                    ShareLink(item: "配对 " + code) { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("分享给鱼")
+                    Text("仅用假账。请在本地模拟端输入配对码 " + code)
+                        .textSelection(.enabled)
                 }.padding(8).background(.regularMaterial)
             }
         }

@@ -14,9 +14,15 @@ struct RecordView: View {
     @State private var showManualEntry = false
     @State private var showReview = false
     @State private var showCamera = false
+    @State private var showPhotoPicker = false
+    @State private var showPhotoConflict = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingSource: ReceiptSource = .photo
     @State private var showPendingRecurring = false
+    @EnvironmentObject private var fishSession: FishManualSession
+    @State private var showFishDrafts = false
+    @State private var confirmDiscard = false
+    @State private var confirmDesktopDiscard = false
 
     init(ledgerViewModel: LedgerViewModel, defaultCurrency: Currency, autoPickup: Bool = false, pairingEpoch: Int = 0, onReceiptSaved: @escaping () -> Void) {
         self.ledgerViewModel = ledgerViewModel
@@ -58,7 +64,9 @@ struct RecordView: View {
                         HStack(spacing: 40) {
                             // 三个录入方式各一个色：靠颜色形成肌肉记忆。
                             // 主钮（拍照）保持主题绿——它是默认路径，不该跟另外两个平起平坐。
-                            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Button {
+                                showPhotoPicker = true
+                            } label: {
                                 CircularIconLabel(
                                     systemName: "square.and.arrow.up",
                                     title: "上传",
@@ -66,6 +74,7 @@ struct RecordView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
 
                             CircularIconButton(
                                 systemName: "plus",
@@ -77,22 +86,56 @@ struct RecordView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
+                    .disabled(!viewModel.canStartPhoto)
 
                     Spacer(minLength: 12)
 
-                    Button("收取电脑小票") {
-                        Task { await viewModel.collectDesktop(savedRevisions: ledgerViewModel.persistedDesktopRevisions()) }
+                    Button(viewModel.desktopPhoto == nil ? "收取电脑小票" :
+                            (needsNewPickup ? "重新收取电脑小票" : "继续校对电脑小票")) {
+                        if viewModel.desktopPhoto == nil {
+                            Task { await collectDesktop() }
+                        } else if needsNewPickup {
+                            confirmDesktopDiscard = true
+                        } else {
+                            showReview = true
+                        }
                     }
-                    .disabled(viewModel.isProcessing || viewModel.parsedReceipt != nil)
-                    if let notice = viewModel.desktopNotice { Text(notice).font(.footnote) }
+                    .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
+                    if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
+                        discardDesktopButton
+                    }
+                    Button("核对鱼的手记") { showFishDrafts = true }
+                        .disabled(viewModel.isProcessing || (viewModel.parsedReceipt != nil && viewModel.desktopPhoto == nil))
+                        .sheet(isPresented: $showFishDrafts) {
+                            FishManualPreview(ledger: ledgerViewModel)
+                                .environmentObject(fishSession)
+                        }
+                    if fishSession.paired && fishSession.phase == .needsReview {
+                        Text("同步还需核对，请打开「核对鱼的手记」查看。").font(.footnote)
+                    }
+                    if needsNewPickup {
+                        Text("配对已变，请重新收取电脑小票。").font(.footnote)
+                    } else if let notice = viewModel.desktopNotice {
+                        Text(notice).font(.footnote)
+                    }
                     if viewModel.revisedSavedTicket != nil {
-                        Button("以手机已保存版本为准") { Task { await viewModel.keepSavedVersion() } }
+                        Button("只保留手机版本") { Task { await viewModel.keepSavedVersion() } }
                     }
                     if viewModel.canUsePhoneInstead {
                         Button("这张改用手机识别") { Task { await viewModel.usePhoneInstead() } }
                     }
                     if viewModel.canRetryParse {
                         Button("用手机 OCR 文字手动校对") { viewModel.reviewPhoneOCRManually() }
+                    }
+                    if viewModel.hasPhoneDraft && !viewModel.isProcessing {
+                        Button("放弃手机草稿", role: .destructive) { confirmDiscard = true }
+                            .confirmationDialog("放弃这张尚未保存的小票？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                                Button("放弃草稿", role: .destructive) {
+                                    viewModel.discardPhoneDraft()
+                                    selectedPhotoItem = nil
+                                }
+                                Button("继续校对", role: .cancel) {}
+                            }
                     }
                     statusContent
                     pendingRecurringEntry
@@ -132,13 +175,22 @@ struct RecordView: View {
                     )
                 }
             }
+            .onAppear { fishSession.start(ledgerViewModel) }
+            .onChange(of: pairingEpoch) { _, _ in
+                fishSession.start(ledgerViewModel, renewed: true)
+            }
             .task(id: autoPickup ? pairingEpoch : -1) {
-                guard autoPickup, !showManualEntry, !showCamera, FishReceiptClient.configured() != nil else { return }
-                await viewModel.collectDesktop(savedRevisions: ledgerViewModel.persistedDesktopRevisions(), quietly: true)
+                guard autoPickup, !showManualEntry, !showCamera, !showFishDrafts, !showReview,
+                      FishReceiptClient.configured() != nil else { return }
+                await collectDesktop(quietly: true)
             }
             .sheet(isPresented: $showCamera) {
                 CameraCaptureView { image in
                     Task {
+                        guard viewModel.canStartPhoto else {
+                            showPhotoConflict = true
+                            return
+                        }
                         pendingSource = .photo
                         await viewModel.process(image: image)
                     }
@@ -148,6 +200,11 @@ struct RecordView: View {
             .onChange(of: selectedPhotoItem) { _, newItem in
                 loadPhoto(newItem)
             }
+            .alert("这张照片还没录入", isPresented: $showPhotoConflict) {
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text("请先处理当前小票，再重新拍照或选图。")
+            }
             .onChange(of: viewModel.parsedReceipt) { _, newReceipt in
                 showReview = newReceipt != nil
             }
@@ -156,6 +213,40 @@ struct RecordView: View {
                 viewModel.selectedCurrency = newCurrency
             }
         }
+        .environment(viewModel)
+    }
+
+    private var needsNewPickup: Bool {
+        guard let photo = viewModel.desktopPhoto else { return false }
+        return fishSession.needsPickup(photo)
+    }
+
+    private var discardDesktopButton: some View {
+        Button("放弃电脑小票预览", role: .destructive) { confirmDesktopDiscard = true }
+            .confirmationDialog("放弃电脑小票的本机预览？", isPresented: $confirmDesktopDiscard, titleVisibility: .visible) {
+                if needsNewPickup {
+                    Button("放弃旧预览并重新收取", role: .destructive) {
+                        viewModel.discardDesktopPreview()
+                        Task { await collectDesktop() }
+                    }
+                }
+                Button("只放弃预览", role: .destructive) { viewModel.discardDesktopPreview() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("不会记账，也不会删除电脑上的小票。")
+            }
+    }
+
+    private func collectDesktop(quietly: Bool = false) async {
+        guard viewModel.canStartPhoto, !showCamera, !showPhotoPicker, selectedPhotoItem == nil else { return }
+        guard let snapshot = try? ledgerViewModel.durableFishSnapshot() else {
+            if !quietly { viewModel.errorMessage = "还不能核对手机账本，请稍后再收取。" }
+            return
+        }
+        var saved: [UUID: Int] = [:]
+        for receipt in snapshot.receipts { saved[receipt.id] = receipt.desktopRevision ?? 0 }
+        await viewModel.collectDesktop(savedRevisions: saved, retired: Set(snapshot.retiredFishIDs ?? []),
+                                       quietly: quietly)
     }
 
     private func openCamera() {
@@ -169,17 +260,15 @@ struct RecordView: View {
 
     private func loadPhoto(_ item: PhotosPickerItem?) {
         guard let item else { return }
-        pendingSource = .upload
-
-        Task {
-            do {
-                let data = try await item.loadTransferable(type: Data.self)
-                await viewModel.process(imageData: data)
-            } catch {
-                await viewModel.process(imageData: nil)
-            }
-            selectedPhotoItem = nil
+        selectedPhotoItem = nil
+        let load = viewModel.loadPhoto {
+            try await item.loadTransferable(type: Data.self)
         }
+        guard load != nil else {
+            showPhotoConflict = true
+            return
+        }
+        pendingSource = .upload
     }
 
     private var hasPendingRecurring: Bool {
@@ -379,7 +468,7 @@ struct RecordView: View {
     }
 
     private var isDraftActionable: Bool {
-        viewModel.parsedReceipt != nil || viewModel.canRetryParse
+        !needsNewPickup && (viewModel.parsedReceipt != nil || viewModel.canRetryParse)
     }
 
     private var draftIconName: String {
@@ -401,12 +490,13 @@ struct RecordView: View {
             return merchantName
         }
         if viewModel.canRetryParse {
-            return "点按重试 DeepSeek 解析"
+            return "点按重试整理小票"
         }
         return "暂无待处理小票"
     }
 
     private func handleDraftTap() {
+        guard isDraftActionable else { return }
         if viewModel.parsedReceipt != nil {
             showReview = true
         } else if viewModel.canRetryParse {
@@ -417,8 +507,7 @@ struct RecordView: View {
     }
 
     private func handleReceiptSaved() {
-        let revisions = viewModel.desktopTicket == nil ? [:] : ledgerViewModel.persistedDesktopRevisions()
-        viewModel.resetAfterReceiptSaved(persistedRevisions: revisions)
+        viewModel.resetAfterReceiptSaved()
         selectedPhotoItem = nil
         showReview = false
         showManualEntry = false

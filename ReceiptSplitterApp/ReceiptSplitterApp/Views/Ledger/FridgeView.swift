@@ -15,7 +15,6 @@ struct FridgeView: View {
     var now: Date = .now
 
     @State private var editingBatch: PantryStockBatch?
-    @State private var estimationState: EstimationState = .idle
     @ScaledMetric(relativeTo: .caption) private var trendChartHeight: CGFloat = 152
 
     init(
@@ -25,14 +24,6 @@ struct FridgeView: View {
         self.viewModel = viewModel
         self.now = now
         _editingBatch = State(initialValue: nil)
-        _estimationState = State(initialValue: .idle)
-    }
-
-    enum EstimationState: Equatable {
-        case idle
-        case running
-        case done(filled: Int, skipped: Int)
-        case failed(String)
     }
 
     /// 各卡的身份色。**都搭在主题绿上，不是取代它**——
@@ -257,7 +248,7 @@ struct FridgeView: View {
                 }
             } else {
                 Text(viewModel.pantryProfiles.isEmpty
-                     ? "还没有商品档案。用下面的「自动估算」补齐营养，这里就能算了。"
+                     ? "还没有商品档案。在设置的「商品档案」里手动补齐营养，这里就能算了。"
                      : "还不够算——攒够 4 周的买菜记录才有滚动趋势。")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
@@ -277,16 +268,15 @@ struct FridgeView: View {
         }
     }
 
-    // MARK: - 自动估算营养
+    // MARK: - 本地营养数据
 
     private var nutritionCard: some View {
-        let gaps = viewModel.pantryProfileGaps
         let estimated = viewModel.pantryProfiles.filter { $0.source == .estimated }.count
 
         return VStack(alignment: .leading, spacing: Space.md) {
             CardHeader(icon: "sparkles", title: "营养数据", tint: Self.nutritionTint)
 
-            Text("每 100g 多少蛋白是固有属性，让模型估一遍就行。认不出的留空，不瞎编。")
+            Text("在设置的「商品档案」里填写每 100 克的蛋白质含量，就能在这里查看统计。")
                 .font(.footnote)
                 .foregroundStyle(AppTheme.muted)
 
@@ -295,77 +285,7 @@ struct FridgeView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
             }
-
-            switch estimationState {
-            case .running:
-                HStack(spacing: Space.sm) {
-                    ProgressView()
-                    Text("正在估算…").font(.footnote).foregroundStyle(AppTheme.muted)
-                }
-            case .done(let filled, let skipped):
-                Label(skipped > 0
-                      ? "补上 \(filled) 条，另有 \(skipped) 条模型认不出来，得手填"
-                      : "补上 \(filled) 条",
-                      systemImage: "checkmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.primary)
-            case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-            case .idle:
-                EmptyView()
-            }
-
-            Button {
-                Task { await runEstimation(for: gaps) }
-            } label: {
-                Text(gaps.isEmpty ? "档案都齐了" : "自动估算 \(gaps.count) 个商品")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Space.md)
-                    .background(Self.nutritionTint.opacity(0.14))
-                    .foregroundStyle(Self.nutritionTint)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(gaps.isEmpty || estimationState == .running)
         }
         .appCard(cornerRadius: Radius.card, padding: 22)
-    }
-
-    private func runEstimation(for gaps: [PantryProfileGap]) async {
-        guard !gaps.isEmpty else { return }
-        estimationState = .running
-        do {
-            guard let apiKey = try KeychainAPIKeyStore().loadAPIKey(), !apiKey.isEmpty else {
-                estimationState = .failed(NutritionEstimatorError.missingAPIKey.localizedDescription)
-                return
-            }
-            let requests = gaps.map { gap in
-                NutritionEstimator.Request(
-                    strictKey: gap.strictKey,
-                    looseKey: gap.looseKey,
-                    displayName: gap.displayName,
-                    sourceLine: sourceLine(forStrictKey: gap.strictKey),
-                    packSizeText: gap.packSize.map {
-                        "\(NSDecimalNumber(decimal: $0.value).doubleValue.formatted()) \($0.unit.rawValue.uppercased())"
-                    }
-                )
-            }
-            let profiles = try await NutritionEstimator(apiKey: apiKey).estimate(requests)
-            let applied = viewModel.applyEstimatedProfiles(profiles)
-            estimationState = .done(filled: applied, skipped: max(0, gaps.count - applied))
-        } catch {
-            estimationState = .failed(error.localizedDescription)
-        }
-    }
-
-    /// 找回这个商品的原始英文行——英文比翻译过的中文名可靠，模型认得更准。
-    private func sourceLine(forStrictKey key: String) -> String? {
-        viewModel.receiptItems.first { item in
-            PantryItemKeyBuilder.make(sourceLine: item.sourceLineReference,
-                                      fallbackName: item.name).strict == key
-        }?.sourceLineReference
     }
 }

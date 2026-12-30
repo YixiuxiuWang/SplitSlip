@@ -1,5 +1,33 @@
 import Foundation
 
+// The trial has no default paid session. Injected URLProtocol fixtures keep
+// the original request body but cannot fall through to an HTTP endpoint.
+struct TrialPaidTransport: Sendable {
+    enum Disabled: Error { case unavailable }
+    private let session: URLSession?
+
+    init(session: URLSession?) {
+        self.session = session
+    }
+
+    private func offlineRequest(_ request: URLRequest) throws -> (URLSession, URLRequest) {
+        guard let session else { throw Disabled.unavailable }
+        var stub = request
+        stub.url = URL(string: "trial-offline://stub/request")
+        return (session, stub)
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let (session, stub) = try offlineRequest(request)
+        return try await session.data(for: stub)
+    }
+
+    func bytes(for request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        let (session, stub) = try offlineRequest(request)
+        return try await session.bytes(for: stub)
+    }
+}
+
 struct DeepSeekConnectionTestSuccess: Equatable, Sendable {
     let latencySeconds: Double
 }
@@ -20,7 +48,7 @@ enum DeepSeekConnectionTestFailure: Error, Equatable, Sendable {
         case .invalidKey:
             return "API Key 无效或已过期（401），请检查后重新保存"
         case .insufficientBalance:
-            return "账户额度不足（402），请到 platform.deepseek.com 充值"
+            return "试用版不提供此功能"
         case .rateLimited:
             return "请求过于频繁（429），请稍后再试"
         case let .serverUnavailable(code):
@@ -41,13 +69,13 @@ enum DeepSeekConnectionTestFailure: Error, Equatable, Sendable {
 
 final class DeepSeekConnectionTester {
     private let apiKey: String
-    private let session: URLSession
+    private let transport: TrialPaidTransport
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     private static let testTimeout: TimeInterval = 20
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession? = nil) {
         self.apiKey = apiKey
-        self.session = session
+        self.transport = TrialPaidTransport(session: session)
     }
 
     func makeRequest() throws -> URLRequest {
@@ -80,7 +108,7 @@ final class DeepSeekConnectionTester {
 
         let startedAt = Date()
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await transport.data(for: request)
             let latency = Date().timeIntervalSince(startedAt)
             guard let httpResponse = response as? HTTPURLResponse else {
                 return .failure(.malformedResponse)

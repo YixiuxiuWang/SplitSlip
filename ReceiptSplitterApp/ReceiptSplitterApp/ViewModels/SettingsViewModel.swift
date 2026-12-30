@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import ReceiptSplitterCore
-import UIKit
 
 protocol AppSettingsStoring {
     func loadDefaultCurrency() -> Currency
@@ -93,7 +92,15 @@ struct ReceiptVisionComparisonResult: Identifiable, Sendable {
 @MainActor
 @Observable
 final class SettingsViewModel {
-    var apiKey = ""
+    // Only explicit in-memory test doubles can exercise the original diagnostics.
+    private var injectedKey = ""
+    var apiKey: String {
+        get { injectedKey }
+        set {
+            guard apiKeyStore != nil else { return }
+            injectedKey = newValue
+        }
+    }
     private(set) var defaultCurrency: Currency
     private(set) var defaultPayerId: UUID?
     private(set) var monthlyBudgetsMinor: [Currency: Int]
@@ -101,57 +108,25 @@ final class SettingsViewModel {
     private(set) var isRunningVisionComparison = false
     private(set) var visionComparisonResult: ReceiptVisionComparisonResult?
     private(set) var visionComparisonError: String?
-    private let apiKeyStore: APIKeyStoring
+    private let apiKeyStore: APIKeyStoring?
     private let settingsStore: AppSettingsStoring
-    private let connectionTester: DeepSeekConnectionTesting
-    private let visionComparisonRunner: ReceiptVisionComparisonRunning
+    private let connectionTester: DeepSeekConnectionTesting?
+    private let visionComparisonRunner: ReceiptVisionComparisonRunning?
 
     init(
-        apiKeyStore: APIKeyStoring = KeychainAPIKeyStore(),
+        apiKeyStore: APIKeyStoring? = nil,
         settingsStore: AppSettingsStoring = UserDefaultsAppSettingsStore(),
-        connectionTester: @escaping DeepSeekConnectionTesting = { apiKey in
-            await DeepSeekConnectionTester(apiKey: apiKey).runTest()
-        },
-        visionComparisonRunner: @escaping ReceiptVisionComparisonRunning = { apiKey, imageData, currency in
-            guard let image = UIImage(data: imageData) else {
-                throw ReceiptVisionComparisonError.invalidImage
-            }
-            let ocrService = MLKitReceiptOCRService()
-            let layout = try await ocrService.recognizeReceipt(in: image)
-            let parser = DeepSeekReceiptParser(apiKey: apiKey)
-            let textReceipt = try await parser.parse(layout: layout, currency: currency)
-            let textJSON = try SettingsViewModel.prettyJSON(textReceipt)
-            guard let jpegData = ReceiptVisionImageCompressor.jpegData(from: image) else {
-                throw ReceiptVisionComparisonError.imageCompressionFailed
-            }
-            do {
-                let visionReceipt = try await parser.correctUsingVision(
-                    layout: layout,
-                    currency: currency,
-                    previousReceipt: textReceipt,
-                    jpegData: jpegData
-                )
-                return ReceiptVisionComparisonResult(
-                    textOnlyJSON: textJSON,
-                    visionJSON: try SettingsViewModel.prettyJSON(visionReceipt),
-                    visionFailure: nil
-                )
-            } catch {
-                // The diagnostic still shows the text baseline when the real
-                // vision endpoint fails, mirroring the production fallback.
-                return ReceiptVisionComparisonResult(
-                    textOnlyJSON: textJSON,
-                    visionJSON: nil,
-                    visionFailure: String(describing: error)
-                )
-            }
-        }
+        connectionTester: DeepSeekConnectionTesting? = nil,
+        visionComparisonRunner: ReceiptVisionComparisonRunning? = nil
     ) {
-        self.apiKeyStore = apiKeyStore
+        if let apiKeyStore, !(apiKeyStore is KeychainAPIKeyStore) {
+            self.apiKeyStore = apiKeyStore
+        } else {
+            self.apiKeyStore = nil
+        }
         self.settingsStore = settingsStore
         self.connectionTester = connectionTester
         self.visionComparisonRunner = visionComparisonRunner
-        self.apiKey = (try? apiKeyStore.loadAPIKey()) ?? ""
         self.defaultCurrency = settingsStore.loadDefaultCurrency()
         self.defaultPayerId = settingsStore.loadDefaultPayerId()
         self.monthlyBudgetsMinor = Dictionary(
@@ -159,6 +134,7 @@ final class SettingsViewModel {
                 settingsStore.loadMonthlyBudgetMinor(for: currency).map { (currency, $0) }
             }
         )
+        self.injectedKey = (try? self.apiKeyStore?.loadAPIKey()) ?? ""
     }
 
     func monthlyBudgetMinor(for currency: Currency) -> Int? {
@@ -175,10 +151,15 @@ final class SettingsViewModel {
     }
 
     func saveAPIKey() throws {
+        guard let apiKeyStore else { throw KeychainError.disabled }
         try apiKeyStore.saveAPIKey(apiKey)
     }
 
     func testConnection() async {
+        guard apiKeyStore != nil, let connectionTester else {
+            connectionTestState = .failure(message: "试用版不提供此功能")
+            return
+        }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             connectionTestState = .failure(message: "请先填写 API Key")
@@ -196,6 +177,10 @@ final class SettingsViewModel {
     }
 
     func runVisionComparison(imageData: Data) async {
+        guard apiKeyStore != nil, let visionComparisonRunner else {
+            visionComparisonError = "试用版不提供此功能"
+            return
+        }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             visionComparisonError = "请先填写并保存 API Key"
@@ -226,12 +211,6 @@ final class SettingsViewModel {
         visionComparisonError = "照片读取失败，请换一张重试"
     }
 
-    nonisolated private static func prettyJSON(_ receipt: ParsedReceipt) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return String(decoding: try encoder.encode(receipt), as: UTF8.self)
-    }
-
     func updateDefaultCurrency(_ currency: Currency) {
         defaultCurrency = currency
         settingsStore.saveDefaultCurrency(currency)
@@ -241,9 +220,4 @@ final class SettingsViewModel {
         defaultPayerId = personId
         settingsStore.saveDefaultPayerId(personId)
     }
-}
-
-private enum ReceiptVisionComparisonError: Error {
-    case invalidImage
-    case imageCompressionFailed
 }

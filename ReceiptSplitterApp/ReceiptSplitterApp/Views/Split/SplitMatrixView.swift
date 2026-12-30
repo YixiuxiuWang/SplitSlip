@@ -18,6 +18,10 @@ struct SplitMatrixView: View {
     @State var viewModel: SplitMatrixViewModel
     let ledgerViewModel: LedgerViewModel
     let onReceiptSaved: () -> Void
+    @Environment(RecordViewModel.self) private var recording: RecordViewModel?
+    @EnvironmentObject private var fishSession: FishManualSession
+    @State private var savingPhoto = false
+    @State private var photoError: String?
     @State private var manualShareDraft: ManualShareDraft?
     @State private var showAddPerson = false
     @State private var cellStripFrames: [UUID: CGRect] = [:]
@@ -73,6 +77,8 @@ struct SplitMatrixView: View {
         .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle("分账")
+        .disabled(savingPhoto)
+        .navigationBarBackButtonHidden(savingPhoto)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.selection, trigger: viewModel.shares)
         .sensoryFeedback(.impact(weight: .medium), trigger: isPaintEngaged) { _, engaged in engaged }
@@ -440,7 +446,13 @@ struct SplitMatrixView: View {
                     .fixedSize()
             }
 
-            cellStrip(for: item)
+            if viewModel.isFixedAdjustment(item) {
+                Text("按整张票计算，无需单独分摊")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+            } else {
+                cellStrip(for: item)
+            }
         }
         .padding(12)
         .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
@@ -631,8 +643,10 @@ struct SplitMatrixView: View {
     }
 
     private var saveButton: some View {
-        VStack(spacing: 8) {
-            Button(viewModel.isEditingExistingReceipt ? "保存修改" : "保存入账") {
+        let issue = viewModel.saveIssue(in: ledgerViewModel)
+        let canSave = issue == nil
+        return VStack(spacing: 8) {
+            Button(savingPhoto ? "正在核对小票…" : (viewModel.isEditingExistingReceipt ? "保存修改" : "保存入账")) {
                 saveSplit()
             }
             .font(.headline.weight(.semibold))
@@ -643,32 +657,81 @@ struct SplitMatrixView: View {
             .clipShape(Capsule())
             .disabled(!canSave)
 
-            if !canSave {
-                Text("每个项目至少选择一个承担人")
+            if let photoError {
+                Text(photoError).font(.footnote).foregroundStyle(.secondary)
+            } else if let issue {
+                Text(issue)
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
             }
         }
     }
 
-    private var canSave: Bool {
-        viewModel.receipt != nil &&
-        !viewModel.items.isEmpty &&
-        viewModel.items.allSatisfy { item in
-            viewModel.shares.contains { $0.receiptItemId == item.id }
-        }
-    }
-
     private func saveSplit() {
-        guard let receipt = viewModel.receipt else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        guard !savingPhoto, let receipt = viewModel.receipt,
+              viewModel.saveIssue(in: ledgerViewModel) == nil else { return }
+        guard ledgerViewModel.hasPersistentStore else {
+            photoError = "请打开可保存的账本后再试。"
+            return
+        }
+        var memberIssue: String? {
+            ledgerViewModel.hasReceiptMembers(receipt, shares: viewModel.shares)
+                ? nil : "付款人或分摊人已不在账本里，请重新选择。"
+        }
         if viewModel.isEditingExistingReceipt {
             var updatedReceipt = receipt
             updatedReceipt.updatedAt = .now
-            ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares)
+            guard ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares) else {
+                photoError = memberIssue ?? "没能确认修改，请重新打开账本核对。"
+                return
+            }
+        } else if (receipt.desktopRevision ?? 0) > 0 {
+            guard let photo = recording?.desktopPhoto, photo.ticket.id == receipt.id else {
+                photoError = "请返回录入页，重新收取这张小票。"
+                return
+            }
+            guard !fishSession.busy else {
+                photoError = "正在同步，请稍后再保存。"
+                return
+            }
+            let items = viewModel.items
+            let shares = viewModel.shares
+            photoError = nil
+            savingPhoto = true
+            Task { @MainActor in
+                defer { savingPhoto = false }
+                do {
+                    try await fishSession.run(.savePhoto(photo, receipt: receipt, items: items, shares: shares),
+                                              on: ledgerViewModel)
+                    finishSave()
+                } catch FishDraftIssue.alreadyRecorded {
+                    photoError = "这张小票已经处理过，请返回账本核对。"
+                } catch FishDraftIssue.pairing, FishDraftIssue.changed {
+                    photoError = "配对或小票有变，请返回录入页重新收取。"
+                } catch FishDraftIssue.notPersisted {
+                    photoError = "还不能确认手机是否已保存，请先核对账本。"
+                } catch FishDraftIssue.conflict {
+                    photoError = "请先在「核对鱼的手记」里检查上次同步。"
+                } catch {
+                    photoError = "未能确认保存，请检查分账和连接后再试。"
+                }
+            }
+            return
         } else {
-            ledgerViewModel.recordReceipt(receipt, items: viewModel.items, shares: viewModel.shares)
+            // Local OCR fallback can carry the request UUID with revision 0.
+            // That protects against duplicate pickup but cannot prove a desktop save.
+            var saved = false
+            ledgerViewModel.recordReceipt(receipt, items: viewModel.items, shares: viewModel.shares) { saved = true }
+            guard saved else {
+                photoError = memberIssue ?? "没能确认保存，请先核对账本里是否已有这张小票。"
+                return
+            }
         }
+        finishSave()
+    }
+
+    private func finishSave() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         onReceiptSaved()
     }
 }

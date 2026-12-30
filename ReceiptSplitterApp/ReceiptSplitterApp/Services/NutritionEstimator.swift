@@ -13,7 +13,7 @@ import ReceiptSplitterCore
 /// 而且**永远不覆盖用户手填的**。
 final class NutritionEstimator: Sendable {
     private let apiKey: String
-    private let session: URLSession
+    private let transport: TrialPaidTransport
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     /// 营养常识不需要长推理，用快模型；批量一次问完，省往返。
     private static let model = "deepseek-v4-flash"
@@ -21,9 +21,9 @@ final class NutritionEstimator: Sendable {
     /// 一次问多少个。太多会让单条回答变潦草，也顶到 max_tokens。
     static let batchSize = 20
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession? = nil) {
         self.apiKey = apiKey
-        self.session = session
+        self.transport = TrialPaidTransport(session: session)
     }
 
     /// 待估的一个商品。原始英文行比翻译过的中文名可靠，两个都给模型。
@@ -153,7 +153,7 @@ final class NutritionEstimator: Sendable {
     }
 
     private func streamedContent(for request: URLRequest) async throws -> String {
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await transport.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw NutritionEstimatorError.invalidStatusCode(httpResponse.statusCode)
         }
@@ -183,7 +183,7 @@ enum NutritionEstimatorError: LocalizedError {
         switch self {
         case .invalidStatusCode(let code): "营养估算请求失败（HTTP \(code)）"
         case .emptyResponse: "营养估算返回了空结果"
-        case .missingAPIKey: "请先在设置里填 DeepSeek API Key"
+        case .missingAPIKey: "试用版不提供自动估算"
         }
     }
 }

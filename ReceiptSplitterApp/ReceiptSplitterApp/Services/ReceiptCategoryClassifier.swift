@@ -85,7 +85,7 @@ protocol ReceiptCategoryClassifying: Sendable {
 
 final class DeepSeekReceiptCategoryClassifier: ReceiptCategoryClassifying, @unchecked Sendable {
     private let apiKey: String
-    private let session: URLSession
+    private let transport: TrialPaidTransport
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     /// 输出恒定三个字段，几十个 token。给 5 秒足够了——超过就说明链路有问题，
     /// 答案已经没有价值。绝不能沿用解析器那个 60 秒（那是为流式长生成设的）。
@@ -128,9 +128,9 @@ final class DeepSeekReceiptCategoryClassifier: ReceiptCategoryClassifying, @unch
     {"category":"<7 选 1>","confidence":<0-1>,"evidence":"<输入里原样出现的商家名或决定性商品名，≤24 字符>"}
     """
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession? = nil) {
         self.apiKey = apiKey
-        self.session = session
+        self.transport = TrialPaidTransport(session: session)
     }
 
     func makeRequest(receipt: ParsedReceipt) throws -> URLRequest {
@@ -185,7 +185,7 @@ final class DeepSeekReceiptCategoryClassifier: ReceiptCategoryClassifying, @unch
 
     func classify(receipt: ParsedReceipt) async throws -> ReceiptCategoryVerdict? {
         let request = try makeRequest(receipt: receipt)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await transport.data(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw DeepSeekReceiptParserError.invalidStatusCode(httpResponse.statusCode)
         }

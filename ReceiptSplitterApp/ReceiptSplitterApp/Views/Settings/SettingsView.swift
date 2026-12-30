@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 import ReceiptSplitterCore
 import UniformTypeIdentifiers
@@ -6,8 +5,6 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @State var viewModel: SettingsViewModel
     let ledgerViewModel: LedgerViewModel?
-    @State private var saveFeedback: SaveFeedback?
-    @State private var saveFeedbackDismissTask: Task<Void, Never>?
     @State private var saveSuccessCount = 0
     @State private var editingPerson: Person?
     @State private var showAddPerson = false
@@ -19,15 +16,6 @@ struct SettingsView: View {
     @State private var budgetTexts: [String: String] = [:]
     @State private var showPantryProfiles = false
     @State private var showRecurringBills = false
-#if DEBUG
-    @State private var visionComparisonPhoto: PhotosPickerItem?
-#endif
-    @FocusState private var apiKeyFieldFocused: Bool
-
-    private struct SaveFeedback: Equatable {
-        let text: String
-        let isSuccess: Bool
-    }
 
     init(viewModel: SettingsViewModel = SettingsViewModel(), ledgerViewModel: LedgerViewModel? = nil) {
         _viewModel = State(initialValue: viewModel)
@@ -40,15 +28,16 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // 英雄面板自带水平内缩，抵掉外层的 24pt。
                     HeroPanel {
-                        HeroPanelTitle(title: "设置", subtitle: "解析服务、偏好和成员管理")
+                        HeroPanelTitle(title: "分账试用", subtitle: "设置与成员管理")
                     }
                     .padding(.horizontal, -24)
                     .cardEntrance(0)
 
-                    apiSection.cardEntrance(1)
-#if DEBUG
-                    visionDiagnosticSection.cardEntrance(2)
-#endif
+                    Text("只用假账练习。配对时，请按独立的试用电脑端上的提示操作。")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .cardEntrance(1)
                     preferencesSection.cardEntrance(2)
                     budgetSection.cardEntrance(3)
                     membersSection.cardEntrance(4)
@@ -100,261 +89,15 @@ struct SettingsView: View {
                 Button("覆盖导入", role: .destructive) { confirmImport() }
                 Button("取消", role: .cancel) { pendingImportSnapshot = nil }
             } message: {
-                Text("导入会用备份内容覆盖当前全部账本数据，且无法撤销。")
+                Text("请确认是试用假账。导入会覆盖当前账本，无法撤销。")
             }
             .alert("操作失败", isPresented: backupErrorBinding) {
                 Button("好", role: .cancel) { backupErrorMessage = nil }
             } message: {
                 Text(backupErrorMessage ?? "请稍后再试")
             }
-#if DEBUG
-            .sheet(item: visionComparisonBinding) { result in
-                visionComparisonSheet(result)
-            }
-#endif
         }
     }
-
-    // MARK: - DeepSeek
-
-
-    private var apiSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 无障碍字号下把状态徽章挪到下一行：并排时标题只剩三四个字的宽度，
-            // "DeepSeek" 会被硬拆成 "Dee / pSeek / k"，徽章自己也竖成一列。
-            AdaptiveHStack(spacing: 10, alignment: .center) {
-                HStack(spacing: 10) {
-                    sectionIcon("sparkles", tint: Color(hex: AppTheme.alexHex))
-                    Text("DeepSeek 解析")
-                        .font(.title3.weight(.bold))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                apiKeyStatusChip
-            }
-
-            Text("API Key 只保存在本机 Keychain，用于把小票照片整理成结构化账单。")
-                .font(.footnote)
-                .foregroundStyle(AppTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            SecureField("粘贴 API Key（sk- 开头）", text: $viewModel.apiKey)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.subheadline.monospaced())
-                .focused($apiKeyFieldFocused)
-                .padding(14)
-                .background(AppTheme.surfaceTint)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-                        .stroke(apiKeyFieldFocused ? AppTheme.primary.opacity(0.6) : AppTheme.line, lineWidth: 1)
-                }
-
-            HStack(spacing: 10) {
-                Button {
-                    saveAPIKey()
-                } label: {
-                    Label("保存", systemImage: "checkmark")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(AppTheme.primary)
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    apiKeyFieldFocused = false
-                    Task { await viewModel.testConnection() }
-                } label: {
-                    HStack(spacing: 7) {
-                        if viewModel.connectionTestState == .testing {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(AppTheme.primary)
-                            Text("测试中…")
-                        } else {
-                            Image(systemName: "antenna.radiowaves.left.and.right")
-                            Text("测试连接")
-                        }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.primary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(AppTheme.chipTint)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(viewModel.connectionTestState == .testing)
-            }
-
-            feedbackRows
-        }
-        .appCard(cornerRadius: Radius.card, padding: 20)
-    }
-
-    private var apiKeyStatusChip: some View {
-        let isConfigured = !viewModel.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return Text(isConfigured ? "已配置" : "未配置")
-            .font(.fieldLabel)
-            .foregroundStyle(isConfigured ? AppTheme.primary : AppTheme.muted)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(isConfigured ? AppTheme.chipTint : AppTheme.surfaceTint)
-            .clipShape(Capsule())
-    }
-
-    @ViewBuilder
-    private var feedbackRows: some View {
-        if let saveFeedback {
-            Label(saveFeedback.text, systemImage: saveFeedback.isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(saveFeedback.isSuccess ? AppTheme.primary : AppTheme.negative)
-                .transition(.opacity)
-        }
-
-        switch viewModel.connectionTestState {
-        case .idle, .testing:
-            EmptyView()
-        case let .success(latencySeconds):
-            Label(String(format: "连接正常，往返 %.1f 秒", latencySeconds), systemImage: "checkmark.circle.fill")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(AppTheme.primary)
-        case let .failure(message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(AppTheme.negative)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func saveAPIKey() {
-        apiKeyFieldFocused = false
-        let feedback: SaveFeedback
-        do {
-            try viewModel.saveAPIKey()
-            feedback = SaveFeedback(text: "已保存到本机 Keychain", isSuccess: true)
-            saveSuccessCount += 1
-        } catch {
-            feedback = SaveFeedback(text: "保存失败，请重试", isSuccess: false)
-        }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            saveFeedback = feedback
-        }
-        saveFeedbackDismissTask?.cancel()
-        saveFeedbackDismissTask = Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.3)) {
-                saveFeedback = nil
-            }
-        }
-    }
-
-#if DEBUG
-    // MARK: - 开发对照
-
-    private var visionDiagnosticSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                sectionIcon("eye", tint: Color(hex: AppTheme.warmHex))
-                Text("开发工具：视觉解析对照")
-                    .font(.title3.weight(.bold))
-            }
-
-            Text("选同一张小票，先跑纯 OCR 文本解析，再让视觉模型根据照片纠正，两份 JSON 会并排显示。")
-                .font(.footnote)
-                .foregroundStyle(AppTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            PhotosPicker(selection: $visionComparisonPhoto, matching: .images) {
-                HStack(spacing: 8) {
-                    if viewModel.isRunningVisionComparison {
-                        ProgressView().controlSize(.small)
-                        Text("正在跑两路解析…")
-                    } else {
-                        Image(systemName: "photo.badge.magnifyingglass")
-                        Text("选照片开始对照")
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(AppTheme.chipTint)
-                .clipShape(Capsule())
-            }
-            .disabled(viewModel.isRunningVisionComparison)
-            .onChange(of: visionComparisonPhoto) { _, item in
-                guard let item else { return }
-                Task {
-                    defer { visionComparisonPhoto = nil }
-                    guard let data = try? await item.loadTransferable(type: Data.self) else {
-                        viewModel.reportVisionComparisonPhotoLoadFailure()
-                        return
-                    }
-                    await viewModel.runVisionComparison(imageData: data)
-                }
-            }
-
-            if let error = viewModel.visionComparisonError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.negative)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .appCard(cornerRadius: Radius.card, padding: 20)
-    }
-
-    private var visionComparisonBinding: Binding<ReceiptVisionComparisonResult?> {
-        Binding(
-            get: { viewModel.visionComparisonResult },
-            set: { value in
-                if value == nil { viewModel.clearVisionComparison() }
-            }
-        )
-    }
-
-    private func visionComparisonSheet(_ result: ReceiptVisionComparisonResult) -> some View {
-        NavigationStack {
-            ScrollView([.horizontal, .vertical]) {
-                HStack(alignment: .top, spacing: 16) {
-                    diagnosticJSONColumn(title: "纯文本解析", json: result.textOnlyJSON)
-                    diagnosticJSONColumn(
-                        title: "视觉纠正",
-                        json: result.visionJSON ?? "调用失败，已保留纯文本结果。\n\(result.visionFailure ?? "未知错误")"
-                    )
-                }
-                .padding(20)
-            }
-            .navigationTitle("视觉解析对照")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { viewModel.clearVisionComparison() }
-                }
-            }
-        }
-    }
-
-    private func diagnosticJSONColumn(title: String, json: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.headline)
-            Text(json)
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .frame(width: 320, alignment: .topLeading)
-        .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
-    }
-#endif
 
     // MARK: - 偏好
 
@@ -651,7 +394,7 @@ struct SettingsView: View {
                         .font(.title3.weight(.bold))
                 }
 
-                Text("把整本账导出为 JSON 文件，可存到「文件」或隔空投送。没有 iCloud，建议定期手动备份；导入会用备份覆盖当前账本。")
+                Text("可以导出试用账本。只导入假账备份，导入会覆盖当前账本。")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -750,7 +493,13 @@ struct SettingsView: View {
 
     private func confirmImport() {
         guard let snapshot = pendingImportSnapshot else { return }
-        ledgerViewModel?.replaceLedger(with: snapshot)
+        var saved = false
+        ledgerViewModel?.replaceLedger(with: snapshot) { saved = true }
+        guard saved else {
+            backupFeedback = nil
+            backupErrorMessage = "未能确认账本有变更，请重新打开账本核对。"
+            return
+        }
         pendingImportSnapshot = nil
         withAnimation(.easeInOut(duration: 0.2)) {
             backupFeedback = "已从备份恢复账本"
@@ -762,7 +511,7 @@ struct SettingsView: View {
 
     private var aboutFooter: some View {
         VStack(spacing: 6) {
-            Text("账本数据仅保存在本机 · 不使用 iCloud")
+            Text("配对后，试用账本会同步到试用电脑端")
                 .font(.caption)
                 .foregroundStyle(AppTheme.muted)
             Text("版本 \(Self.appVersionText)")

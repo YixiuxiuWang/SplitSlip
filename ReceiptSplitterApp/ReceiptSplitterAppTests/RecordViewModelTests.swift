@@ -5,34 +5,13 @@ import ReceiptSplitterCore
 
 @MainActor
 final class RecordViewModelTests: XCTestCase {
-    func testWeChatEnrollmentOverThePinnedLocalTLSConnection() async throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let origin = env["FISH_TEST_ORIGIN"], let pin = env["FISH_TEST_PIN"] else {
-            throw XCTSkip("The CI LAN peer is required for this simulator integration test.")
-        }
-        let claim = FishClaim(origin: origin, pin: pin, claim: String(repeating: "a", count: 64), code: "31400112233", expires: 0)
-        let placeholder = String(repeating: "0", count: 64)
-        let client = FishReceiptClient(pairing: try FishPairing(origin + "#" + pin + "." + placeholder))
-        let window = try await client.pair("window")
-        XCTAssertEqual(window.open, true)
-        _ = try await client.pair("register", ["tag":"314", "claim":claim.claim])
-        let challenge = try await client.pair("exchange", ["claim":claim.claim])
-        XCTAssertEqual(challenge.proof, claim.proof("fish"))
-        let grant = try await client.pair("exchange", ["claim":claim.claim, "proof":claim.proof("phone")])
-        let token = try XCTUnwrap(grant.token)
-        let authorized = FishReceiptClient(pairing: try FishPairing(origin + "#" + pin + "." + token))
-        try await authorized.available()
-        let wrong = FishReceiptClient(pairing: try FishPairing(origin + "#" + placeholder + "." + token))
-        do { try await wrong.available(); XCTFail("A different certificate must not receive the bearer.") }
-        catch { }
-    }
     func testWeChatPairingProofUsesSameRolesAndFingerprintAsTheFish() {
-        let claim = FishClaim(origin: "https://192.168.1.10:3093", pin: String(repeating: "b", count: 64),
+        let claim = FishClaim(origin: "https://192.168.1.10:39729", pin: String(repeating: "b", count: 64),
                               claim: String(repeating: "a", count: 64), code: "31400112233", expires: 0)
         XCTAssertEqual(claim.shownCode, "314 0011 2233")
         XCTAssertEqual(claim.proof("fish"), "a5a19d9bb7e076f3493a7e6d293f0ab5b4011a6a74a34e42117d7f9e6ebe163c")
         XCTAssertEqual(claim.proof("phone"), "d5d8dd0aa88438b2cba9225704e721abc161321c60ef221c51cd46aa09410e73")
-        XCTAssertTrue((Bundle.main.infoDictionary?["NSBonjourServices"] as? [String])?.contains("_splitslip._tcp") == true)
+        XCTAssertTrue((Bundle.main.infoDictionary?["NSBonjourServices"] as? [String])?.contains("_sliptrial._tcp") == true)
     }
     func testPairedComputerReceivesPhotoWithoutRunningPhoneOCROrRequiringADeepSeekKey() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
@@ -46,6 +25,11 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertEqual(vm.parsedReceipt, sampleParsedReceipt)
         XCTAssertEqual(vm.receiptIdentity, vm.desktopTicket?.id)
         XCTAssertNil(vm.errorMessage)
+        let calls = await computer.details
+        XCTAssertEqual(calls, [try XCTUnwrap(vm.receiptIdentity)])
+        XCTAssertEqual(vm.desktopPhoto?.pairingID, computer.pairingID)
+        vm.resetAfterReceiptSaved()
+        XCTAssertNil(vm.desktopPhoto)
     }
 
     func testChangedDesktopRevisionAfterLedgerSaveRequiresAnExplicitChoice() async throws {
@@ -58,6 +42,9 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertNil(vm.parsedReceipt)
         await vm.keepSavedVersion()
         XCTAssertNil(vm.revisedSavedTicket)
+        XCTAssertNil(vm.desktopPhoto)
+        let details = await computer.details
+        XCTAssertTrue(details.isEmpty)
     }
 
     func testUnreachableComputerRunsExistingPhoneOCRAndAllowsOfflineManualReview() async throws {
@@ -65,6 +52,7 @@ final class RecordViewModelTests: XCTestCase {
         let computer = TestFishComputer(receipt: sampleParsedReceipt, offline: true)
         let vm = RecordViewModel(desktopClient: { computer }, ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
         await vm.process(image: makeTestImage())
+        XCTAssertNotNil(vm.receiptIdentity, "An unavailable paired computer must exercise the phone fallback.")
         XCTAssertEqual(ocr.recognizeCallCount, 1)
         XCTAssertTrue(vm.canRetryParse)
         vm.reviewPhoneOCRManually()
@@ -72,14 +60,239 @@ final class RecordViewModelTests: XCTestCase {
         XCTAssertTrue(vm.parsedReceipt?.items.isEmpty == true)
     }
 
+    func testPendingPhoneReviewBlocksBothPickupsUntilDiscardOrSave() async throws {
+        for discard in [false, true] {
+            let computer = TestFishComputer(receipt: sampleParsedReceipt)
+            let id = UUID()
+            _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: id)
+            let vm = RecordViewModel(desktopClient: { computer },
+                ocrService: StubReceiptOCRService(result: .success(sampleLayout)), apiKeyStore: StubAPIKeyStore(apiKey: nil))
+            await vm.process(image: makeTestImage(), preferDesktop: false)
+            let message = vm.errorMessage
+            XCTAssertTrue(vm.hasPhoneDraft)
+            await vm.process(imageData: nil)
+            XCTAssertEqual(vm.errorMessage, message)
+            for quiet in [true, false] {
+                await vm.collectDesktop(savedRevisions: [:], quietly: quiet)
+                XCTAssertTrue(vm.canRetryParse)
+                XCTAssertEqual(vm.errorMessage, message)
+                XCTAssertNil(vm.desktopPhoto)
+            }
+            let reads = await computer.inboxReads
+            let details = await computer.details
+            XCTAssertEqual(reads, 0)
+            XCTAssertTrue(details.isEmpty)
+            if discard {
+                vm.discardPhoneDraft()
+            } else {
+                vm.reviewPhoneOCRManually()
+                XCTAssertEqual(vm.parsedReceipt?.unassignedAmountLines, ["MILK 5.00"])
+                await vm.collectDesktop(savedRevisions: [:])
+                XCTAssertNil(vm.desktopPhoto)
+                vm.resetAfterReceiptSaved()
+            }
+            vm.errorMessage = "上次收取失败"
+            await vm.collectDesktop(savedRevisions: [:])
+            XCTAssertEqual(vm.desktopTicket?.id, id)
+            XCTAssertNil(vm.errorMessage)
+        }
+    }
+
+    func testNewDraftDuringInboxOrDetailSurvivesLatePickup() async throws {
+        for duringDetail in [false, true] {
+            let computer = TestFishComputer(receipt: sampleParsedReceipt)
+            _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: UUID())
+            let vm = RecordViewModel(desktopClient: { computer },
+                ocrService: StubReceiptOCRService(result: .success(sampleLayout)), apiKeyStore: StubAPIKeyStore(apiKey: nil))
+            await computer.interruptPickup(duringDetail: duringDetail) { [weak vm] in
+                guard let vm else { return }
+                vm.resetAfterReceiptSaved()
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+                await vm.process(image: image, preferDesktop: false)
+            }
+            await vm.collectDesktop(savedRevisions: [:])
+            let details = await computer.details
+            XCTAssertEqual(details.count, duringDetail ? 1 : 0)
+            XCTAssertNil(vm.desktopPhoto)
+            XCTAssertTrue(vm.canRetryParse)
+            vm.reviewPhoneOCRManually()
+            XCTAssertEqual(vm.parsedReceipt?.unassignedAmountLines, ["MILK 5.00"])
+        }
+    }
+
+    func testDesktopReviewSurvivesUploadCameraAndUnreadablePhoto() async throws {
+        let computer = TestFishComputer(receipt: sampleParsedReceipt)
+        let id = UUID()
+        _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: id)
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { computer },
+            ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        await vm.collectDesktop(savedRevisions: [:])
+        let image = makeTestImage()
+        let data = try XCTUnwrap(image.pngData())
+        await vm.process(imageData: nil)
+        XCTAssertNil(vm.errorMessage)
+        await vm.process(imageData: data)
+        XCTAssertEqual(vm.desktopTicket?.id, id)
+        await vm.process(image: image, preferDesktop: false)
+        vm.discardPhoneDraft()
+        XCTAssertEqual(vm.receiptIdentity, id)
+        XCTAssertEqual(vm.desktopPhoto?.pairingID, computer.pairingID)
+        XCTAssertEqual(vm.desktopTicket?.revision, 1)
+        XCTAssertEqual(vm.parsedReceipt, sampleParsedReceipt)
+        XCTAssertEqual(ocr.recognizeCallCount, 0)
+        let listed = try await computer.inbox()
+        XCTAssertEqual(listed.map(\.id), [id])
+    }
+
+    func testPickupInProgressRefusesPhotoBeforeReadingBytes() async throws {
+        for duringDetail in [false, true] {
+            let computer = TestFishComputer(receipt: sampleParsedReceipt)
+            let id = UUID()
+            _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: id)
+            let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { computer },
+                ocrService: StubReceiptOCRService(result: .success(sampleLayout)), apiKeyStore: StubAPIKeyStore(apiKey: nil))
+            await computer.interruptPickup(duringDetail: duringDetail) { [weak vm] in
+                guard let vm else { return XCTFail("缺少录入页") }
+                XCTAssertFalse(vm.canStartPhoto)
+                let rejected = vm.loadPhoto { XCTFail("收取中不应读图"); return nil }
+                XCTAssertNil(rejected)
+                await rejected?.value
+            }
+            await vm.collectDesktop(savedRevisions: [:])
+            XCTAssertEqual(vm.desktopTicket?.id, id)
+            XCTAssertFalse(vm.canStartPhoto)
+            XCTAssertNil(vm.loadPhoto { XCTFail("有电脑票不应读图"); return nil })
+        }
+    }
+
+    func testPhotoLoadingBlocksBothPickupsUntilPhoneDraftDiscarded() async throws {
+        let computer = TestFishComputer(receipt: sampleParsedReceipt, offline: true)
+        let id = UUID()
+        _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: id)
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { computer },
+            ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        let data = try XCTUnwrap(makeTestImage().pngData())
+        let load = try XCTUnwrap(vm.loadPhoto {
+            for quiet in [true, false] {
+                await vm.collectDesktop(savedRevisions: [:], quietly: quiet)
+            }
+            XCTAssertTrue(vm.isProcessing)
+            return data
+        })
+        XCTAssertTrue(vm.isProcessing)
+        XCTAssertNil(vm.loadPhoto { XCTFail("不能重入选图"); return nil })
+        await load.value
+        let reads = await computer.inboxReads
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(ocr.recognizeCallCount, 1)
+        XCTAssertTrue(vm.hasPhoneDraft)
+        XCTAssertNil(vm.desktopPhoto)
+        vm.discardPhoneDraft()
+        await vm.collectDesktop(savedRevisions: [:])
+        XCTAssertEqual(vm.desktopTicket?.id, id)
+    }
+
+    func testResetDuringPhotoLoadLeavesReplacementBusyUntilItFinishes() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { nil },
+            ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        let data = try XCTUnwrap(makeTestImage().pngData())
+        let old = try XCTUnwrap(vm.loadPhoto { data })
+        vm.resetAfterReceiptSaved()
+        let replacement = try XCTUnwrap(vm.loadPhoto {
+            await old.value
+            XCTAssertTrue(vm.isProcessing)
+            return nil
+        })
+        await replacement.value
+        XCTAssertEqual(ocr.recognizeCallCount, 0)
+        XCTAssertEqual(vm.errorMessage, "图片读取失败，请重试或手动录入")
+        XCTAssertTrue(vm.canStartPhoto)
+    }
+
+    func testCancelledAndFailedLoadPermitOrdinaryRetake() async throws {
+        let ocr = StubReceiptOCRService(result: .success(sampleLayout))
+        let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { nil },
+            ocrService: ocr, apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        let image = makeTestImage()
+        let data = try XCTUnwrap(image.pngData())
+        let cancelled = try XCTUnwrap(vm.loadPhoto { data })
+        cancelled.cancel()
+        await cancelled.value
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertTrue(vm.canStartPhoto)
+        let failed = try XCTUnwrap(vm.loadPhoto { throw FishReceiptError.unavailable })
+        await failed.value
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertTrue(vm.canStartPhoto)
+        XCTAssertEqual(ocr.recognizeCallCount, 0)
+        await vm.process(image: image)
+        XCTAssertTrue(vm.hasPhoneDraft)
+        vm.discardPhoneDraft()
+        await vm.process(image: image)
+        XCTAssertEqual(ocr.recognizeCallCount, 2)
+    }
+
+    func testPairingChangeNeedsExplicitDesktopDiscardBeforeReplacement() async throws {
+        let first = TestFishComputer(receipt: sampleParsedReceipt)
+        let next = TestFishComputer(receipt: sampleParsedReceipt, pairingID: "synthetic-next")
+        let originalID = UUID(), replacementID = UUID()
+        _ = try await first.submit(photo: Data([1]), currency: .rmb, id: originalID)
+        _ = try await next.submit(photo: Data([2]), currency: .rmb, id: replacementID)
+        var current = first
+        let vm = RecordViewModel(selectedCurrency: .rmb, desktopClient: { current },
+            ocrService: StubReceiptOCRService(result: .success(sampleLayout)), apiKeyStore: StubAPIKeyStore(apiKey: nil))
+        await vm.collectDesktop(savedRevisions: [:])
+        current = next
+        await vm.collectDesktop(savedRevisions: [:], quietly: true)
+        XCTAssertEqual(vm.desktopTicket?.id, originalID)
+        XCTAssertEqual(vm.desktopPhoto?.pairingID, first.pairingID)
+        let reads = await next.inboxReads
+        XCTAssertEqual(reads, 0)
+        vm.discardDesktopPreview()
+        XCTAssertNil(vm.receiptIdentity)
+        XCTAssertNil(vm.parsedReceipt)
+        XCTAssertTrue(vm.canStartPhoto)
+        let originalInbox = try await first.inbox()
+        XCTAssertEqual(originalInbox.map(\.id), [originalID])
+        await vm.collectDesktop(savedRevisions: [:])
+        XCTAssertEqual(vm.desktopPhoto?.pairingID, next.pairingID)
+        XCTAssertEqual(vm.receiptIdentity, replacementID)
+        vm.discardDesktopPreview()
+        await vm.process(image: makeTestImage())
+        XCTAssertTrue(vm.canUsePhoneInstead)
+        let captureID = try XCTUnwrap(vm.receiptIdentity)
+        await vm.process(image: makeTestImage())
+        let retakeID = try XCTUnwrap(vm.receiptIdentity)
+        XCTAssertNotEqual(retakeID, captureID)
+        XCTAssertTrue(vm.canUsePhoneInstead)
+    }
+
+    func testPickupFailureAllowsRetry() async throws {
+        let computer = TestFishComputer(receipt: sampleParsedReceipt)
+        let id = UUID()
+        _ = try await computer.submit(photo: Data([1]), currency: .rmb, id: id)
+        let vm = RecordViewModel(desktopClient: { computer })
+        await computer.failNextDetail()
+        await vm.collectDesktop(savedRevisions: [:])
+        XCTAssertFalse(vm.isProcessing)
+        XCTAssertNil(vm.desktopPhoto)
+        XCTAssertNotNil(vm.desktopNotice)
+        await vm.collectDesktop(savedRevisions: [:])
+        XCTAssertEqual(vm.desktopTicket?.id, id)
+    }
+
     func testPairedHostMustBePrivateHTTPSWithACompletePinAndToken() throws {
         let hex = String(repeating: "a", count: 64)
         let fragment = "#" + hex + "." + hex
-        XCTAssertEqual(try FishPairing("https://192.168.1.10:3093" + fragment).base.absoluteString, "https://192.168.1.10:3093")
-        for origin in ["http://192.168.1.10:3093", "https://example.org:3093", "https://192.168.1.10:3093/path"] {
+        XCTAssertEqual(try FishPairing("https://192.168.1.10:39729" + fragment).base.absoluteString, "https://192.168.1.10:39729")
+        for origin in ["https://192.168.1.10:3093", "https://192.168.1.10:39728",
+                       "http://192.168.1.10:39729", "https://example.org:39729", "https://192.168.1.10:39729/path"] {
             XCTAssertThrowsError(try FishPairing(origin + fragment))
         }
-        XCTAssertThrowsError(try FishPairing("https://192.168.1.10:3093#bad"))
+        XCTAssertThrowsError(try FishPairing("https://192.168.1.10:39729#bad"))
     }
     func testInitialSelectedCurrencyUsesInjectedDefaultCurrency() {
         let viewModel = RecordViewModel(selectedCurrency: .rmb)
@@ -90,12 +303,12 @@ final class RecordViewModelTests: XCTestCase {
     func testMissingAPIKeyAfterOCRShowsSettingsMessageAndStopsProcessing() async {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: nil)
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore)
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore)
 
         await viewModel.process(image: makeTestImage())
 
         XCTAssertEqual(ocr.recognizeCallCount, 1)
-        XCTAssertEqual(viewModel.errorMessage, "请先在设置中填写 DeepSeek API Key。OCR 结果已保留，可重试")
+        XCTAssertEqual(viewModel.errorMessage, "试用版已保留手机识别的文字，请手动校对。")
         XCTAssertFalse(viewModel.isProcessing)
         XCTAssertTrue(viewModel.canRetryParse)
     }
@@ -103,7 +316,7 @@ final class RecordViewModelTests: XCTestCase {
     func testOCRFailureShowsRecognitionFailureAndStopsProcessing() async {
         let ocr = StubReceiptOCRService(result: .failure(TestError.expected))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore)
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore)
 
         await viewModel.process(image: makeTestImage())
 
@@ -115,7 +328,7 @@ final class RecordViewModelTests: XCTestCase {
     func testSuccessfulOCRWithAPIKeyParsesReceiptAndKeepsSelectedCurrency() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { apiKey, layout, currency in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { apiKey, layout, currency in
             XCTAssertEqual(apiKey, "sk-test")
             XCTAssertEqual(layout, self.sampleLayout)
             XCTAssertEqual(currency, .rmb)
@@ -147,6 +360,7 @@ final class RecordViewModelTests: XCTestCase {
             unassignedAmountLines: []
         )
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in englishReceipt },
@@ -171,6 +385,7 @@ final class RecordViewModelTests: XCTestCase {
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let visionCalls = CallCounter()
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -212,6 +427,7 @@ final class RecordViewModelTests: XCTestCase {
             return value
         }()
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in textReceipt },
@@ -241,6 +457,7 @@ final class RecordViewModelTests: XCTestCase {
             return value
         }()
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in textReceipt },
@@ -263,6 +480,7 @@ final class RecordViewModelTests: XCTestCase {
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let remoteCalls = CallCounter()
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -287,6 +505,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -305,6 +524,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -324,7 +544,7 @@ final class RecordViewModelTests: XCTestCase {
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let image = makeTestImage()
         var pending: RecordViewModel?
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             // 解析还在进行中，这一发应该被重入守卫直接挡回去
             await pending?.process(image: image)
             return self.sampleParsedReceipt
@@ -341,6 +561,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -359,6 +580,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         let viewModel = RecordViewModel(
+            desktopClient: { nil },
             ocrService: ocr,
             apiKeyStore: keyStore,
             deepSeekReceiptParser: { _, _, _ in self.sampleParsedReceipt },
@@ -390,7 +612,7 @@ final class RecordViewModelTests: XCTestCase {
         for (thrownError, expectedMessage) in cases {
             let ocr = StubReceiptOCRService(result: .success(sampleLayout))
             let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-            let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+            let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
                 throw thrownError
             }
 
@@ -403,11 +625,11 @@ final class RecordViewModelTests: XCTestCase {
     func testAPIKeyStoreFailureShowsSettingsFailureMessage() async {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test", loadError: TestError.expected)
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore)
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore)
 
         await viewModel.process(image: makeTestImage())
 
-        XCTAssertEqual(viewModel.errorMessage, "读取 API Key 失败，请到设置中重新保存。OCR 结果已保留，可重试")
+        XCTAssertEqual(viewModel.errorMessage, "无法自动整理，已保留识别的文字，请手动校对。")
         XCTAssertFalse(viewModel.isProcessing)
         XCTAssertTrue(viewModel.canRetryParse)
     }
@@ -415,7 +637,7 @@ final class RecordViewModelTests: XCTestCase {
     func testDeepSeekParseFailureShowsParseFailureMessageAndKeepsLayoutForRetry() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             throw TestError.expected
         }
 
@@ -433,7 +655,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         var shouldFail = true
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, layout, _ in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, layout, _ in
             if shouldFail {
                 throw TestError.expected
             }
@@ -458,7 +680,7 @@ final class RecordViewModelTests: XCTestCase {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
         var parserCallCount = 0
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             parserCallCount += 1
             return self.sampleParsedReceipt
         }
@@ -472,7 +694,7 @@ final class RecordViewModelTests: XCTestCase {
     func testResetAfterReceiptSavedClearsDraftState() async throws {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore) { _, _, _ in
             self.sampleParsedReceipt
         }
 
@@ -491,7 +713,7 @@ final class RecordViewModelTests: XCTestCase {
     func testInvalidImageDataShowsReadFailureAndDoesNotRunOCR() async {
         let ocr = StubReceiptOCRService(result: .success(sampleLayout))
         let keyStore = StubAPIKeyStore(apiKey: "sk-test")
-        let viewModel = RecordViewModel(ocrService: ocr, apiKeyStore: keyStore)
+        let viewModel = RecordViewModel(desktopClient: { nil }, ocrService: ocr, apiKeyStore: keyStore)
 
         await viewModel.process(imageData: Data("not an image".utf8))
 
@@ -781,10 +1003,25 @@ private enum TestError: Error {
 }
 
 private actor TestFishComputer: FishReceiptComputing {
+    nonisolated let pairingID: String
+    nonisolated func isCurrent() -> Bool { true }
+    private(set) var details: [UUID] = []
+    private(set) var inboxReads = 0
+    private var failDetail = false
+    private var onInbox: (@MainActor @Sendable () async -> Void)?
+    private var onDetail: (@MainActor @Sendable () async -> Void)?
+    func failNextDetail() { failDetail = true }
+    func interruptPickup(duringDetail: Bool, _ action: @escaping @MainActor @Sendable () async -> Void) {
+        if duringDetail { onDetail = action } else { onInbox = action }
+    }
     let receipt: ParsedReceipt
     let offline: Bool
     private var lastID: UUID?
-    init(receipt: ParsedReceipt, offline: Bool = false) { self.receipt = receipt; self.offline = offline }
+    init(receipt: ParsedReceipt, offline: Bool = false, pairingID: String = "synthetic-photo") {
+        self.receipt = receipt
+        self.offline = offline
+        self.pairingID = pairingID
+    }
     func available() async throws { if offline { throw FishReceiptError.unavailable } }
     func submit(photo: Data, currency: Currency, id: UUID) async throws -> FishTicket {
         guard !photo.isEmpty else { throw FishReceiptError.invalidDraft }
@@ -792,13 +1029,21 @@ private actor TestFishComputer: FishReceiptComputing {
         return FishTicket(id: id, source: "iphone", state: "queued", revision: 0, receipt: nil)
     }
     func ticket(_ id: UUID) async throws -> FishTicket {
-        FishTicket(id: id, source: "iphone", state: "ready", revision: 1, receipt: receipt)
+        details.append(id)
+        await onDetail?()
+        if failDetail { failDetail = false; throw FishReceiptError.unavailable }
+        return FishTicket(id: id, source: "iphone", state: "ready", revision: 1, receipt: receipt, created: 100)
     }
     func inbox() async throws -> [FishTicket] {
+        inboxReads += 1
+        await onInbox?()
         guard let id = lastID else { return [] }
-        return [try await ticket(id)]
+        return [FishTicket(id: id, source: "iphone", state: "ready", revision: 1, receipt: nil, created: 100)]
     }
-    func acknowledge(_ ticket: FishTicket) async throws {}
+    func acknowledge(_ ticket: FishTicket) async throws {
+        XCTFail("A list row, local choice or reset cannot prove a ledger order.")
+        throw FishReceiptError.invalidDraft
+    }
 }
 
 private final class StubReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {

@@ -36,11 +36,17 @@ final class RecordViewModel {
     /// needs the original pixels; OCR geometry alone cannot recover a glyph.
     private var pendingReceiptImage: UIImage?
     private var desktopImage: UIImage?
-    private(set) var desktopTicket: FishTicket?
+    private(set) var desktopPhoto: FishPhotoReview?
+    var desktopTicket: FishTicket? { desktopPhoto?.ticket }
     private(set) var revisedSavedTicket: FishTicket?
     private(set) var receiptIdentity: UUID?
     private(set) var desktopNotice: String?
-    var canUsePhoneInstead: Bool { desktopImage != nil && !isProcessing && parsedReceipt == nil }
+    // Resetting the draft can let a new capture start before an old pickup returns.
+    private var draftID = UUID()
+    private var canReceivePhoto: Bool { pendingOCRLayout == nil && parsedReceipt == nil && desktopPhoto == nil }
+    var canStartPhoto: Bool { !isProcessing && canReceivePhoto }
+    var hasPhoneDraft: Bool { desktopPhoto == nil && !canReceivePhoto }
+    var canUsePhoneInstead: Bool { desktopImage != nil && canStartPhoto }
     private let desktopClient: () -> (any FishReceiptComputing)?
     /// Last recognized layout, kept alive past a successful parse so the review
     /// screen can export the raw OCR for debugging (pendingOCRLayout is cleared
@@ -69,35 +75,20 @@ final class RecordViewModel {
         desktopClient: @escaping () -> (any FishReceiptComputing)? = { FishReceiptClient.configured() },
         ocrService: ReceiptOCRServicing = MLKitReceiptOCRService(),
         apiKeyStore: APIKeyStoring = KeychainAPIKeyStore(),
-        deepSeekReceiptParser: @escaping DeepSeekReceiptParsing = { apiKey, layout, currency in
-            try await DeepSeekReceiptParser(apiKey: apiKey).parse(layout: layout, currency: currency)
+        // Trial builds never send OCR or a key to a paid service. Keep the
+        // injectable stages so the original offline parser tests still run.
+        deepSeekReceiptParser: @escaping DeepSeekReceiptParsing = { _, _, _ in throw FishReceiptError.unavailable },
+        deepSeekReceiptVisionCorrector: @escaping DeepSeekReceiptVisionCorrecting = { _, _, _, _, _ in
+            throw FishReceiptError.unavailable
         },
-        deepSeekReceiptVisionCorrector: @escaping DeepSeekReceiptVisionCorrecting = { apiKey, layout, currency, receipt, jpegData in
-            try await DeepSeekReceiptParser(apiKey: apiKey).correctUsingVision(
-                layout: layout,
-                currency: currency,
-                previousReceipt: receipt,
-                jpegData: jpegData
-            )
-        },
-        receiptItemNamesTranslator: @escaping ReceiptItemNamesTranslating = { apiKey, receipt in
-            await ReceiptItemTranslationService(
-                translator: DeepSeekReceiptItemTranslator(apiKey: apiKey),
-                cache: UserDefaultsReceiptItemTranslationCache()
-            ).translatingItemNames(in: receipt)
-        },
+        receiptItemNamesTranslator: @escaping ReceiptItemNamesTranslating = { _, receipt in receipt },
         localCategoryResolver: @escaping ReceiptCategoryLocalResolving = { receipt, ocrTextLines in
             ReceiptCategoryResolver(
                 classifier: DeepSeekReceiptCategoryClassifier(apiKey: ""),
                 memory: UserDefaultsMerchantCategoryMemory()
             ).localCategory(for: receipt, ocrTextLines: ocrTextLines)
         },
-        remoteCategoryResolver: @escaping ReceiptCategoryRemoteResolving = { apiKey, receipt in
-            await ReceiptCategoryResolver(
-                classifier: DeepSeekReceiptCategoryClassifier(apiKey: apiKey),
-                memory: UserDefaultsMerchantCategoryMemory()
-            ).remoteCategory(for: receipt)
-        }
+        remoteCategoryResolver: @escaping ReceiptCategoryRemoteResolving = { _, _ in nil }
     ) {
         self.selectedCurrency = selectedCurrency
         self.desktopClient = desktopClient
@@ -113,7 +104,7 @@ final class RecordViewModel {
     func process(image: UIImage, preferDesktop: Bool = true) async {
         // 上一张还在识别时再拍一张，两条流程会交叉写同一批状态：A 的解析结果配上
         // B 的 OCR 版式，最后谁后写谁赢。直接挡住重入。
-        guard !isProcessing else { return }
+        guard canStartPhoto else { return }
         // Keeps the parse request alive for ~30s if the user briefly switches
         // away; without this iOS suspends the app and kills the connection.
         let backgroundKeeper = BackgroundTaskKeeper(name: "receipt-parse")
@@ -121,7 +112,7 @@ final class RecordViewModel {
         if preferDesktop { receiptIdentity = nil }
         desktopImage = nil
         desktopNotice = nil
-        desktopTicket = nil
+        revisedSavedTicket = nil
         processingStatusText = "正在识别小票文字…"
         processingStage = .ocr
         errorMessage = nil
@@ -137,7 +128,7 @@ final class RecordViewModel {
             backgroundKeeper.end()
         }
 
-        if preferDesktop, let client = desktopClient() {
+        if preferDesktop, let client = desktopClient(), client.isCurrent() {
             let id = UUID()
             receiptIdentity = id
             processingStatusText = "正在连接鱼的电脑…"
@@ -148,9 +139,16 @@ final class RecordViewModel {
                     throw FishReceiptError.invalidDraft
                 }
                 let ticket = try await client.submit(photo: data, currency: selectedCurrency, id: id)
+                guard !Task.isCancelled, client.isCurrent(), ticket.id == id, ticket.source == "iphone" else {
+                    desktopNotice = "配对或小票已变，请重新收取。"
+                    return
+                }
                 desktopImage = image
-                if ticket.state == "ready" { try acceptDesktop(ticket) }
-                else { desktopNotice = "鱼已收图，识别结果会发到你的微信。校对好后回到这里分账。" }
+                if ticket.state == "ready" {
+                    // Even a repeated submission needs a matching detail GET.
+                    do { try await acceptDesktop(ticket, client: client) }
+                    catch { desktopNotice = "小票还需核对，请重新收取。" }
+                } else { desktopNotice = "鱼已收图，校对好后回到这里分账。" }
                 return
             } catch {
                 if Task.isCancelled { return }
@@ -192,21 +190,33 @@ final class RecordViewModel {
         await parse(layout: layout, image: pendingReceiptImage)
     }
 
-    func resetAfterReceiptSaved(persistedRevisions: [UUID: Int] = [:]) {
-        if let ticket = desktopTicket, persistedRevisions[ticket.id] == ticket.revision, let client = desktopClient() {
-            Task { try? await client.acknowledge(ticket) }
-        }
-        desktopTicket = nil
+    func resetAfterReceiptSaved() {
+        draftID = UUID()
+        desktopPhoto = nil
+        revisedSavedTicket = nil
         desktopImage = nil
         receiptIdentity = nil
         desktopNotice = nil
         isProcessing = false
+        processingStatusText = nil
+        processingStage = nil
         parsedReceipt = nil
         errorMessage = nil
         pendingOCRLayout = nil
         pendingReceiptImage = nil
         lastOCRLayout = nil
         lastOCRDiagnostics = nil
+        captureAdvice = nil
+    }
+
+    func discardPhoneDraft() {
+        guard hasPhoneDraft, !isProcessing else { return }
+        resetAfterReceiptSaved()
+    }
+
+    func discardDesktopPreview() {
+        guard desktopPhoto != nil, !isProcessing else { return }
+        resetAfterReceiptSaved()
     }
 
     func reviewPhoneOCRManually() {
@@ -225,12 +235,36 @@ final class RecordViewModel {
         await process(image: image, preferDesktop: false)
     }
 
-    private func acceptDesktop(_ ticket: FishTicket) throws {
-        guard ticket.state == "ready", let receipt = ticket.receipt,
-              ParsedReceiptValidator.validate(receipt).isEmpty else { throw FishReceiptError.invalidDraft }
-        desktopTicket = ticket
+    private func acceptDesktop(_ listed: FishTicket, client: any FishReceiptComputing) async throws {
+        guard listed.isReadyPhoto, client.isCurrent() else { throw FishReceiptError.invalidDraft }
+        let draft = draftID
+        let ticket = try await client.ticket(listed.id)
+        try Task.checkCancellation()
+        guard draftID == draft, canReceivePhoto else { return }
+        guard client.isCurrent(), ticket.isReadyPhoto, ticket.id == listed.id,
+              ticket.revision == listed.revision, ticket.source == listed.source, ticket.created == listed.created,
+              let receipt = ticket.receipt, receipt.unassignedAmountLines.isEmpty,
+              !receipt.items.isEmpty, !receipt.merchantName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw FishReceiptError.invalidDraft }
+        // Unlike local OCR, a checked receipt must balance to the cent.
+        var remaining = receipt.totalMinor
+        let range = 0...LedgerBackup.maxFishInteger
+        guard [remaining, receipt.taxMinor, receipt.tipMinor, receipt.discountMinor].allSatisfy(range.contains)
+        else { throw FishReceiptError.invalidDraft }
+        remaining += receipt.discountMinor
+        for row in receipt.items {
+            guard row.quantity > 0, !row.name.isEmpty, range.contains(row.amountMinor),
+                  range.contains(row.taxMinor), range.contains(row.crvMinor), row.amountMinor <= remaining
+            else { throw FishReceiptError.invalidDraft }
+            remaining -= row.amountMinor
+        }
+        guard remaining == receipt.taxMinor + receipt.tipMinor else { throw FishReceiptError.invalidDraft }
+        _ = try FishDraft.day(receipt.dateISO8601, zone: .current)
+        desktopPhoto = FishPhotoReview(pairingID: client.pairingID, ticket: ticket)
         receiptIdentity = ticket.id
         desktopNotice = "电脑已完成校对。"
+        errorMessage = nil
+        captureAdvice = nil
         desktopImage = nil
         pendingOCRLayout = nil
         pendingReceiptImage = nil
@@ -239,42 +273,44 @@ final class RecordViewModel {
         parsedReceipt = receipt
     }
 
-    func collectDesktop(savedRevisions: [UUID: Int], quietly: Bool = false) async {
-        guard !isProcessing, parsedReceipt == nil, !quietly || pendingOCRLayout == nil else { return }
-        guard let client = desktopClient() else {
-            if !quietly { desktopNotice = "在微信对鱼说「配对手机」，然后在同一 Wi-Fi 打开 SplitSlip。" }
+    func collectDesktop(savedRevisions: [UUID: Int], retired: Set<UUID> = [], quietly: Bool = false) async {
+        guard !isProcessing, canReceivePhoto else { return }
+        guard let client = desktopClient(), client.isCurrent() else {
+            if !quietly { desktopNotice = "请按本地模拟端的提示配对。试用只用假账，请勿连接真实账号。" }
             return
         }
+        let draft = draftID
         isProcessing = true
-        defer { isProcessing = false }
+        defer { if draftID == draft { isProcessing = false } }
         do {
-            let ready = try await client.inbox()
-            revisedSavedTicket = nil
-            for ticket in ready {
-                guard let saved = savedRevisions[ticket.id] else { continue }
-                if saved == 0 || saved == ticket.revision {
-                    try await client.acknowledge(ticket)
-                } else if revisedSavedTicket == nil {
-                    revisedSavedTicket = ticket
-                }
+            let inbox = try await client.inbox()
+            try Task.checkCancellation()
+            guard draftID == draft, canReceivePhoto else { return }
+            guard client.isCurrent() else { throw FishReceiptError.invalidPairing }
+            let ready = inbox.filter { $0.isReadyPhoto && !retired.contains($0.id) }
+            guard Set(ready.map(\.id)).count == ready.count else { throw FishReceiptError.invalidDraft }
+            revisedSavedTicket = ready.first { ticket in
+                guard let saved = savedRevisions[ticket.id] else { return false }
+                return saved != ticket.revision
             }
             let pending = ready.filter { savedRevisions[$0.id] == nil }
             guard let next = pending.first(where: { $0.id == receiptIdentity }) ?? (quietly && desktopImage != nil ? nil : pending.first) else {
-                if revisedSavedTicket != nil { desktopNotice = "这张小票已入账，鱼后来又修改过。可以在微信对照。" }
+                if revisedSavedTicket != nil { desktopNotice = "这张小票已入账，电脑版本不同，请先核对。" }
                 else if !quietly { desktopNotice = "还没有校对完成的小票。" }
                 return
             }
-            try acceptDesktop(try await client.ticket(next.id))
-        } catch { if !quietly { desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。" } }
+            try await acceptDesktop(next, client: client)
+        } catch {
+            if !quietly, draftID == draft, canReceivePhoto {
+                desktopNotice = "未能取回电脑小票，可以稍后重试或用手机录入。"
+            }
+        }
     }
 
     func keepSavedVersion() async {
-        guard let ticket = revisedSavedTicket, let client = desktopClient() else { return }
-        do {
-            try await client.acknowledge(ticket)
-            revisedSavedTicket = nil
-            desktopNotice = "已保留手机账本里的版本。"
-        } catch { desktopNotice = "电脑版本可能又有更新，请重新收取。" }
+        guard revisedSavedTicket != nil else { return }
+        revisedSavedTicket = nil
+        desktopNotice = "已保留手机版本，未确认电脑上的另一版。"
     }
 
     private func parse(layout: OCRLayout, image: UIImage?) async {
@@ -282,12 +318,12 @@ final class RecordViewModel {
         do {
             apiKey = try apiKeyStore.loadAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         } catch {
-            errorMessage = "读取 API Key 失败，请到设置中重新保存。OCR 结果已保留，可重试"
+            errorMessage = "无法自动整理，已保留识别的文字，请手动校对。"
             return
         }
 
         guard !apiKey.isEmpty else {
-            errorMessage = "请先在设置中填写 DeepSeek API Key。OCR 结果已保留，可重试"
+            errorMessage = "试用版已保留手机识别的文字，请手动校对。"
             return
         }
 
@@ -396,10 +432,26 @@ final class RecordViewModel {
         }
     }
 
+    // Reserve synchronously in the picker callback, before loading bytes can suspend.
+    func loadPhoto(_ read: @escaping @MainActor () async throws -> Data?) -> Task<Void, Never>? {
+        guard canStartPhoto else { return nil }
+        let draft = draftID
+        isProcessing = true
+        processingStatusText = "正在读取小票图片…"
+        return Task {
+            let data = try? await read()
+            guard draftID == draft else { return }
+            isProcessing = false
+            processingStatusText = nil
+            guard !Task.isCancelled else { return }
+            await process(imageData: data)
+        }
+    }
+
     func process(imageData: Data?) async {
+        guard canStartPhoto else { return }
         guard let imageData, let image = UIImage(data: imageData) else {
             errorMessage = "图片读取失败，请重试或手动录入"
-            isProcessing = false
             return
         }
 

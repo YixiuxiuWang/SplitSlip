@@ -31,10 +31,55 @@ struct FishClaim: Codable {
 final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetServiceBrowserDelegate, @preconcurrency NetServiceDelegate {
     @Published private(set) var shownCode: String?
     @Published private(set) var pairedEpoch = 0
-    private let temporary = KeychainAPIKeyStore(service: "SplitSlip.Fish", account: "pending-wechat")
+    @Published private(set) var checkID = 0
+    @Published private(set) var running = false
+    var onExpiry: (@MainActor (String) -> Void)?
+    private var requested = false
+    private var resumeAfterCancellation = false
+    private var verifiedID: String?
+    private static let serviceType = "_sliptrial._tcp."
     private var browser: NetServiceBrowser?
     private var services: [NetService] = []
     private var endpoints: [String: String] = [:]
+
+    struct State: Sendable {
+        let current: @Sendable () throws -> FishPairing?
+        let save: @MainActor (String) throws -> Void
+        let loadPending: @MainActor () throws -> FishClaim?
+        let savePending: @MainActor (FishClaim?) throws -> Void
+        let now: @MainActor () -> Int64
+    }
+    private let state: State
+    private let send: FishReceiptClient.Send?
+    private let nextRound: (@MainActor (FishWeChatPairing) async -> [String: String]?)?
+
+    override init() {
+        let temporary = KeychainAPIKeyStore(service: KeychainAPIKeyStore.trialService, account: "pending-wechat")
+        state = State(current: { try FishPairing.current() }, save: { try FishPairing.store.saveAPIKey($0) },
+                      loadPending: {
+                          guard let text = try temporary.loadAPIKey(), let bytes = Data(base64Encoded: text) else { return nil }
+                          return try? JSONDecoder().decode(FishClaim.self, from: bytes)
+                      }, savePending: { claim in
+                          let text = try claim.map { try JSONEncoder().encode($0).base64EncodedString() }
+                          try temporary.saveAPIKey(text ?? "")
+                      }, now: { Int64(Date().timeIntervalSince1970 * 1000) })
+        send = nil
+        nextRound = nil
+        super.init()
+    }
+
+    init(state: State,
+         nextRound: @escaping @MainActor (FishWeChatPairing) async -> [String: String]? = { _ in nil },
+         send: @escaping FishReceiptClient.Send) {
+        self.state = state
+        self.send = send
+        self.nextRound = nextRound
+        super.init()
+    }
+
+    private func makeClient(_ pairing: FishPairing) -> FishReceiptClient {
+        FishReceiptClient(pairing: pairing, readPairing: state.current, send: send)
+    }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         services.append(service); service.delegate = self; service.resolve(withTimeout: 5)
@@ -43,7 +88,8 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         services.removeAll { $0 == service }
     }
     func netServiceDidResolveAddress(_ sender: NetService) {
-        guard let data = sender.txtRecordData() else { return }
+        guard sender.type == Self.serviceType, sender.port == FishPairing.port,
+              let data = sender.txtRecordData() else { return }
         let txt = NetService.dictionary(fromTXTRecord: data)
         guard let ip = txt["ip"].flatMap({ String(data: $0, encoding: .utf8) }),
               let pin = txt["pin"].flatMap({ String(data: $0, encoding: .utf8) }),
@@ -55,78 +101,148 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         guard browser == nil else { return }
         let finder = NetServiceBrowser()
         browser = finder; finder.delegate = self
-        finder.searchForServices(ofType: "_splitslip._tcp.", inDomain: "local.")
+        finder.searchForServices(ofType: Self.serviceType, inDomain: "local.")
     }
     private func stopBrowsing() {
         browser?.stop(); browser = nil
         for service in services { service.stop() }
         services.removeAll(); endpoints.removeAll()
     }
-    private func pending() -> FishClaim? {
-        guard let text = try? temporary.loadAPIKey(), let bytes = Data(base64Encoded: text),
-              let saved = try? JSONDecoder().decode(FishClaim.self, from: bytes),
-              saved.expires > Int64(Date().timeIntervalSince1970 * 1000) else { return nil }
+    private func pending() throws -> FishClaim? {
+        guard let saved = try state.loadPending(), saved.expires > state.now() else { return nil }
         return saved
     }
-    private func enroll(_ origin: String, pin: String) async throws {
-        let candidate = try FishPairing(origin + "#" + pin + "." + String(repeating: "0", count: 64))
-        let client = FishReceiptClient(pairing: candidate)
-        var request: FishClaim
-        if let saved = pending(), saved.origin == origin, saved.pin == pin {
-            request = saved
-        } else {
-            guard try await client.pair("window").open == true else { return }
-            request = .make(origin: origin, pin: pin)
-            let reply = try await client.pair("register", ["tag": String(request.code.prefix(3)), "claim": request.claim])
-            guard let until = reply.expires else { throw FishReceiptError.invalidPairing }
-            request.expires = until
+
+    private func anonymous(_ request: FishClaim) throws -> FishReceiptClient {
+        makeClient(try FishPairing(request.origin + "#" + request.pin + "." + String(repeating: "0", count: 64)))
+    }
+
+    private func selectClaim(_ candidates: [String: String]) async throws -> FishClaim? {
+        if let claim = try pending() { return claim }
+        shownCode = nil
+        for (origin, pin) in candidates {
             try Task.checkCancellation()
-            try temporary.saveAPIKey(try JSONEncoder().encode(request).base64EncodedString())
+            var request = FishClaim.make(origin: origin, pin: pin)
+            let fields = ["tag": String(request.code.prefix(3)), "claim": request.claim]
+            guard let reply = try? await anonymous(request).pair("register", fields),
+                  let until = reply.expires, until > state.now() else { continue }
+            try Task.checkCancellation()
+            guard try state.current() == nil, try pending() == nil else { return nil }
+            request.expires = until
+            try state.savePending(request)
+            return request
         }
+        return nil
+    }
+
+    private func enroll(_ request: FishClaim) async throws -> Bool {
+        let client = try anonymous(request)
         shownCode = request.shownCode
-        let poll = try await client.pair("exchange", ["claim": request.claim])
-        guard poll.state == "verify", poll.proof == request.proof("fish") else { return }
-        let grant = try await client.pair("exchange", ["claim": request.claim, "proof": request.proof("phone")])
-        guard grant.state == "paired", let token = grant.token else { throw FishReceiptError.invalidPairing }
-        let credential = origin + "#" + pin + "." + token
-        _ = try FishPairing(credential)
-        try Task.checkCancellation()
-        try FishPairing.store.saveAPIKey(credential)
-        try? temporary.saveAPIKey("")
-        shownCode = nil; pairedEpoch += 1
-    }
-    private func existing() -> FishPairing? {
-        guard let value = try? FishPairing.store.loadAPIKey() else { return nil }
-        return try? FishPairing(value)
-    }
-    func run() async {
-        defer { stopBrowsing(); shownCode = nil }
-        while !Task.isCancelled {
-            var saved = existing()
-            if let current = saved {
-                do { try await FishReceiptClient(pairing: current).available(); return }
-                catch FishReceiptError.unauthorized { try? FishPairing.store.saveAPIKey(""); saved = nil }
-                catch { }
-            }
-            if Task.isCancelled { return }
-            browse()
-            var available = endpoints
-            if let claim = pending() { available[claim.origin] = claim.pin } else { shownCode = nil }
-            for (origin, pin) in available {
-                if Task.isCancelled { return }
-                do {
-                    if let saved {
-                        guard saved.pin == pin, saved.base.absoluteString != origin else { continue }
-                        let value = origin + "#" + pin + "." + saved.token
-                        try await FishReceiptClient(pairing: try FishPairing(value)).available()
-                        try Task.checkCancellation()
-                        try FishPairing.store.saveAPIKey(value); pairedEpoch += 1; return
-                    }
-                    try await enroll(origin, pin: pin)
-                    if existing() != nil { return }
-                } catch { }
-            }
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        let grant: FishReceiptClient.PairReply
+        do {
+            let poll = try await client.pair("exchange", ["claim": request.claim])
+            guard poll.state == "verify", poll.proof == request.proof("fish") else { return false }
+            try Task.checkCancellation()
+            guard try pending()?.claim == request.claim else { return false }
+            grant = try await client.pair("exchange", ["claim": request.claim, "proof": request.proof("phone")])
+        } catch FishReceiptClient.PairError.expired {
+            try Task.checkCancellation()
+            guard try state.current() == nil, try pending()?.claim == request.claim else { return false }
+            try state.savePending(nil)
+            shownCode = nil
+            return false
         }
+        guard grant.state == "paired", let token = grant.token else { throw FishReceiptError.invalidPairing }
+        let credential = request.origin + "#" + request.pin + "." + token
+        let granted = makeClient(try FishPairing(credential))
+        try await granted.validateForActivation(replacing: nil)
+        try Task.checkCancellation()
+        guard try state.current() == nil, try pending()?.claim == request.claim else {
+            throw FishReceiptError.invalidPairing
+        }
+        try state.save(credential)
+        verifiedID = granted.pairingID
+        try? state.savePending(nil)
+        shownCode = nil; pairedEpoch += 1
+        return true
+    }
+
+    private func reconnect(_ saved: FishPairing, _ candidates: [String: String]) async throws -> Bool {
+        let original = saved.base.absoluteString
+        let alternatives = candidates.compactMap { origin, pin in
+            pin == saved.pin && origin != original ? origin : nil
+        }
+        for origin in [original] + alternatives {
+            try Task.checkCancellation()
+            let value = origin + "#" + saved.pin + "." + saved.token
+            guard let target = try? FishPairing(value) else { continue }
+            let client = makeClient(target)
+            guard let result = try? await client.activation(replacing: saved) else { continue }
+            try Task.checkCancellation()
+            guard try state.current() == saved else { return false }
+            if result == .expired {
+                try state.save("")
+                onExpiry?(makeClient(saved).pairingID)
+                return false
+            }
+            if origin != original {
+                try state.save(value)
+                pairedEpoch += 1
+            }
+            verifiedID = client.pairingID
+            return true
+        }
+        return false
+    }
+
+    // One round ends at the first registered claim, even if its exchange fails.
+    func attempt(_ candidates: [String: String]) async throws -> Bool {
+        try Task.checkCancellation()
+        if let saved = try state.current() { return try await reconnect(saved, candidates) }
+        guard let claim = try await selectClaim(candidates) else { return false }
+        return try await enroll(claim)
+    }
+
+    // Wake the scene-owned task only when its previous run has ended.
+    func requestCheck() {
+        guard !running, !requested else { return }
+        requested = true
+        checkID &+= 1
+    }
+
+    func run() async -> String? {
+        guard !Task.isCancelled else { return nil }
+        guard !running else {
+            // SwiftUI can start the next foreground task before the cancelled
+            // transport returns. Let the old owner finish cleanup first.
+            resumeAfterCancellation = true
+            return nil
+        }
+        running = true
+        requested = false
+        verifiedID = nil
+        defer {
+            onExpiry = nil
+            stopBrowsing()
+            shownCode = nil
+            running = false
+            if resumeAfterCancellation && Task.isCancelled { requestCheck() }
+            resumeAfterCancellation = false
+        }
+        while !Task.isCancelled {
+            if (try? await attempt(endpoints)) == true {
+                return Task.isCancelled ? nil : verifiedID
+            }
+            if Task.isCancelled { return nil }
+            if let nextRound {
+                // Injected peers never start Bonjour or use a wall-clock delay.
+                guard let candidates = await nextRound(self) else { return nil }
+                endpoints = candidates
+            } else {
+                browse()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return nil }
+            }
+        }
+        return nil
     }
 }

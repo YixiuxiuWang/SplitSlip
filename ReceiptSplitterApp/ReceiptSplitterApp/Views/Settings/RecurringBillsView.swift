@@ -1,6 +1,8 @@
 import SwiftUI
 import ReceiptSplitterCore
 
+private let unchangedBillNotice = "没有改动，无需保存。"
+
 /// 定期账单模板的增删改查。放在设置里：这是「填一次、之后自动入账」的配置，
 /// 不是日常翻账。账本页只该看已经落地的记录。
 struct RecurringBillsView: View {
@@ -68,10 +70,7 @@ struct RecurringBillsView: View {
                 RecurringBillEditorView(
                     bill: bill,
                     people: [ledgerViewModel.selfPerson] + ledgerViewModel.people,
-                    onSave: { saved in
-                        ledgerViewModel.upsertRecurringBill(saved)
-                        ledgerViewModel.generateDueRecurringBills()
-                    },
+                    onSave: saveBill,
                     onDelete: {
                         ledgerViewModel.deleteRecurringBill(id: bill.id)
                     }
@@ -82,14 +81,22 @@ struct RecurringBillsView: View {
                     bill: nil,
                     defaultPayerId: ledgerViewModel.selfPerson.id,
                     people: [ledgerViewModel.selfPerson] + ledgerViewModel.people,
-                    onSave: { saved in
-                        ledgerViewModel.upsertRecurringBill(saved)
-                        ledgerViewModel.generateDueRecurringBills()
-                    },
+                    onSave: saveBill,
                     onDelete: nil
                 )
             }
         }
+    }
+
+    func saveBill(_ bill: RecurringBill) -> String? {
+        guard ledgerViewModel.hasPersistentStore,
+              ledgerViewModel.upsertRecurringBill(bill, generatingThrough: .now) else {
+            if ledgerViewModel.isUnchangedRecurringBill(bill) { return unchangedBillNotice }
+            return ledgerViewModel.hasRecurringPayer(bill.payerPersonId)
+                ? "未能确认保存结果，请重新打开账本核对。"
+                : "原付款人已不在账本中，请重新选择付款人。"
+        }
+        return nil
     }
 
     private func billRow(_ bill: RecurringBill) -> some View {
@@ -101,6 +108,11 @@ struct RecurringBillsView: View {
                 Text(Self.subtitle(for: bill))
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
+                if !ledgerViewModel.hasRecurringPayer(bill.payerPersonId) {
+                    Text("付款人已不在账本中，请点开重选。")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
             Spacer()
             if bill.isPaused {
@@ -160,17 +172,17 @@ struct RecurringBillEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     let people: [Person]
-    let onSave: (RecurringBill) -> Void
+    let onSave: (RecurringBill) -> String?
     let onDelete: (() -> Void)?
 
-    private let existingId: UUID?
+    private let existingBill: RecurringBill?
     private let createdAt: Date
-    private let lastGeneratedOccurrence: Date?
 
     @State private var displayName: String
     @State private var amountText: String
     @State private var currency: Currency
     @State private var payerPersonId: UUID
+    @State private var saveIssue: String?
     @State private var category: ReceiptCategory
     @State private var every: Int
     @State private var anchorDay: Int
@@ -184,15 +196,14 @@ struct RecurringBillEditorView: View {
         bill: RecurringBill?,
         defaultPayerId: UUID? = nil,
         people: [Person],
-        onSave: @escaping (RecurringBill) -> Void,
+        onSave: @escaping (RecurringBill) -> String?,
         onDelete: (() -> Void)?
     ) {
         self.people = people
         self.onSave = onSave
         self.onDelete = onDelete
-        self.existingId = bill?.id
+        self.existingBill = bill
         self.createdAt = bill?.createdAt ?? .now
-        self.lastGeneratedOccurrence = bill?.lastGeneratedOccurrence
         _displayName = State(initialValue: bill?.displayName ?? "")
         _amountText = State(initialValue: bill.flatMap { $0.amountMinor.map(RecurringBillMaterializer.amountText(minorUnits:)) } ?? "")
         _currency = State(initialValue: bill?.currency ?? .usd)
@@ -235,9 +246,19 @@ struct RecurringBillEditorView: View {
                         }
                     }
                     Picker("付款人", selection: $payerPersonId) {
+                        if !people.contains(where: { $0.id == payerPersonId }) {
+                            Text("请重新选择付款人").tag(payerPersonId)
+                        }
                         ForEach(people) { person in
                             Text(person.name).tag(person.id)
                         }
+                    }
+                    .onChange(of: payerPersonId) { saveIssue = nil }
+                    if saveIssue == unchangedBillNotice {
+                        Text(unchangedBillNotice).foregroundStyle(.secondary)
+                            .onChange(of: makeBill()) { saveIssue = nil }
+                    } else if let saveIssue {
+                        Text(saveIssue).foregroundStyle(.red)
                     }
                     Picker("分类", selection: $category) {
                         ForEach(ReceiptCategory.allCases, id: \.self) { item in
@@ -267,7 +288,7 @@ struct RecurringBillEditorView: View {
                     }
                 }
             }
-            .navigationTitle(existingId == nil ? "添加定期账单" : "编辑定期账单")
+            .navigationTitle(existingBill == nil ? "添加定期账单" : "编辑定期账单")
             .navigationBarTitleDisplayMode(.inline)
             .scrollContentBackground(.hidden)
             .background(AppTheme.background)
@@ -278,8 +299,11 @@ struct RecurringBillEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        onSave(makeBill())
-                        dismiss()
+                        if let issue = onSave(makeBill()) {
+                            saveIssue = issue
+                        } else {
+                            dismiss()
+                        }
                     }
                     .disabled(!canSave)
                 }
@@ -300,19 +324,21 @@ struct RecurringBillEditorView: View {
         let trimmedAmount = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed = trimmedAmount.isEmpty ? nil : RecurringBillMaterializer.parseAmountMinor(from: amountText)
         let amountMinor = (parsed ?? 0) > 0 ? parsed : nil
+        let name = displayName == existingBill?.displayName
+            ? displayName : displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return RecurringBill(
-            id: existingId ?? UUID(),
-            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            id: existingBill?.id ?? UUID(),
+            displayName: name,
             currency: currency,
             payerPersonId: payerPersonId,
-            category: category == .other ? nil : category,
+            category: category == .other && existingBill?.category != .other ? nil : category,
             amountMinor: amountMinor,
             schedule: .monthly(every: every, anchorDay: anchorDay),
             startDate: startDate,
             endDate: hasEndDate ? endDate : nil,
             isPaused: isPaused,
-            lastGeneratedOccurrence: lastGeneratedOccurrence,
-            note: nil,
+            lastGeneratedOccurrence: existingBill?.lastGeneratedOccurrence,
+            note: existingBill?.note,
             createdAt: createdAt
         )
     }

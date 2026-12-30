@@ -1,3 +1,6 @@
+#if TRIAL_VISION
+typealias MLKitReceiptOCRService = VisionReceiptOCRService
+#else
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import UIKit
@@ -677,3 +680,4 @@ final class MLKitReceiptOCRService: ReceiptOCRServicing, @unchecked Sendable {
         return ciContext.createCGImage(oriented, from: oriented.extent) ?? cgImage
     }
 }
+#endif

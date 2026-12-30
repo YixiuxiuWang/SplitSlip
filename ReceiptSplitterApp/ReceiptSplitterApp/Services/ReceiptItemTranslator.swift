@@ -51,7 +51,7 @@ final class UserDefaultsReceiptItemTranslationCache: ReceiptItemTranslationCachi
 
 final class DeepSeekReceiptItemTranslator {
     private let apiKey: String
-    private let session: URLSession
+    private let transport: TrialPaidTransport
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     private static let requestTimeout: TimeInterval = 60
 
@@ -77,9 +77,9 @@ final class DeepSeekReceiptItemTranslator {
     translations 的 key 必须与输入的商品名逐字一致，不要增删 key；选不出合适 emoji 时 icon 用 "🛒"。
     """
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession? = nil) {
         self.apiKey = apiKey
-        self.session = session
+        self.transport = TrialPaidTransport(session: session)
     }
 
     func makeRequest(itemNames: [String], merchantName: String) throws -> URLRequest {
@@ -111,7 +111,7 @@ final class DeepSeekReceiptItemTranslator {
 
     func translate(itemNames: [String], merchantName: String) async throws -> [String: TranslatedReceiptItem] {
         let request = try makeRequest(itemNames: itemNames, merchantName: merchantName)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await transport.data(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw DeepSeekReceiptParserError.invalidStatusCode(httpResponse.statusCode)
         }

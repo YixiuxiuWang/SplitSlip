@@ -3,7 +3,7 @@ import os
 import ReceiptSplitterCore
 import SwiftData
 
-struct LedgerSnapshot: Codable, Equatable {
+struct LedgerSnapshot: Codable, Equatable, Sendable {
     var selfPerson: Person
     var people: [Person]
     var balanceBasis: [UUID: CurrencyBalanceTotals]
@@ -21,6 +21,10 @@ struct LedgerSnapshot: Codable, Equatable {
     /// 浮动定期账单已到期、但金额还空着的待填条目。水位线已经推进，
     /// 所以必须跟账单同一份 snapshot 落盘，否则下次启动会丢。
     var pendingRecurringAmountEntries: [PendingRecurringAmountEntry]
+
+    /// Local only. Absence denotes a pre-migration store. A new write records
+    /// normalized opening balances and any deleted ticket IDs in the same blob.
+    var retiredFishIDs: [UUID]?
 
     init(
         selfPerson: Person,
@@ -59,10 +63,73 @@ struct LedgerSnapshot: Codable, Equatable {
         receipts = try c.decode([Receipt].self, forKey: .receipts)
         receiptItems = try c.decode([ReceiptItem].self, forKey: .receiptItems)
         itemShares = try c.decode([ItemShare].self, forKey: .itemShares)
-        pantryProfiles = (try? c.decodeIfPresent([PantryProfile].self, forKey: .pantryProfiles)) ?? []
-        pantryStockRecords = (try? c.decodeIfPresent([PantryStockRecord].self, forKey: .pantryStockRecords)) ?? []
-        recurringBills = (try? c.decodeIfPresent([RecurringBill].self, forKey: .recurringBills)) ?? []
-        pendingRecurringAmountEntries = (try? c.decodeIfPresent([PendingRecurringAmountEntry].self, forKey: .pendingRecurringAmountEntries)) ?? []
+        retiredFishIDs = try c.decodeIfPresent([UUID].self, forKey: .retiredFishIDs)
+        pantryProfiles = c.contains(.pantryProfiles) ? try c.decode([PantryProfile].self, forKey: .pantryProfiles) : []
+        pantryStockRecords = c.contains(.pantryStockRecords) ? try c.decode([PantryStockRecord].self, forKey: .pantryStockRecords) : []
+        recurringBills = c.contains(.recurringBills) ? try c.decode([RecurringBill].self, forKey: .recurringBills) : []
+        pendingRecurringAmountEntries = c.contains(.pendingRecurringAmountEntries)
+            ? try c.decode([PendingRecurringAmountEntry].self, forKey: .pendingRecurringAmountEntries) : []
+    }
+
+    static func decodeStored(_ data: Data) throws -> LedgerSnapshot {
+        let value = try JSONDecoder().decode(Self.self, from: data)
+        try value.checkFields(in: JSONSerialization.jsonObject(with: data))
+        return value
+    }
+
+    /// Some Core decoders deliberately default an unknown category, malformed
+    /// weight or nutrition. Refuse any such loss before a write or an export.
+    fileprivate func checkFields(in object: Any?) throws {
+        guard var original = object as? [String: Any],
+              selfPerson.isSelf, !people.contains(where: \.isSelf),
+              Set(([selfPerson] + people).map(\.id)).count == people.count + 1,
+              let pairs = original["balanceBasis"] as? [Any], pairs.count == balanceBasis.count * 2 else {
+            throw LedgerBackupError.unrecognizedFormat
+        }
+        // UUID-keyed dictionaries are encoded as alternating keys and values.
+        // Their iteration order is unspecified. Decoding already checked types.
+        for i in stride(from: 1, to: pairs.count, by: 2) {
+            guard let totals = pairs[i] as? [String: Any], Set(totals.keys) == ["usd", "rmb"] else {
+                throw LedgerBackupError.unrecognizedFormat
+            }
+        }
+        original["balanceBasis"] = [Any]()
+        var copy = self
+        copy.balanceBasis = [:]
+        let encoded = try JSONEncoder().encode(copy)
+        guard let expected = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+            throw LedgerBackupError.unrecognizedFormat
+        }
+        if retiredFishIDs == nil {
+            // The original schema predates these collections and per-line fees.
+            guard (original["recurringBills"] != nil) == (original["pendingRecurringAmountEntries"] != nil),
+                  (original["pantryProfiles"] != nil) == (original["pantryStockRecords"] != nil) else {
+                throw LedgerBackupError.unrecognizedFormat
+            }
+            for key in ["pantryProfiles", "pantryStockRecords", "recurringBills", "pendingRecurringAmountEntries"]
+                where original[key] == nil {
+                original[key] = [Any]()
+            }
+            // Core defaults missing and invalid sources alike. Only a missing legacy key is lossless.
+            if var profiles = original["pantryProfiles"] as? [[String: Any]] {
+                for i in profiles.indices where profiles[i]["source"] == nil {
+                    profiles[i]["source"] = PantryProfileSource.manual.rawValue
+                }
+                original["pantryProfiles"] = profiles
+            }
+            if var items = original["receiptItems"] as? [[String: Any]] {
+                for i in items.indices {
+                    if items[i]["taxMinor"] == nil { items[i]["taxMinor"] = 0 }
+                    if items[i]["crvMinor"] == nil { items[i]["crvMinor"] = 0 }
+                }
+                original["receiptItems"] = items
+            }
+        }
+        // NSNumber equality alone would equate false with a defaulted zero.
+        guard try JSONSerialization.data(withJSONObject: original, options: .sortedKeys) ==
+                  JSONSerialization.data(withJSONObject: expected, options: .sortedKeys) else {
+            throw LedgerBackupError.unrecognizedFormat
+        }
     }
 }
 
@@ -74,9 +141,8 @@ struct PendingRecurringAmountEntry: Codable, Identifiable, Equatable, Hashable, 
 }
 
 /// Versioned envelope around a full `LedgerSnapshot` for manual file backups.
-/// The app has no iCloud/account sync, so this is the only way to move a ledger
-/// between devices or recover after a reinstall. Unknown keys are ignored on
-/// decode, and the `format`/`version` fields let future readers adapt.
+/// Import validates the version and rejects lossy decoding. The export does
+/// not include the local deletion history.
 struct LedgerBackupEnvelope: Codable {
     static let currentFormat = "receipt-splitter.ledger.backup"
     static let currentVersion = 1
@@ -98,16 +164,24 @@ enum LedgerBackupError: LocalizedError {
     }
 }
 
-/// Encodes/decodes the full ledger to a JSON backup file. Dates use the default
-/// (numeric) coding so a backup round-trips byte-for-byte with the persisted
-/// snapshot — backups are machine artifacts, not meant to be hand-edited.
+/// The file and the queue share the numeric dates and integer amounts of v1.
 enum LedgerBackup {
+    private static func checkedMemberIDs(in snapshot: LedgerSnapshot) -> Set<UUID>? {
+        let people = Set(snapshot.people.map(\.id)).union([snapshot.selfPerson.id])
+        guard people.count == snapshot.people.count + 1,
+              snapshot.recurringBills.allSatisfy({ people.contains($0.payerPersonId) }) else { return nil }
+        return people
+    }
+
     static func makeBackupData(from snapshot: LedgerSnapshot, exportedAt: Date = .now) throws -> Data {
+        guard checkedMemberIDs(in: snapshot) != nil else { throw LedgerBackupError.unrecognizedFormat }
+        var portable = snapshot
+        portable.retiredFishIDs = nil
         let envelope = LedgerBackupEnvelope(
             format: LedgerBackupEnvelope.currentFormat,
             version: LedgerBackupEnvelope.currentVersion,
             exportedAt: exportedAt,
-            snapshot: snapshot
+            snapshot: portable
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -118,11 +192,16 @@ enum LedgerBackup {
         let envelope: LedgerBackupEnvelope
         do {
             envelope = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: data)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(object.keys) == ["format", "version", "exportedAt", "snapshot"],
+                  envelope.snapshot.retiredFishIDs == nil else { throw LedgerBackupError.unrecognizedFormat }
+            try envelope.snapshot.checkFields(in: object["snapshot"])
         } catch {
             // Not a backup envelope at all (foreign or corrupted file).
             throw LedgerBackupError.unrecognizedFormat
         }
-        guard envelope.format == LedgerBackupEnvelope.currentFormat else {
+        guard envelope.format == LedgerBackupEnvelope.currentFormat,
+              envelope.version == LedgerBackupEnvelope.currentVersion else {
             throw LedgerBackupError.unrecognizedFormat
         }
         return envelope.snapshot
@@ -147,7 +226,173 @@ enum LedgerBackup {
     }
 }
 
+extension LedgerBackup {
+    static let maxFishInteger = 9_007_199_254_740_991
+    private static let adjustmentRows = ["taxMinor", "tipMinor", "discountMinor"]
+
+    // Match LedgerCalculator's receipt-level adjustments in both export and split editing.
+    static func isReceiptAdjustmentItem(_ item: ReceiptItem) -> Bool {
+        adjustmentRows.contains(item.sourceLineReference ?? "") ||
+            ["税费", "小费", "小费/费用", "优惠 / Coupon"].contains(item.name)
+    }
+
+    /// The ledger displays receipts and settlements in UTC. Keep the instant
+    /// if possible, otherwise match that displayed day in both calendars.
+    private static func fishDay(_ date: Date, zone: TimeZone) throws -> Date {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = zone
+        var utc = local
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let components: Set<Calendar.Component> = [.year, .month, .day]
+        let day = utc.dateComponents(components, from: date)
+        if local.dateComponents(components, from: date) == day { return date }
+        for hour in [12, 18, 6] {
+            var candidate = day
+            candidate.hour = hour
+            if let adjusted = local.date(from: candidate),
+               local.dateComponents(components, from: adjusted) == day,
+               utc.dateComponents(components, from: adjusted) == day {
+                return adjusted
+            }
+        }
+        throw FishDraftIssue.invalid
+    }
+
+    static func checkFishReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) throws {
+        guard try checkFishRows(receipt, items: items, shares: shares) == nil else {
+            throw FishDraftIssue.invalid
+        }
+    }
+
+    // Positions refer to the verified local book, never to a packet or an ID.
+    struct SplitGap: Error, Equatable {
+        let receiptIndex: Int
+        let rowIndex: Int
+        let missing: Int
+    }
+
+    private static func checkFishRows(_ receipt: Receipt, items: [ReceiptItem],
+                                      shares: [ItemShare]) throws -> (index: Int, missing: Int)? {
+        let range = 0...maxFishInteger
+        let ids = Set(items.map(\.id))
+        guard !items.isEmpty, ids.count == items.count, Set(shares.map(\.id)).count == shares.count,
+              shares.allSatisfy({ ids.contains($0.receiptItemId) && range.contains($0.amountMinor) }),
+              [receipt.rawTotalMinor, receipt.taxMinor, receipt.tipMinor, receipt.discountMinor,
+               receipt.desktopRevision ?? 0].allSatisfy({ range.contains($0) }) else {
+            throw FishDraftIssue.invalid
+        }
+        if let tip = receipt.customTip {
+            guard (0...receipt.tipMinor).contains(tip.amountMinor), range.contains(tip.basisPoints ?? 0) else {
+                throw FishDraftIssue.invalid
+            }
+        }
+        let byItem = Dictionary(grouping: shares, by: \.receiptItemId)
+        var subtotal = 0
+        var gap: (index: Int, missing: Int)?
+        for (index, item) in items.enumerated() {
+            guard item.receiptId == receipt.id, item.quantity > 0, (item.weight?.value ?? 1) > 0,
+                  range.contains(item.amountMinor), range.contains(item.taxMinor), range.contains(item.crvMinor) else {
+                throw FishDraftIssue.invalid
+            }
+            if isReceiptAdjustmentItem(item) {
+                continue
+            }
+            var remaining = item.amountMinor
+            for share in byItem[item.id, default: []] {
+                guard share.amountMinor <= remaining else { throw FishDraftIssue.invalid }
+                remaining -= share.amountMinor
+            }
+            if remaining > 0, gap == nil { gap = (index, remaining) }
+            guard subtotal <= maxFishInteger - item.amountMinor else {
+                throw FishDraftIssue.invalid
+            }
+            subtotal += item.amountMinor
+        }
+        let adjustment = receipt.taxMinor + receipt.tipMinor - receipt.discountMinor
+        guard subtotal + adjustment == receipt.rawTotalMinor,
+              !adjustment.multipliedReportingOverflow(by: subtotal).overflow else {
+            throw FishDraftIssue.invalid
+        }
+        return gap
+    }
+
+    /// The ordinary v1 snapshot is the wire schema. Only local bookkeeping,
+    /// OCR text/layout and non-accounting source lines stay on the phone.
+    static func fishSnapshot(_ snapshot: LedgerSnapshot, zone: TimeZone = .current) throws -> LedgerSnapshot {
+        guard let people = checkedMemberIDs(in: snapshot) else { throw FishDraftIssue.invalid }
+        let receipts = Set(snapshot.receipts.map(\.id))
+        let items = Set(snapshot.receiptItems.map(\.id))
+        let bills = Set(snapshot.recurringBills.map(\.id))
+        let signed = -maxFishInteger...maxFishInteger
+        let positive = 0...maxFishInteger
+        guard snapshot.selfPerson.isSelf, !snapshot.people.contains(where: \.isSelf),
+              receipts.count == snapshot.receipts.count, items.count == snapshot.receiptItems.count,
+              bills.count == snapshot.recurringBills.count,
+              Set(snapshot.itemShares.map(\.id)).count == snapshot.itemShares.count,
+              Set(snapshot.settlements.map(\.id)).count == snapshot.settlements.count,
+              Set(snapshot.pantryProfiles.map(\.id)).count == snapshot.pantryProfiles.count,
+              Set(snapshot.pantryStockRecords.map(\.id)).count == snapshot.pantryStockRecords.count,
+              Set(snapshot.pendingRecurringAmountEntries.map(\.id)).count == snapshot.pendingRecurringAmountEntries.count,
+              snapshot.pendingRecurringAmountEntries.allSatisfy({ bills.contains($0.billId) }),
+              snapshot.balanceBasis.values.allSatisfy({ signed.contains($0.usd) && signed.contains($0.rmb) }),
+              snapshot.receipts.allSatisfy({ people.contains($0.payerPersonId) }),
+              snapshot.receiptItems.allSatisfy({ receipts.contains($0.receiptId) }),
+              snapshot.itemShares.allSatisfy({ items.contains($0.receiptItemId) && people.contains($0.personId) }) else {
+            throw FishDraftIssue.invalid
+        }
+        for bill in snapshot.recurringBills {
+            switch bill.schedule {
+            case let .monthly(every, anchorDay):
+                guard (1...maxFishInteger).contains(every), (1...31).contains(anchorDay),
+                      positive.contains(bill.amountMinor ?? 0) else { throw FishDraftIssue.invalid }
+            }
+        }
+        for profile in snapshot.pantryProfiles {
+            guard (profile.gramsPerMilliliter ?? 1) > 0,
+                  (profile.nutrition?.proteinGramsPer100g ?? 0) >= 0,
+                  (profile.nutrition?.kcalPer100g ?? 0) >= 0 else { throw FishDraftIssue.invalid }
+        }
+        guard snapshot.pantryStockRecords.allSatisfy({ $0.wastedFraction >= 0 && $0.wastedFraction <= 1 }) else {
+            throw FishDraftIssue.invalid
+        }
+        let lines = Dictionary(grouping: snapshot.receiptItems, by: \.receiptId)
+        let splits = Dictionary(grouping: snapshot.itemShares, by: \.receiptItemId)
+        var book = snapshot
+        book.retiredFishIDs = nil
+        var gap: SplitGap?
+        for i in book.receipts.indices {
+            let receipt = book.receipts[i]
+            let rows = lines[receipt.id, default: []]
+            if let row = try checkFishRows(receipt, items: rows, shares: rows.flatMap { splits[$0.id, default: []] }) {
+                guard receipt.desktopRevision == nil else { throw FishDraftIssue.invalid }
+                if gap == nil {
+                    gap = SplitGap(receiptIndex: i, rowIndex: row.index, missing: row.missing)
+                }
+            }
+            book.receipts[i].date = try fishDay(receipt.date, zone: zone)
+            book.receipts[i].rawOCRLayout = nil
+            book.receipts[i].rawTextLines = nil
+        }
+        for i in book.receiptItems.indices where !adjustmentRows.contains(book.receiptItems[i].sourceLineReference ?? "") {
+            book.receiptItems[i].sourceLineReference = nil
+        }
+        for i in book.settlements.indices {
+            let settlement = book.settlements[i]
+            guard positive.contains(settlement.amountMinor), people.contains(settlement.fromPersonId),
+                  people.contains(settlement.toPersonId) else { throw FishDraftIssue.invalid }
+            book.settlements[i].date = try fishDay(settlement.date, zone: zone)
+        }
+        // Only diagnose an otherwise valid book. Never release an incomplete snapshot.
+        if let gap { throw gap }
+        return book
+    }
+}
+
 protocol LedgerStateStoring {
+    /// A failed decode is not an empty ledger. Unknown stores must opt in explicitly.
+    func fishCanStartEmpty() -> Bool
+    /// Read back the primary store without triggering legacy recovery during a sync.
+    func persistedFishSnapshot() -> LedgerSnapshot?
     func loadSnapshot() -> LedgerSnapshot?
     func saveSnapshot(_ snapshot: LedgerSnapshot)
     /// Block until any debounced/in-flight save has been written to disk. Call
@@ -156,6 +401,8 @@ protocol LedgerStateStoring {
 }
 
 extension LedgerStateStoring {
+    func fishCanStartEmpty() -> Bool { false }
+    func persistedFishSnapshot() -> LedgerSnapshot? { loadSnapshot() }
     func flush() {}
 }
 
@@ -170,24 +417,25 @@ struct UserDefaultsLedgerStateStore: LedgerStateStoring {
 
     func loadSnapshot() -> LedgerSnapshot? {
         guard let data = userDefaults.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(LedgerSnapshot.self, from: data)
+        return try? LedgerSnapshot.decodeStored(data)
     }
 
+    func fishCanStartEmpty() -> Bool { userDefaults.object(forKey: key) == nil }
+
     func saveSnapshot(_ snapshot: LedgerSnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        guard fishCanStartEmpty() || loadSnapshot() != nil,
+              let data = try? JSONEncoder().encode(snapshot) else { return }
         userDefaults.set(data, forKey: key)
     }
 }
 
 /// SwiftData-backed store for the ledger snapshot blob.
 ///
-/// Saves are debounced and the JSON encode + disk write run on a background
-/// queue, so rapid edits no longer block the main thread re-serializing the whole
-/// ledger on every change. Mutable state (`pendingSnapshot`, `drainScheduled`) is
-/// confined to `queue`, which is why the class is `@unchecked Sendable`.
+/// Saves are debounced until an explicit flush (including a paired edit).
+/// The queue confines pendingSnapshot, drainScheduled and writeFailed.
 ///
-/// UserDefaults is no longer written to: it is read once, on first launch with no
-/// SwiftData record, to migrate a legacy snapshot into SwiftData.
+/// The legacy source is read-only. A missing primary can be migrated. For
+/// an unreadable primary the old snapshot is available for local preview only.
 final class SwiftDataLedgerStateStore: LedgerStateStoring, @unchecked Sendable {
     private let key: String
     private let container: ModelContainer
@@ -200,6 +448,7 @@ final class SwiftDataLedgerStateStore: LedgerStateStoring, @unchecked Sendable {
     private static let debounceInterval: TimeInterval = 0.5
     private let queue = DispatchQueue(label: "receipt-splitter.ledger.persistence", qos: .utility)
     private var pendingSnapshot: LedgerSnapshot?  // guarded by `queue`
+    private var writeFailed = false
     private var drainScheduled = false            // guarded by `queue`
 
     init(
@@ -214,16 +463,26 @@ final class SwiftDataLedgerStateStore: LedgerStateStoring, @unchecked Sendable {
 
     func loadSnapshot() -> LedgerSnapshot? {
         let context = ModelContext(container)
-        if let record = fetchRecord(in: context),
-           let snapshot = try? JSONDecoder().decode(LedgerSnapshot.self, from: record.data) {
-            return snapshot
+        do {
+            if let record = try fetchRecord(in: context) {
+                if let snapshot = try? LedgerSnapshot.decodeStored(record.data) { return snapshot }
+                // Retain the existing legacy recovery view without overwriting
+                // the damaged primary or treating a fallback as uploadable.
+                let previewKey = key + ".legacy-preview"
+                if let preview = try fetchRecord(in: context, named: previewKey) {
+                    return try LedgerSnapshot.decodeStored(preview.data)
+                }
+                guard let preview = migrationStore?.persistedFishSnapshot() else { return nil }
+                context.insert(LedgerSnapshotRecord(key: previewKey, data: try JSONEncoder().encode(preview)))
+                try context.save()
+                return preview
+            }
+            guard let migrated = migrationStore?.persistedFishSnapshot() else { return nil }
+            queue.sync { write(migrated) }
+            return migrated
+        } catch {
+            return nil
         }
-
-        // No usable SwiftData record: migrate once from the legacy UserDefaults
-        // store, persisting it into SwiftData so the migration happens only once.
-        guard let migrated = migrationStore?.loadSnapshot() else { return nil }
-        write(migrated)
-        return migrated
     }
 
     func saveSnapshot(_ snapshot: LedgerSnapshot) {
@@ -260,6 +519,7 @@ final class SwiftDataLedgerStateStore: LedgerStateStoring, @unchecked Sendable {
     /// dedicated `ModelContext`, so it never touches the main context. Failures are
     /// logged rather than silently dropped.
     private func write(_ snapshot: LedgerSnapshot) {
+        writeFailed = true
         let data: Data
         do {
             data = try JSONEncoder().encode(snapshot)
@@ -270,21 +530,38 @@ final class SwiftDataLedgerStateStore: LedgerStateStoring, @unchecked Sendable {
 
         do {
             let context = ModelContext(container)
-            if let record = fetchRecord(in: context) {
+            if let record = try fetchRecord(in: context) {
+                _ = try LedgerSnapshot.decodeStored(record.data)
                 record.data = data
                 record.updatedAt = .now
             } else {
                 context.insert(LedgerSnapshotRecord(key: key, data: data))
             }
             try context.save()
+            writeFailed = false
         } catch {
             logger.error("Failed to persist ledger snapshot: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    private func fetchRecord(in context: ModelContext) -> LedgerSnapshotRecord? {
+    func persistedFishSnapshot() -> LedgerSnapshot? {
+        guard queue.sync(execute: { !writeFailed }) else { return nil }
+        let context = ModelContext(container)
+        guard let record = try? fetchRecord(in: context) else { return nil }
+        return try? LedgerSnapshot.decodeStored(record.data)
+    }
+
+    func fishCanStartEmpty() -> Bool {
+        guard queue.sync(execute: { !writeFailed }) else { return false }
+        let context = ModelContext(container)
+        guard let count = try? context.fetchCount(FetchDescriptor<LedgerSnapshotRecord>()), count == 0 else { return false }
+        return migrationStore?.fishCanStartEmpty() ?? true
+    }
+
+    private func fetchRecord(in context: ModelContext, named name: String? = nil) throws -> LedgerSnapshotRecord? {
         let descriptor = FetchDescriptor<LedgerSnapshotRecord>()
-        guard let records = try? context.fetch(descriptor) else { return nil }
-        return records.first { $0.key == key }
+        let records = try context.fetch(descriptor).filter { $0.key == (name ?? key) }
+        guard records.count <= 1 else { throw LedgerBackupError.unrecognizedFormat }
+        return records.first
     }
 }

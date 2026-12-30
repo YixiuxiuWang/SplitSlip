@@ -86,7 +86,16 @@ final class LedgerViewModel {
     private static let themeColorPalette = AppTheme.personColorPalette
 
     private(set) var selfPerson: Person
-    var people: [Person]
+    private var members: [Person]
+    var people: [Person] {
+        get { members }
+        set {
+            guard readOnlyReason == nil else { return }
+            let retained = Set(newValue.map(\.id))
+            guard members.allSatisfy({ retained.contains($0.id) || canDeletePerson(id: $0.id) }) else { return }
+            members = newValue
+        }
+    }
     private(set) var settlements: [Settlement]
     private(set) var receipts: [Receipt]
     private(set) var receiptItems: [ReceiptItem]
@@ -110,6 +119,17 @@ final class LedgerViewModel {
     // every receipt each time. Rebuilt with the other derived caches.
     private var selfSpendByReceiptId: [UUID: Int] = [:]
     private let storage: LedgerStateStoring?
+    var hasPersistentStore: Bool { storage != nil }
+    @ObservationIgnored var onFishChange: (@MainActor () -> Void)?
+    enum ReadOnlyReason: Equatable {
+        case preview, unavailable, unverifiedWrite
+    }
+    private(set) var readOnlyReason: ReadOnlyReason?
+    // The disk version can differ from the migrated snapshot shown in the editor.
+    // A nil primary authorizes a first write only while the store proves it is empty.
+    @ObservationIgnored private var verifiedPrimary: LedgerSnapshot?
+    @ObservationIgnored private var lastVerifiedSnapshot: LedgerSnapshot?
+    @ObservationIgnored private var retiredFishIDs: [UUID]?
 
     init(
         selfPerson: Person = Person(
@@ -129,16 +149,13 @@ final class LedgerViewModel {
         storage: LedgerStateStoring? = nil
     ) {
         self.storage = storage
-        if people == nil,
-           initialBalances == nil,
-           settlements.isEmpty,
-           receipts.isEmpty,
-           receiptItems.isEmpty,
-           itemShares.isEmpty,
-           let snapshot = storage?.loadSnapshot() {
+        let restoring = people == nil && initialBalances == nil && settlements.isEmpty &&
+            receipts.isEmpty && receiptItems.isEmpty && itemShares.isEmpty
+        if restoring, let storage, let snapshot = storage.loadSnapshot() {
             let migratedBalanceBasis = Self.migratedBalanceBasis(from: snapshot)
+            self.retiredFishIDs = snapshot.retiredFishIDs
             self.selfPerson = snapshot.selfPerson
-            self.people = snapshot.people
+            self.members = snapshot.people
             self.balanceBasis = migratedBalanceBasis
             self.settlements = snapshot.settlements
             self.receipts = snapshot.receipts
@@ -149,7 +166,15 @@ final class LedgerViewModel {
             self.recurringBills = snapshot.recurringBills
             self.pendingRecurringAmountEntries = snapshot.pendingRecurringAmountEntries
             self.balances = migratedBalanceBasis
+            // loadSnapshot can return a legacy preview. Only the primary authorizes edits.
+            if storage.persistedFishSnapshot() != snapshot {
+                readOnlyReason = .preview
+            }
             recalculateBalances()
+            if readOnlyReason == nil {
+                verifiedPrimary = snapshot
+                lastVerifiedSnapshot = currentSnapshot
+            }
             return
         }
 
@@ -159,7 +184,7 @@ final class LedgerViewModel {
         ] : [])
 
         self.selfPerson = selfPerson
-        self.people = seededPeople
+        self.members = seededPeople
         let seededBalances = initialBalances ?? (storage == nil ? Dictionary(uniqueKeysWithValues: seededPeople.map { person in
             (person.id, person.name == "Alice" ? CurrencyBalanceTotals(usd: 4420, rmb: 0) : CurrencyBalanceTotals(usd: 8420, rmb: 0))
         }) : [:])
@@ -171,10 +196,16 @@ final class LedgerViewModel {
         self.pantryStockRecords = pantryStockRecords
         self.balances = seededBalances
         recalculateBalances()
+        if restoring, let storage, !storage.fishCanStartEmpty() {
+            readOnlyReason = .unavailable
+        } else if storage != nil {
+            lastVerifiedSnapshot = currentSnapshot
+        }
     }
 
     @discardableResult
     func addPerson(name: String, themeColorHex: String? = nil, createdAt: Date = .now) -> Person? {
+        guard readOnlyReason == nil else { return nil }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return nil }
 
@@ -189,12 +220,12 @@ final class LedgerViewModel {
         balanceBasis[person.id] = .zero
         balances[person.id] = .zero
         rebuildActivityCache()
-        saveSnapshot()
-        return person
+        return saveSnapshot() ? person : nil
     }
 
     @discardableResult
     func updatePerson(id personId: UUID, name: String, themeColorHex: String) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard let index = people.firstIndex(where: { $0.id == personId }) else { return false }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return false }
@@ -202,16 +233,17 @@ final class LedgerViewModel {
         people[index].name = trimmedName
         people[index].themeColorHex = themeColorHex
         rebuildActivityCache()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     /// Whether a member can be safely removed: only when nothing in the ledger
-    /// references them (no receipt they paid, no item share, no settlement). This
+    /// references them (no receipt, recurring bill, item share or settlement). This
     /// limits deletion to mistakenly-added members and never orphans history.
     func canDeletePerson(id personId: UUID) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard people.contains(where: { $0.id == personId }) else { return false }
         let isReferenced = receipts.contains { $0.payerPersonId == personId }
+            || recurringBills.contains { $0.payerPersonId == personId }
             || itemShares.contains { $0.personId == personId }
             || settlements.contains { $0.fromPersonId == personId || $0.toPersonId == personId }
         return !isReferenced
@@ -219,17 +251,18 @@ final class LedgerViewModel {
 
     @discardableResult
     func deletePerson(id personId: UUID) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard canDeletePerson(id: personId) else { return false }
         people.removeAll { $0.id == personId }
         balanceBasis[personId] = nil
         balances[personId] = nil
         rebuildActivityCache()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     @discardableResult
     func recordSettlement(person: Person, currency: Currency, amountMinor: Int, date: Date = .now) -> Settlement? {
+        guard readOnlyReason == nil else { return nil }
         let currentBalanceMinor = balances[person.id]?.amount(for: currency) ?? 0
         guard currentBalanceMinor != 0, amountMinor > 0 else { return nil }
 
@@ -247,17 +280,16 @@ final class LedgerViewModel {
 
         settlements.append(settlement)
         recalculateBalances()
-        saveSnapshot()
-        return settlement
+        return saveSnapshot() ? settlement : nil
     }
 
     @discardableResult
     func deleteSettlement(id settlementId: UUID) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard settlements.contains(where: { $0.id == settlementId }) else { return false }
         settlements.removeAll { $0.id == settlementId }
         recalculateBalances()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     /// People who still have a nonzero balance in either currency, largest
@@ -297,6 +329,7 @@ final class LedgerViewModel {
     /// Returns the number of settlements created.
     @discardableResult
     func settleAllBalances() -> Int {
+        guard readOnlyReason == nil else { return 0 }
         var created = 0
         for person in people {
             let totals = balances[person.id] ?? .zero
@@ -320,8 +353,7 @@ final class LedgerViewModel {
         }
         guard created > 0 else { return 0 }
         recalculateBalances()
-        saveSnapshot()
-        return created
+        return saveSnapshot() ? created : 0
     }
 
     private func combinedMagnitude(for person: Person) -> Int {
@@ -334,36 +366,46 @@ final class LedgerViewModel {
         SplitHistory(receipts: receipts, items: receiptItems, shares: itemShares)
     }
 
-    func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) {
-        guard !receipts.contains(where: { $0.id == receipt.id }) else { return }
+    func hasReceiptMembers(_ receipt: Receipt, shares: [ItemShare]) -> Bool {
+        let ids = Set(people.map(\.id)).union([selfPerson.id])
+        return ids.contains(receipt.payerPersonId) && shares.allSatisfy { ids.contains($0.personId) }
+    }
+
+    func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare], onSaved: () -> Void = {}) {
+        guard readOnlyReason == nil else { return }
+        guard hasReceiptMembers(receipt, shares: shares) else { return }
+        guard !receipts.contains(where: { $0.id == receipt.id }),
+              !(retiredFishIDs ?? []).contains(receipt.id) else { return }
         receipts.append(receipt)
         receiptItems.append(contentsOf: items)
         itemShares.append(contentsOf: shares)
 
         recalculateBalances()
-        saveSnapshot()
+        if saveSnapshot(), storage != nil { onSaved() }
     }
 
     @discardableResult
     func updateReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) -> Bool {
+        guard readOnlyReason == nil else { return false }
+        guard hasReceiptMembers(receipt, shares: shares) else { return false }
         guard let receiptIndex = receipts.firstIndex(where: { $0.id == receipt.id }) else { return false }
 
         receipts[receiptIndex] = receipt
         replaceReceiptGraph(receiptId: receipt.id, items: items, shares: shares)
         recalculateBalances()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     @discardableResult
     func deleteReceipt(id receiptId: UUID) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard receipts.contains(where: { $0.id == receiptId }) else { return false }
+        retireFishIDs([receiptId])
 
         receipts.removeAll { $0.id == receiptId }
         replaceReceiptGraph(receiptId: receiptId, items: [], shares: [])
         recalculateBalances()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     /// All receipts matching a merchant-name query and an optional currency,
@@ -776,7 +818,7 @@ final class LedgerViewModel {
     }
 
     private static func migratedBalanceBasis(from snapshot: LedgerSnapshot) -> [UUID: CurrencyBalanceTotals] {
-        guard !snapshot.receipts.isEmpty else { return snapshot.balanceBasis }
+        guard snapshot.retiredFishIDs == nil, !snapshot.receipts.isEmpty else { return snapshot.balanceBasis }
 
         let receiptBalanceBasis = CurrencyBalanceTotals.from(
             balances: LedgerCalculator.receiptBalances(
@@ -814,14 +856,69 @@ final class LedgerViewModel {
     /// Forces any debounced snapshot write to complete now. Call when the app is
     /// about to be backgrounded so a pending change is never lost.
     func flushPendingSave() {
+        guard readOnlyReason == nil else { return }
         storage?.flush()
+    }
+
+    /// No upload or ACK from an unpersisted, partially read or still changing ledger.
+    @MainActor
+    func durableFishSnapshot() throws -> LedgerSnapshot {
+        // A failed write can be retried only if the primary still proves our old book.
+        // A different book needs a fresh model before recovering the pending intent.
+        guard readOnlyReason == nil || readOnlyReason == .unverifiedWrite,
+              let storage else { throw FishDraftIssue.notPersisted }
+        storage.flush()
+        let current = currentSnapshot
+        guard var saved = storage.persistedFishSnapshot() else {
+            let empty = LedgerSnapshot(selfPerson: current.selfPerson, people: [], balanceBasis: [:],
+                                       settlements: [], receipts: [], receiptItems: [], itemShares: [])
+            guard readOnlyReason == nil, verifiedPrimary == nil, current == empty, storage.fishCanStartEmpty() else {
+                throw FishDraftIssue.notPersisted
+            }
+            return empty
+        }
+        guard saved == verifiedPrimary else { throw FishDraftIssue.notPersisted }
+        // Compare in the same representation used by init. No migration write on sync.
+        if saved != current { saved.balanceBasis = Self.migratedBalanceBasis(from: saved) }
+        guard saved == current else { throw FishDraftIssue.notPersisted }
+        _ = try LedgerBackup.fishSnapshot(saved)
+        if readOnlyReason == .unverifiedWrite { readOnlyReason = nil }
+        return saved
+    }
+
+    /// Stage a complete candidate without changing the observed ledger. The
+    /// caller already wrote the intent and will recover it after this returns.
+    @MainActor
+    func commitFish(receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) throws -> LedgerSnapshot {
+        guard let storage else { throw FishDraftIssue.notPersisted }
+        var candidate = try durableFishSnapshot()
+        guard !candidate.receipts.contains(where: { $0.id == receipt.id }),
+              !(candidate.retiredFishIDs ?? []).contains(receipt.id) else { throw FishDraftIssue.alreadyRecorded }
+        guard let revision = receipt.desktopRevision, (1...LedgerBackup.maxFishInteger).contains(revision) else {
+            throw FishDraftIssue.invalid
+        }
+        try LedgerBackup.checkFishReceipt(receipt, items: items, shares: shares)
+        candidate.retiredFishIDs = candidate.retiredFishIDs ?? []
+        candidate.receipts.append(receipt)
+        candidate.receiptItems.append(contentsOf: items)
+        candidate.itemShares.append(contentsOf: shares)
+        _ = try LedgerBackup.fishSnapshot(candidate)
+
+        guard persist(candidate, to: storage) else { throw FishDraftIssue.notPersisted }
+        retiredFishIDs = candidate.retiredFishIDs
+        receipts = candidate.receipts
+        receiptItems = candidate.receiptItems
+        itemShares = candidate.itemShares
+        recalculateBalances()
+        return candidate
     }
 
     /// Only acknowledge a remote ticket after the debounced ledger write can be read back.
     func persistedDesktopRevisions() -> [UUID: Int] {
+        guard readOnlyReason == nil else { return [:] }
         storage?.flush()
         var revisions: [UUID: Int] = [:]
-        for receipt in storage?.loadSnapshot()?.receipts ?? [] {
+        for receipt in storage?.persistedFishSnapshot()?.receipts ?? [] {
             revisions[receipt.id] = receipt.desktopRevision
         }
         return revisions
@@ -830,7 +927,7 @@ final class LedgerViewModel {
     /// The full ledger as a serializable snapshot — used both for persistence and
     /// for the manual export/import backup.
     var currentSnapshot: LedgerSnapshot {
-        LedgerSnapshot(
+        var snapshot = LedgerSnapshot(
             selfPerson: selfPerson,
             people: people,
             balanceBasis: balanceBasis,
@@ -843,6 +940,8 @@ final class LedgerViewModel {
             recurringBills: recurringBills,
             pendingRecurringAmountEntries: pendingRecurringAmountEntries
         )
+        snapshot.retiredFishIDs = retiredFishIDs
+        return snapshot
     }
 
     // MARK: - 商品档案
@@ -850,6 +949,7 @@ final class LedgerViewModel {
     /// 新增或更新一条档案。按**严格键**认人：单位重量是 SKU 特有的，
     /// 不能拿同类食物的来顶（营养的继承在 `PantryProfileResolver` 里做）。
     func upsertPantryProfile(_ profile: PantryProfile) {
+        guard readOnlyReason == nil else { return }
         var updated = profile
         updated.updatedAt = Date()
         if let index = pantryProfiles.firstIndex(where: { $0.strictKey == updated.strictKey }) {
@@ -861,6 +961,7 @@ final class LedgerViewModel {
     }
 
     func deletePantryProfile(strictKey: String) {
+        guard readOnlyReason == nil else { return }
         guard pantryProfiles.contains(where: { $0.strictKey == strictKey }) else { return }
         pantryProfiles.removeAll { $0.strictKey == strictKey }
         saveSnapshot()
@@ -877,6 +978,7 @@ final class LedgerViewModel {
     /// 返回真正写进去的条数，好让界面说清楚「认出来几个」。
     @discardableResult
     func applyEstimatedProfiles(_ estimated: [PantryProfile]) -> Int {
+        guard readOnlyReason == nil else { return 0 }
         var applied = 0
         for profile in estimated {
             if let existing = pantryProfiles.first(where: { $0.strictKey == profile.strictKey }),
@@ -892,7 +994,7 @@ final class LedgerViewModel {
             }
             applied += 1
         }
-        if applied > 0 { saveSnapshot() }
+        if applied > 0 && !saveSnapshot() { return 0 }
         return applied
     }
 
@@ -908,6 +1010,7 @@ final class LedgerViewModel {
 
     /// 记下某一批货的结局。同一批重复确认就更新。
     func upsertPantryStockRecord(_ record: PantryStockRecord) {
+        guard readOnlyReason == nil else { return }
         var updated = record
         updated.updatedAt = Date()
         if let index = pantryStockRecords.firstIndex(where: { $0.receiptItemId == updated.receiptItemId }) {
@@ -920,6 +1023,7 @@ final class LedgerViewModel {
 
     /// 撤销确认，退回按复购周期推断。
     func clearPantryStockRecord(receiptItemId: UUID) {
+        guard readOnlyReason == nil else { return }
         guard pantryStockRecords.contains(where: { $0.receiptItemId == receiptItemId }) else { return }
         pantryStockRecords.removeAll { $0.receiptItemId == receiptItemId }
         saveSnapshot()
@@ -927,6 +1031,7 @@ final class LedgerViewModel {
 
     /// 左滑「吃完了」：当场记一条零浪费的确认，不开浮层。
     func markPantryBatchFinished(_ batch: PantryStockBatch, at date: Date = Date()) {
+        guard readOnlyReason == nil else { return }
         upsertPantryStockRecord(
             PantryStockRecord(
                 id: batch.record?.id ?? UUID(),
@@ -939,6 +1044,7 @@ final class LedgerViewModel {
 
     /// 长按改「会不会坏」。按宽松键记，同一种东西下次自动对。
     func setPerishabilityOverride(looseKey: String, displayName: String, isPerishable: Bool) {
+        guard readOnlyReason == nil else { return }
         let matches = pantryProfiles.indices.filter { pantryProfiles[$0].looseKey == looseKey }
         if matches.isEmpty {
             upsertPantryProfile(PantryProfile(
@@ -971,6 +1077,7 @@ final class LedgerViewModel {
     /// 不做成自动确认——那是替用户编数据。问一次、一次答完 N 条，是这中间的平衡。
     @discardableResult
     func confirmAllPresumedFinished() -> Int {
+        guard readOnlyReason == nil else { return 0 }
         let pending = pantryPresumedFinished
         guard !pending.isEmpty else { return 0 }
         for batch in pending {
@@ -979,8 +1086,7 @@ final class LedgerViewModel {
                 PantryStockRecord(receiptItemId: batch.id, finishedAt: finishedAt, wastedFraction: 0)
             )
         }
-        saveSnapshot()
-        return pending.count
+        return saveSnapshot() ? pending.count : 0
     }
 
     /// 个人浪费率——攒够样本才给，见 `PantryStockCalculator.wasteRate`。
@@ -990,28 +1096,51 @@ final class LedgerViewModel {
 
     // MARK: - 定期账单
 
-    func upsertRecurringBill(_ bill: RecurringBill) {
+    func hasRecurringPayer(_ personId: UUID) -> Bool {
+        personId == selfPerson.id || people.contains { $0.id == personId }
+    }
+
+    // Check only after attempting catch-up. A failed write can also restore the same bill.
+    func isUnchangedRecurringBill(_ bill: RecurringBill) -> Bool {
+        readOnlyReason == nil && hasPersistentStore && hasRecurringPayer(bill.payerPersonId)
+            && recurringBills.contains(bill) && currentSnapshot == lastVerifiedSnapshot
+    }
+
+    @discardableResult
+    func upsertRecurringBill(_ bill: RecurringBill, generatingThrough now: Date? = nil, calendar: Calendar = .current) -> Bool {
+        guard readOnlyReason == nil, hasRecurringPayer(bill.payerPersonId) else { return false }
         if let index = recurringBills.firstIndex(where: { $0.id == bill.id }) {
             recurringBills[index] = bill
         } else {
             recurringBills.append(bill)
         }
-        saveSnapshot()
+        // The editor confirms the rule and its due entries in a single verified write.
+        if let now {
+            _ = stageDueRecurringBills(now: now, calendar: calendar)
+        }
+        return saveSnapshot()
     }
 
     @discardableResult
     func deleteRecurringBill(id billId: UUID) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard recurringBills.contains(where: { $0.id == billId }) else { return false }
         recurringBills.removeAll { $0.id == billId }
         pendingRecurringAmountEntries.removeAll { $0.billId == billId }
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
     /// 把到期的定期账单补进账本。固定金额直接入账；浮动金额只生成待填条目，
     /// 绝不拿上一期的数填。新增的 Receipt / 待填条目和推进后的水位线同一次保存。
     @discardableResult
     func generateDueRecurringBills(now: Date = .now, calendar: Calendar = .current) -> Int {
+        guard readOnlyReason == nil else { return 0 }
+        let created = stageDueRecurringBills(now: now, calendar: calendar)
+        guard created > 0 else { return 0 }
+        return saveSnapshot() ? created : 0
+    }
+
+    private func stageDueRecurringBills(now: Date, calendar: Calendar) -> Int {
         var created = 0
         var newReceipts: [Receipt] = []
         var newItems: [ReceiptItem] = []
@@ -1020,6 +1149,7 @@ final class LedgerViewModel {
 
         for index in recurringBills.indices {
             var bill = recurringBills[index]
+            guard hasRecurringPayer(bill.payerPersonId) else { continue }
             let occurrences = RecurringBillScheduler.occurrences(of: bill, upTo: now, calendar: calendar)
             guard !occurrences.isEmpty else { continue }
 
@@ -1067,18 +1197,19 @@ final class LedgerViewModel {
         itemShares.append(contentsOf: newShares)
         pendingRecurringAmountEntries.append(contentsOf: newPending)
         recalculateBalances()
-        saveSnapshot()
         return created
     }
 
     @discardableResult
     func fillPendingRecurringAmount(entryId: UUID, amountMinor: Int) -> Bool {
+        guard readOnlyReason == nil else { return false }
         guard amountMinor > 0,
               let entryIndex = pendingRecurringAmountEntries.firstIndex(where: { $0.id == entryId })
         else { return false }
 
         let entry = pendingRecurringAmountEntries[entryIndex]
-        guard let bill = recurringBills.first(where: { $0.id == entry.billId }) else { return false }
+        guard let bill = recurringBills.first(where: { $0.id == entry.billId }),
+              hasRecurringPayer(bill.payerPersonId) else { return false }
 
         let materialized = RecurringBillMaterializer.materialize(
             bill: bill,
@@ -1092,18 +1223,25 @@ final class LedgerViewModel {
         itemShares.append(contentsOf: materialized.shares)
         pendingRecurringAmountEntries.remove(at: entryIndex)
         recalculateBalances()
-        saveSnapshot()
-        return true
+        return saveSnapshot()
     }
 
-    /// Replaces the entire ledger with an imported backup snapshot, applying the
-    /// same legacy-balance migration as a fresh launch from disk, then persists.
+    /// Replaces the ledger with a portable v1 backup. Preserve this device's
+    /// deletion history and the opening balances supplied by the backup.
     /// This wholesale overwrite is irreversible — callers must confirm first.
-    func replaceLedger(with snapshot: LedgerSnapshot) {
-        let migratedBalanceBasis = Self.migratedBalanceBasis(from: snapshot)
+    func replaceLedger(with snapshot: LedgerSnapshot, onSaved: () -> Void = {}) {
+        guard readOnlyReason == nil else { return }
+        let incoming = Set(snapshot.receipts.map(\.id))
+        retireFishIDs(receipts.map(\.id).filter { !incoming.contains($0) })
+        applySnapshot(snapshot)
+        if saveSnapshot(), storage != nil { onSaved() }
+    }
+
+    private func applySnapshot(_ snapshot: LedgerSnapshot) {
         selfPerson = snapshot.selfPerson
-        people = snapshot.people
-        balanceBasis = migratedBalanceBasis
+        members = snapshot.people
+        // File backups carry opening balances, not pre-migration cached totals.
+        balanceBasis = snapshot.balanceBasis
         settlements = snapshot.settlements
         receipts = snapshot.receipts
         receiptItems = snapshot.receiptItems
@@ -1113,11 +1251,63 @@ final class LedgerViewModel {
         recurringBills = snapshot.recurringBills
         pendingRecurringAmountEntries = snapshot.pendingRecurringAmountEntries
         recalculateBalances()
-        saveSnapshot()
     }
 
-    private func saveSnapshot() {
-        storage?.saveSnapshot(currentSnapshot)
+    private func retireFishIDs(_ ids: [UUID]) {
+        guard storage != nil, !ids.isEmpty else { return }
+        retiredFishIDs = Array(Set(retiredFishIDs ?? []).union(ids)).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    private func verifyWriteBase(in storage: LedgerStateStoring) -> Bool {
+        let disk = storage.persistedFishSnapshot()
+        guard disk == verifiedPrimary, disk != nil || storage.fishCanStartEmpty() else {
+            readOnlyReason = .unverifiedWrite
+            return false
+        }
+        return true
+    }
+
+    private func persist(_ snapshot: LedgerSnapshot, to storage: LedgerStateStoring) -> Bool {
+        // Serialize all model instances on the main thread, including the store's
+        // synchronous drain. Never yield between comparing the base and reading back.
+        func compareAndWrite() -> Bool {
+            guard readOnlyReason == nil, verifyWriteBase(in: storage) else { return false }
+            storage.saveSnapshot(snapshot)
+            storage.flush()
+            guard storage.persistedFishSnapshot() == snapshot else {
+                readOnlyReason = .unverifiedWrite
+                return false
+            }
+            verifiedPrimary = snapshot
+            lastVerifiedSnapshot = snapshot
+            return true
+        }
+        return Thread.isMainThread ? compareAndWrite() : DispatchQueue.main.sync(execute: compareAndWrite)
+    }
+
+    @discardableResult
+    private func saveSnapshot() -> Bool {
+        guard readOnlyReason == nil else { return false }
+        guard let storage else { return true }
+        // Compare before upgrading legacy metadata. Reimporting the same book is not a save.
+        guard currentSnapshot != lastVerifiedSnapshot else { return false }
+        if retiredFishIDs == nil { retiredFishIDs = [] }
+        let snapshot = currentSnapshot
+        guard persist(snapshot, to: storage) else {
+            // Restore only the UI. Disk may already contain the attempted change.
+            if let previous = lastVerifiedSnapshot {
+                retiredFishIDs = previous.retiredFishIDs
+                applySnapshot(previous)
+            }
+            return false
+        }
+        guard let callback = onFishChange else { return true }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { callback() }
+        } else {
+            Task { @MainActor in callback() }
+        }
+        return true
     }
 }
 

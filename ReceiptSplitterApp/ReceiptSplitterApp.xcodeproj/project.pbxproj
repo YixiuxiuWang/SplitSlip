@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		B1B2C3D4E5F60000000002F4 /* FishReceiptClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */; };
+		B1B2C3D4E5F6000000000D01 /* FishManualDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000D01 /* FishManualDraft.swift */; };
+		B1B2C3D4E5F6000000000D02 /* FishManualPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000D02 /* FishManualPreview.swift */; };
 		B1B2C3D4E5F60000000002F5 /* FishWeChatPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */; };
 		8F36CC89AE975E35E969E389 /* Pods_ReceiptSplitterAppTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */; };
 		B1B2C3D4E5F6000000000201 /* ReceiptSplitterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000101 /* ReceiptSplitterApp.swift */; };
@@ -58,6 +60,7 @@
 		B1B2C3D4E5F6000000000227 /* SettlementSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */; };
 		B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */; };
 		B1B2C3D4E5F6000000000229 /* RecordViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */; };
+		B1B2C3D4E5F6000000000D03 /* FishManualDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000D03 /* FishManualDraftTests.swift */; };
 		B1B2C3D4E5F600000000022A /* RecordViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012A /* RecordViewModel.swift */; };
 		B1B2C3D4E5F600000000022B /* PhotoImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012B /* PhotoImportService.swift */; };
 		B1B2C3D4E5F600000000022C /* ManualReceiptEntryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000012C /* ManualReceiptEntryViewModel.swift */; };
@@ -78,6 +81,13 @@
 		B1B2C3D4E5F6000000000291 /* FridgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000191 /* FridgeView.swift */; };
 		B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */; };
 		F0D358306FCA44D4C3A5FCC2 /* Pods_ReceiptSplitterApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */; };
+		26902C4CEE5C876089327CF0 /* TrialLANIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C8B99B38F7492869168C2F /* TrialLANIntegrationTests.swift */; };
+		19676E1CC6560E66A6C05969 /* FishTrialPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6391FAB6CFB799EF4DCD40 /* FishTrialPrivacyTests.swift */; };
+		85891AF4E254CBC71735A39B /* FishTrialEnrollmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0DA465034D80669E80E1271 /* FishTrialEnrollmentTests.swift */; };
+		B9AAF9583095DFE558EC7F6D /* FishPhotoLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13680D4E34DB810CB73AE65 /* FishPhotoLedgerTests.swift */; };
+		5B32F577960C5FB98B24A3B0 /* FishLedgerTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63C3135AC660A3977164329A /* FishLedgerTransportTests.swift */; };
+		5B8CBE849226CB120E6AE4EE /* FishLedgerQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */; };
+		4D6FB4AE9D625A4DBD5483EB /* FishLedgerQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 320CED898DF5C3F40C0B864A /* FishLedgerQueue.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -92,6 +102,8 @@
 
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishReceiptClient.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000D01 /* FishManualDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishManualDraft.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000D02 /* FishManualPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishManualPreview.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishWeChatPairing.swift; sourceTree = "<group>"; };
 		32BFF0340385159061CB5AAD /* Pods-ReceiptSplitterApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterApp.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterApp/Pods-ReceiptSplitterApp.debug.xcconfig"; sourceTree = "<group>"; };
 		3A43D4081502F173E0D4F5B3 /* Pods_ReceiptSplitterApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -144,6 +156,7 @@
 		A1B2C3D4E5F6000000000127 /* SettlementSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementSheet.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerViewModelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000D03 /* FishManualDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishManualDraftTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000012A /* RecordViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordViewModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000012B /* PhotoImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000012C /* ManualReceiptEntryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualReceiptEntryViewModel.swift; sourceTree = "<group>"; };
@@ -166,6 +179,13 @@
 		B510022E9370EF05316679AF /* Pods-ReceiptSplitterAppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.debug.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.debug.xcconfig"; sourceTree = "<group>"; };
 		EAD9F5BB1148CFD93C410774 /* Pods-ReceiptSplitterAppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ReceiptSplitterAppTests.release.xcconfig"; path = "Target Support Files/Pods-ReceiptSplitterAppTests/Pods-ReceiptSplitterAppTests.release.xcconfig"; sourceTree = "<group>"; };
 		F000D93EBA6F69630D71DD85 /* Pods_ReceiptSplitterAppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ReceiptSplitterAppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		73C8B99B38F7492869168C2F /* TrialLANIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrialLANIntegrationTests.swift; sourceTree = "<group>"; };
+		CC6391FAB6CFB799EF4DCD40 /* FishTrialPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishTrialPrivacyTests.swift; sourceTree = "<group>"; };
+		A0DA465034D80669E80E1271 /* FishTrialEnrollmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishTrialEnrollmentTests.swift; sourceTree = "<group>"; };
+		E13680D4E34DB810CB73AE65 /* FishPhotoLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishPhotoLedgerTests.swift; sourceTree = "<group>"; };
+		63C3135AC660A3977164329A /* FishLedgerTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishLedgerTransportTests.swift; sourceTree = "<group>"; };
+		75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishLedgerQueueTests.swift; sourceTree = "<group>"; };
+		320CED898DF5C3F40C0B864A /* FishLedgerQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishLedgerQueue.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -305,6 +325,12 @@
 		A1B2C3D4E5F600000000000A /* ReceiptSplitterAppTests */ = {
 			isa = PBXGroup;
 			children = (
+				75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */,
+				63C3135AC660A3977164329A /* FishLedgerTransportTests.swift */,
+				E13680D4E34DB810CB73AE65 /* FishPhotoLedgerTests.swift */,
+				A0DA465034D80669E80E1271 /* FishTrialEnrollmentTests.swift */,
+				CC6391FAB6CFB799EF4DCD40 /* FishTrialPrivacyTests.swift */,
+				73C8B99B38F7492869168C2F /* TrialLANIntegrationTests.swift */,
 				A1B2C3D4E5F6000000000106 /* ReceiptSplitterAppTests.swift */,
 				A1B2C3D4E5F6000000000198 /* UISnapshotHarnessTests.swift */,
 				A1B2C3D4E5F6000000000199 /* OCRPreprocessingBenchTests.swift */,
@@ -318,6 +344,7 @@
 				A1B2C3D4E5F6000000000124 /* SettlementViewModelTests.swift */,
 				A1B2C3D4E5F6000000000128 /* LedgerViewModelTests.swift */,
 				A1B2C3D4E5F6000000000129 /* RecordViewModelTests.swift */,
+				A1B2C3D4E5F6000000000D03 /* FishManualDraftTests.swift */,
 				A1B2C3D4E5F6000000000131 /* LedgerExcelExporterTests.swift */,
 				A1B2C3D4E5F6000000000136 /* ReceiptItemTranslatorTests.swift */,
 				A1B2C3D4E5F600000000019F /* RecurringBillLedgerTests.swift */,
@@ -330,6 +357,7 @@
 		A1B2C3D4E5F600000000000B /* Persistence */ = {
 			isa = PBXGroup;
 			children = (
+				320CED898DF5C3F40C0B864A /* FishLedgerQueue.swift */,
 				A1B2C3D4E5F6000000000108 /* PersistentModels.swift */,
 				A1B2C3D4E5F6000000000109 /* CoreModelMapper.swift */,
 				A1B2C3D4E5F600000000012F /* LedgerStateStore.swift */,
@@ -376,6 +404,8 @@
 				A1B2C3D4E5F6000000000119 /* KeychainAPIKeyStore.swift */,
 				A1B2C3D4E5F600000000011C /* ReceiptOCRService.swift */,
 				A1B2C3D4E5F60000000001F4 /* FishReceiptClient.swift */,
+				A1B2C3D4E5F6000000000D01 /* FishManualDraft.swift */,
+				A1B2C3D4E5F6000000000D02 /* FishManualPreview.swift */,
 				A1B2C3D4E5F60000000001F5 /* FishWeChatPairing.swift */,
 				A1B2C3D4E5F600000000011D /* VisionReceiptOCRService.swift */,
 				A1B2C3D4E5F6000000000139 /* MLKitReceiptOCRService.swift */,
@@ -602,6 +632,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4D6FB4AE9D625A4DBD5483EB /* FishLedgerQueue.swift in Sources */,
 				B1B2C3D4E5F6000000000201 /* ReceiptSplitterApp.swift in Sources */,
 				B1B2C3D4E5F6000000000208 /* PersistentModels.swift in Sources */,
 				B1B2C3D4E5F6000000000209 /* CoreModelMapper.swift in Sources */,
@@ -620,6 +651,8 @@
 				B1B2C3D4E5F6000000000219 /* KeychainAPIKeyStore.swift in Sources */,
 				B1B2C3D4E5F600000000021C /* ReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F60000000002F4 /* FishReceiptClient.swift in Sources */,
+				B1B2C3D4E5F6000000000D01 /* FishManualDraft.swift in Sources */,
+				B1B2C3D4E5F6000000000D02 /* FishManualPreview.swift in Sources */,
 				B1B2C3D4E5F60000000002F5 /* FishWeChatPairing.swift in Sources */,
 				B1B2C3D4E5F600000000021D /* VisionReceiptOCRService.swift in Sources */,
 				B1B2C3D4E5F6000000000239 /* MLKitReceiptOCRService.swift in Sources */,
@@ -657,6 +690,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5B8CBE849226CB120E6AE4EE /* FishLedgerQueueTests.swift in Sources */,
+				5B32F577960C5FB98B24A3B0 /* FishLedgerTransportTests.swift in Sources */,
+				B9AAF9583095DFE558EC7F6D /* FishPhotoLedgerTests.swift in Sources */,
+				85891AF4E254CBC71735A39B /* FishTrialEnrollmentTests.swift in Sources */,
+				19676E1CC6560E66A6C05969 /* FishTrialPrivacyTests.swift in Sources */,
+				26902C4CEE5C876089327CF0 /* TrialLANIntegrationTests.swift in Sources */,
 				B1B2C3D4E5F6000000000206 /* ReceiptSplitterAppTests.swift in Sources */,
 				B1B2C3D4E5F6000000000298 /* UISnapshotHarnessTests.swift in Sources */,
 				B1B2C3D4E5F6000000000299 /* OCRPreprocessingBenchTests.swift in Sources */,
@@ -670,6 +709,7 @@
 				B1B2C3D4E5F6000000000224 /* SettlementViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000228 /* LedgerViewModelTests.swift in Sources */,
 				B1B2C3D4E5F6000000000229 /* RecordViewModelTests.swift in Sources */,
+				B1B2C3D4E5F6000000000D03 /* FishManualDraftTests.swift in Sources */,
 				B1B2C3D4E5F6000000000231 /* LedgerExcelExporterTests.swift in Sources */,
 				B1B2C3D4E5F6000000000236 /* ReceiptItemTranslatorTests.swift in Sources */,
 				B1B2C3D4E5F600000000029F /* RecurringBillLedgerTests.swift in Sources */,
@@ -817,10 +857,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = Z4AWD7KH96;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = SplitSlip;
+				INFOPLIST_KEY_CFBundleDisplayName = "分账试用";
 				INFOPLIST_FILE = ReceiptSplitterApp/FishNetworking.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to photograph receipts for local OCR.";
@@ -837,7 +877,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterApp;
+				PRODUCT_BUNDLE_IDENTIFIER = org.dsh.trial.ledger;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -858,10 +898,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = Z4AWD7KH96;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = SplitSlip;
+				INFOPLIST_KEY_CFBundleDisplayName = "分账试用";
 				INFOPLIST_FILE = ReceiptSplitterApp/FishNetworking.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to photograph receipts for local OCR.";
@@ -878,7 +918,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterApp;
+				PRODUCT_BUNDLE_IDENTIFIER = org.dsh.trial.ledger;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -905,7 +945,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterAppTests;
+				PRODUCT_BUNDLE_IDENTIFIER = org.dsh.trial.ledger.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -931,7 +971,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.receiptsplitter.ReceiptSplitterAppTests;
+				PRODUCT_BUNDLE_IDENTIFIER = org.dsh.trial.ledger.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

@@ -8,6 +8,8 @@ final class SplitMatrixViewModel {
     let items: [ReceiptItem]
     let currency: Currency
     let isEditingExistingReceipt: Bool
+    // Only the existing local split editor has a set (possibly empty).
+    private var localAdjustmentIDs: Set<UUID>?
     var people: [Person]
     private(set) var shares: [ItemShare] = []
     /// 开局就按历史分法预填、且分法和"全员均摊"不一样的项目。用户一动这一行就
@@ -213,6 +215,35 @@ final class SplitMatrixViewModel {
         self.people = people
         self.currency = receipt.currency
         self.isEditingExistingReceipt = true
+        if receipt.desktopRevision == nil {
+            localAdjustmentIDs = Set(receiptItems.filter(LedgerBackup.isReceiptAdjustmentItem).map(\.id))
+        }
+    }
+
+    func isFixedAdjustment(_ item: ReceiptItem) -> Bool {
+        localAdjustmentIDs?.contains(item.id) == true
+    }
+
+    private var editableItems: [ReceiptItem] {
+        guard let localAdjustmentIDs, !localAdjustmentIDs.isEmpty else { return items }
+        return items.filter { !isFixedAdjustment($0) }
+    }
+
+    func saveIssue(in ledger: LedgerViewModel) -> String? {
+        let missing = "每个项目至少选择一个承担人"
+        guard let receipt, !items.isEmpty else { return missing }
+        if localAdjustmentIDs != nil {
+            guard ledger.hasReceiptMembers(receipt, shares: shares) else {
+                return "付款人或分摊人已不在账本里，请重新选择。"
+            }
+            do {
+                try LedgerBackup.checkFishReceipt(receipt, items: items, shares: shares)
+            } catch {
+                return "请核对每件商品的分摊金额和小票总额。"
+            }
+        }
+        let assigned = Set(shares.map(\.receiptItemId))
+        return editableItems.allSatisfy { assigned.contains($0.id) } ? nil : missing
     }
 
     func addPerson(_ person: Person) {
@@ -228,7 +259,7 @@ final class SplitMatrixViewModel {
     }
 
     func setParticipation(person: Person, for item: ReceiptItem, isSelected: Bool) {
-        guard people.contains(where: { $0.id == person.id }),
+        guard !isFixedAdjustment(item), people.contains(where: { $0.id == person.id }),
               items.contains(where: { $0.id == item.id }) else { return }
 
         let existingIndex = shares.firstIndex { $0.receiptItemId == item.id && $0.personId == person.id }
@@ -255,18 +286,17 @@ final class SplitMatrixViewModel {
     func applyEqualSplitToAllItems() {
         let participants = activePeople
         guard !participants.isEmpty else { return }
-        shares = Self.defaultShares(receiptItems: items, people: participants)
+        let history = shares.filter { localAdjustmentIDs?.contains($0.receiptItemId) == true }
+        shares = history + Self.defaultShares(receiptItems: editableItems, people: participants)
         suggestedItemIds.removeAll()
     }
 
     func toggleAllItems(for person: Person) {
-        let isSelectedInAllItems = items.allSatisfy { item in
-            shareAmount(itemId: item.id, personId: person.id) != nil
-        }
+        let isSelectedInAllItems = isParticipatingInAllItems(person: person)
         guard !(isSelectedInAllItems && activePeople.count <= 1) else { return }
 
         let shouldSelect = !isSelectedInAllItems
-        for item in items {
+        for item in editableItems {
             setParticipation(person: person, for: item, isSelected: shouldSelect)
         }
     }
@@ -280,13 +310,13 @@ final class SplitMatrixViewModel {
     }
 
     func isParticipatingInAllItems(person: Person) -> Bool {
-        !items.isEmpty && items.allSatisfy { item in
+        !items.isEmpty && editableItems.allSatisfy { item in
             isParticipating(person: person, in: item)
         }
     }
 
     func isParticipantActive(_ person: Person) -> Bool {
-        shares.contains { $0.personId == person.id }
+        shares.contains { $0.personId == person.id && localAdjustmentIDs?.contains($0.receiptItemId) != true }
     }
 
     func toggleParticipant(_ person: Person) {
@@ -323,7 +353,8 @@ final class SplitMatrixViewModel {
     }
 
     func updateManualShareAmount(item: ReceiptItem, person: Person, text: String) -> Bool {
-        guard shares.contains(where: { $0.receiptItemId == item.id && $0.personId == person.id }) else { return false }
+        guard !isFixedAdjustment(item),
+              shares.contains(where: { $0.receiptItemId == item.id && $0.personId == person.id }) else { return false }
         guard let amountMinor = Self.parseMinorUnits(from: text), amountMinor >= 0 else { return false }
         guard amountMinor <= item.amountMinor else { return false }
 

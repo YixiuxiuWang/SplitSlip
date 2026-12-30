@@ -4,7 +4,7 @@ import UIKit
 
 final class DeepSeekReceiptParser: Sendable {
     private let apiKey: String
-    private let session: URLSession
+    private let transport: TrialPaidTransport
     private let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     // Receipts longer than the threshold are split into chunks parsed in
     // parallel; wall-clock time then tracks the slowest chunk instead of the
@@ -23,9 +23,9 @@ final class DeepSeekReceiptParser: Sendable {
     // for queueing before the first token under load.
     private static let idleTimeout: TimeInterval = 60
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession? = nil) {
         self.apiKey = apiKey
-        self.session = session
+        self.transport = TrialPaidTransport(session: session)
     }
 
     func makeRequest(layout: OCRLayout, currency: Currency) throws -> URLRequest {
@@ -337,7 +337,7 @@ final class DeepSeekReceiptParser: Sendable {
     }
 
     private func streamedContent(for request: URLRequest) async throws -> String {
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await transport.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw DeepSeekReceiptParserError.invalidStatusCode(httpResponse.statusCode)
         }
