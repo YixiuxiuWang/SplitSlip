@@ -90,6 +90,7 @@ struct LedgerView: View {
 
                 HStack(spacing: Space.sm) {
                     DarkCurrencyPicker(selection: $selectedCurrency)
+                    HistoryLink(ledger: viewModel, placement: .clock)
                     HeroCircleButton(
                         icon: isExporting ? "hourglass" : "square.and.arrow.up",
                         label: "导出 Excel"
@@ -651,6 +652,7 @@ struct ReceiptDetailView: View {
                     VStack(alignment: .leading, spacing: 22) {
                         header(for: receipt)
                         summarySection(for: receipt)
+                        HistoryLink(ledger: viewModel, placement: .receipt(receipt.id))
                         itemsSection
                     }
                     .padding(24)
@@ -823,7 +825,8 @@ struct ReceiptDetailView: View {
     private func itemRow(_ item: ReceiptItem) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.name)
+                Text(UserDefaultsReceiptItemTranslationCache().translation(
+                    forNormalizedName: ReceiptItemTranslationService.normalizedKey(item.name))?.name ?? item.name)
                     .font(.headline)
                     .foregroundStyle(AppTheme.ink)
                 if let originalText = originalText(for: item) {

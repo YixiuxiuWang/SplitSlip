@@ -87,6 +87,42 @@ final class FishLedgerQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryWaitsForFishAndPersistsResurrectionAcrossLaunches() async throws {
+        let root = try temporaryDirectory()
+        let file = root.appendingPathComponent("History.log")
+        let e = Example()
+        let queue = try FishLedgerQueue(directory: root, pairingID: "a")
+        let written: HistoryStep
+        do {
+            let ledger = LedgerViewModel(storage: try store(root), history: LedgerHistory(file: file))
+            ledger.replaceLedger(with: e.seed)
+            let start = try XCTUnwrap(ledger.history.steps.last)
+            XCTAssertEqual(start.origin, .migration)
+            try e.start(queue)
+            _ = try e.save(ledger)
+            written = try XCTUnwrap(ledger.history.steps.last)
+            ledger.beforeFishImport = { (try? queue.requestReview()) != nil }
+            let undo = try ledger.historyPlan(start, wholeBook: true)
+            XCTAssertThrowsError(try ledger.restoreHistory(undo)) { XCTAssertEqual($0 as? HistoryProblem, .busy) }
+            XCTAssertEqual(ledger.receipts, [e.receipt])
+            try queue.recover(ledger)
+            try ledger.restoreHistory(undo)
+        }
+        do {
+            let ledger = LedgerViewModel(storage: try store(root), history: LedgerHistory(file: file))
+            XCTAssertEqual(ledger.currentSnapshot.retiredFishIDs, [e.id])
+            XCTAssertThrowsError(try e.save(ledger))
+            ledger.beforeFishImport = { (try? queue.requestReview()) != nil }
+            try ledger.restoreHistory(ledger.historyPlan(written, wholeBook: true))
+        }
+        let ledger = LedgerViewModel(storage: try store(root), history: LedgerHistory(file: file))
+        XCTAssertEqual(ledger.currentSnapshot.retiredFishIDs, [])
+        XCTAssertEqual(ledger.receipts, [e.receipt])
+        XCTAssertEqual(ledger.history.steps.map(\.origin), [.start, .migration, .fish, .rollback, .rollback])
+        XCTAssertEqual(try ledger.durableFishSnapshot(), ledger.currentSnapshot)
+    }
+
+    @MainActor
     func testQueueRequiresHighAndRejectsStaleWritersAcrossScenes() async throws {
         let root = try temporaryDirectory()
         let e = Example()

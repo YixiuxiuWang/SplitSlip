@@ -198,7 +198,8 @@ final class UISnapshotHarnessTests: XCTestCase {
         _ view: AnyView,
         size: CGSize,
         style: UIUserInterfaceStyle,
-        contentSize: UIContentSizeCategory
+        contentSize: UIContentSizeCategory,
+        settleTime: TimeInterval = 0.4
     ) -> (image: UIImage?, usedFallback: Bool) {
         // Two objects that RootTabView hands down. Nothing is paired and no request leaves the harness.
         let unpaired = FishWeChatPairing.State(current: { nil }, save: { _ in }, loadPending: { nil }, savePending: { _ in }, now: { 0 })
@@ -224,7 +225,7 @@ final class UISnapshotHarnessTests: XCTestCase {
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
         // 让 onAppear / 异步布局落定，否则会截到半成品。
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        if settleTime > 0 { RunLoop.main.run(until: Date().addingTimeInterval(settleTime)) }
 
         let renderer = UIGraphicsImageRenderer(size: size)
         let drawn = renderer.image { _ in
@@ -314,11 +315,173 @@ final class UISnapshotHarnessTests: XCTestCase {
         }
     }
 
+    static func timeHistory(_ ledger: LedgerViewModel, step: HistoryStep) {
+        let start = Date()
+        let timeline = snapshot(AnyView(NavigationStack { LedgerHistoryView(ledger: ledger) }),
+                                size: iPhone15, style: .light, contentSize: .large, settleTime: 0)
+        let first = Date()
+        let detail = snapshot(AnyView(NavigationStack { HistoryDetailView(ledger: ledger, step: step) }),
+                              size: iPhone15, style: .light, contentSize: .large, settleTime: 0)
+        let end = Date()
+        XCTAssertNotNil(timeline.image)
+        XCTAssertNotNil(detail.image)
+        print("HISTORY_RENDER timeline=\(first.timeIntervalSince(start)) detail=\(end.timeIntervalSince(first))")
+        XCTAssertLessThan(first.timeIntervalSince(start), 0.5)
+    }
+
+    func testHistoryScreensInLightAndDark() {
+        let pages = Self.screens().filter { $0.name.hasPrefix("history") }
+        XCTAssertEqual(pages.map(\.name), ["history", "history-amount", "history-split", "history-migration",
+                                          "history-confirm", "history-empty"])
+        for page in pages {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                autoreleasepool {
+                    let size = CGSize(width: Self.iPhone15.width, height: page.height ?? Self.iPhone15.height)
+                    let shot = Self.snapshot(page.content, size: size, style: style, contentSize: .large)
+                    XCTAssertNotNil(shot.image, page.name)
+                    XCTAssertFalse(shot.usedFallback, page.name)
+                }
+            }
+        }
+    }
+
+    private static func moveScreens() -> [Screen] {
+        final class DemoStore: LedgerStateStoring {
+            var saved: LedgerSnapshot?
+            func loadSnapshot() -> LedgerSnapshot? { saved }
+            func saveSnapshot(_ snapshot: LedgerSnapshot) { saved = snapshot }
+        }
+        let empty = LedgerViewModel(people: [], initialBalances: [:]).currentSnapshot
+        let old = MoveFixture.book(full: false)
+        let package = MovePackage(old: old, photos: MoveFixture.photos())
+        let first = try! MovePlan.make(package, into: empty)
+        let again = try! MovePlan.make(package, into: first.result)
+        var nearby = empty
+        MoveFixture.add(0, to: &nearby, delta: 2)
+        let possible = try! MovePlan.make(package, into: nearby)
+        var local = empty
+        local.people = [MoveFixture.person("白云")]
+        local.balanceBasis = [local.people[0].id: .init(usd: 824, rmb: -351)]
+        let different = try! MovePlan.make(package, into: local)
+        let store = DemoStore()
+        store.saved = first.result
+        let moved = LedgerViewModel(storage: store)
+        try? moved.history.moveImages.prepare(first.images)
+        func screen(_ name: String, _ view: some View) -> Screen {
+            Screen(name: "move-" + name, content: AnyView(
+                ScrollView {
+                    view.frame(maxWidth: .infinity, alignment: .leading).padding(Space.xl)
+                }.appScreenBackground()
+            ))
+        }
+        func preview(_ name: String, _ plan: MovePlan) -> Screen {
+            Screen(name: "move-" + name, content: AnyView(
+                ScrollView {
+                    MovePreview(plan: plan, include: .constant([])).padding(Space.xl)
+                }
+                .appScreenBackground()
+                .safeAreaInset(edge: .bottom) { MoveCommitButton(plan: plan) {} }
+            ))
+        }
+        return [
+            screen("guide", MoveInstructions {}),
+            preview("first", first),
+            preview("again", again),
+            preview("possible", possible),
+            preview("different", different),
+            screen("finished", MoveFinished(ledger: moved, plan: first) {}),
+            screen("inbox", MoveInbox(ledger: moved))
+        ]
+    }
+
+    func testMoveScreens() {
+        let screens = Self.moveScreens()
+        XCTAssertEqual(Set(screens.map(\.name)), Set("move-guide,move-first,move-again,move-possible,move-different,move-finished,move-inbox".components(separatedBy: ",")))
+        for screen in screens {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                autoreleasepool {
+                    let capture = Self.snapshot(screen.content, size: Self.iPhone15, style: style, contentSize: .large)
+                    XCTAssertFalse(capture.usedFallback)
+                    XCTAssertEqual(capture.image.map(Self.isBlank), false, screen.name)
+                }
+            }
+        }
+    }
+
+    private static func historyScreens() -> [Screen] {
+        let history = LedgerHistory()
+        var book = LedgerViewModel(storage: HistoryTestStore()).currentSnapshot
+        history.open(book)
+        let now = Date.now
+        @discardableResult
+        func record(_ origin: HistoryOrigin, _ title: String? = nil, _ mutate: (inout LedgerSnapshot) -> Void) -> HistoryStep {
+            let previous = book
+            mutate(&book)
+            book.retiredFishIDs = []
+            history.record(from: previous, to: book, origin: origin, title: title,
+                           date: now.addingTimeInterval(Double(history.steps.count * 420)))
+            return history.steps.last!
+        }
+        let member = person("小林", hex: AppTheme.alexHex)
+        record(.phone) { $0.people.append(member) }
+        let g = HistorySamples.graph(book, name: "楼下面馆", amount: 1500, fish: true)
+        record(.fish) { HistorySamples.insert(g, into: &$0) }
+        let amount = record(.phone) {
+            $0.receipts[0].rawTotalMinor = 1800
+            $0.receiptItems[0].amountMinor = 1800
+            $0.itemShares[0].amountMinor = 1800
+        }
+        let split = record(.phone) {
+            $0.itemShares[0].amountMinor = 900
+            $0.itemShares.append(ItemShare(id: UUID(), receiptItemId: g.receiptItems[0].id,
+                                           personId: $0.selfPerson.id, amountMinor: 900, isManualOverride: false))
+        }
+        record(.phone) {
+            $0.settlements.append(Settlement(id: UUID(), fromPersonId: member.id, toPersonId: $0.selfPerson.id,
+                                             currency: .usd, amountMinor: 900, date: now, note: nil, createdAt: now))
+        }
+        record(.recurring) { b in
+            HistorySamples.insert(HistorySamples.graph(b, name: "每月水费", amount: 3210), into: &b)
+        }
+        let batch = record(.migration) { b in
+            for i in 1...18 {
+                HistorySamples.insert(HistorySamples.graph(b, name: "老街小店 \(i)", amount: 1300 + i * 20), into: &b)
+            }
+        }
+        record(.phone) { b in
+            b.pantryProfiles.append(.init(strictKey: "rice", looseKey: "rice", displayName: "米", unitGrams: 500,
+                                          nutrition: nil, updatedAt: now))
+        }
+        record(.phone) { b in
+            let line = b.receiptItems.removeLast()
+            b.itemShares.removeAll { $0.receiptItemId == line.id }
+            b.receipts.removeLast()
+        }
+        record(.rollback, "撤掉：删了 老街小店 18") { b in
+            HistorySamples.insert(HistorySamples.graph(b, name: "老街小店 18", amount: 1660), into: &b)
+        }
+        let store = HistoryTestStore()
+        store.book = book
+        let ledger = LedgerViewModel(storage: store, history: history)
+        let preview = try! ledger.historyPlan(amount, wholeBook: false)
+        func page<V: View>(_ name: String, _ view: V, height: CGFloat? = nil) -> Screen {
+            Screen(name: name, content: AnyView(NavigationStack { view }), height: height)
+        }
+        return [
+            page("history", LedgerHistoryView(ledger: ledger), height: 1220),
+            page("history-amount", HistoryDetailView(ledger: ledger, step: amount)),
+            page("history-split", HistoryDetailView(ledger: ledger, step: split)),
+            page("history-migration", HistoryDetailView(ledger: ledger, step: batch), height: 1200),
+            page("history-confirm", HistoryConfirmView(ledger: ledger, plan: preview, completed: {})),
+            page("history-empty", LedgerHistoryView(ledger: LedgerViewModel()))
+        ]
+    }
+
     private static func screens() -> [Screen] {
         let ledger = demoLedgerViewModel()
         let settings = SettingsViewModel()
         let now = snapshotNow
-        return [
+        return historyScreens() + moveScreens() + [
             Screen(name: "record", content: AnyView(
                 RecordView(ledgerViewModel: ledger, defaultCurrency: .usd, onReceiptSaved: {})
             )),

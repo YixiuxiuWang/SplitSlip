@@ -50,7 +50,7 @@ struct ReceiptSplitterApp: App {
         let container = Self.makeModelContainer()
         let session = FishManualSession()
         modelContainer = container
-        ledger = LedgerViewModel(storage: SwiftDataLedgerStateStore(modelContext: container.mainContext))
+        ledger = LedgerViewModel(storage: SwiftDataLedgerStateStore(modelContext: container.mainContext), history: .local())
         _fishSession = StateObject(wrappedValue: session)
         session.prepare(ledger)
     }

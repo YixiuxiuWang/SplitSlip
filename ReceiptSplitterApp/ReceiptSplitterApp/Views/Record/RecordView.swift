@@ -69,6 +69,7 @@ struct RecordView: View {
                         }.font(.footnote).fixedSize(horizontal: false, vertical: true)
                     }
 
+                    MoveInbox(ledger: ledgerViewModel)
                     Button(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
                             (needsNewPickup ? "重新收取小票" : "继续校对小票")) {
                         if viewModel.desktopPhoto == nil {
