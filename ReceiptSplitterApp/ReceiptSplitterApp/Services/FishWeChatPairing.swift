@@ -50,10 +50,12 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         let now: @MainActor () -> Int64
     }
     private let state: State
+    private let expectedPort: Int
     private let send: FishReceiptClient.Send?
     private let nextRound: (@MainActor (FishWeChatPairing) async -> [String: String]?)?
 
     override init() {
+        expectedPort = FishPairing.port
         let temporary = KeychainAPIKeyStore(service: KeychainAPIKeyStore.trialService, account: "pending-wechat")
         state = State(current: { try FishPairing.current() }, save: { try FishPairing.store.saveAPIKey($0) },
                       loadPending: {
@@ -70,7 +72,9 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
 
     init(state: State,
          nextRound: @escaping @MainActor (FishWeChatPairing) async -> [String: String]? = { _ in nil },
-         send: @escaping FishReceiptClient.Send) {
+         expectedPort: Int = FishPairing.port,
+         send: FishReceiptClient.Send? = nil) {
+        self.expectedPort = expectedPort
         self.state = state
         self.send = send
         self.nextRound = nextRound
@@ -113,7 +117,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
     }
 
     private func anonymous(_ request: FishClaim) throws -> FishReceiptClient {
-        makeClient(try FishPairing(request.origin + "#" + request.pin + "." + String(repeating: "0", count: 64)))
+        makeClient(try FishPairing(request.origin + "#" + request.pin + "." + String(repeating: "0", count: 64), expectedPort: expectedPort))
     }
 
     private func selectClaim(_ candidates: [String: String]) async throws -> FishClaim? {
@@ -153,7 +157,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         }
         guard grant.state == "paired", let token = grant.token else { throw FishReceiptError.invalidPairing }
         let credential = request.origin + "#" + request.pin + "." + token
-        let granted = makeClient(try FishPairing(credential))
+        let granted = makeClient(try FishPairing(credential, expectedPort: expectedPort))
         try await granted.validateForActivation(replacing: nil)
         try Task.checkCancellation()
         guard try state.current() == nil, try pending()?.claim == request.claim else {
@@ -174,7 +178,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         for origin in [original] + alternatives {
             try Task.checkCancellation()
             let value = origin + "#" + saved.pin + "." + saved.token
-            guard let target = try? FishPairing(value) else { continue }
+            guard let target = try? FishPairing(value, expectedPort: expectedPort) else { continue }
             let client = makeClient(target)
             guard let result = try? await client.activation(replacing: saved) else { continue }
             try Task.checkCancellation()

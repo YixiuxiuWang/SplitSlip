@@ -13,9 +13,9 @@ struct FishPairing: Equatable, Sendable {
     let pin: String
     let token: String
 
-    init(_ value: String) throws {
+    init(_ value: String, expectedPort: Int = FishPairing.port) throws {
         guard var parts = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme == "https", let host = parts.host, let port = parts.port, port == Self.port,
+              parts.scheme == "https", let host = parts.host, let port = parts.port, port == expectedPort,
               parts.user == nil, parts.password == nil, parts.query == nil, ["", "/"].contains(parts.path),
               let fragment = parts.fragment else { throw FishReceiptError.invalidPairing }
         let octets = host.split(separator: ".", omittingEmptySubsequences: false)

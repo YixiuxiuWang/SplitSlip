@@ -59,11 +59,7 @@ struct RootTabView: View {
             }
             .task(id: scenePhase == .active) {
                 guard scenePhase == .active else { return }
-                while !Task.isCancelled {
-                    fishSession.start(ledgerViewModel)
-                    if fishSession.waiting == .unpaired { fishPairing.requestCheck() }
-                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                }
+                await fishSession.runForeground(ledgerViewModel, pairing: fishPairing)
             }
             .onChange(of: fishPairing.pairedEpoch) { _, _ in fishSession.start(ledgerViewModel) }
     }

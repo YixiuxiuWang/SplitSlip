@@ -392,6 +392,14 @@ final class FishManualSession: ObservableObject {
         }
     }
 
+    func runForeground(_ ledgerViewModel: LedgerViewModel, pairing fishPairing: FishWeChatPairing) async {
+        while !Task.isCancelled {
+            start(ledgerViewModel)
+            if waiting == .unpaired { fishPairing.requestCheck() }
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+        }
+    }
+
     func start(_ ledger: LedgerViewModel) {
         guard (try? bind(ledger)) != nil else { return }
         let client = configured()
