@@ -34,6 +34,7 @@ struct SettingsView: View {
                     .cardEntrance(0)
 
                     if let ledgerViewModel {
+                        HistoryLink(ledger: ledgerViewModel, placement: .settings)
                         FishPairingHint()
                         NavigationLink("跟鱼同步") { FishSyncView(ledger: ledgerViewModel) }
                     }

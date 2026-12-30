@@ -30,7 +30,7 @@ struct HistoryStep: Codable, Identifiable, Equatable {
     let checkpoint: Bool
 
     var moment: String {
-        date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().hour(.twoDigits(amPM: .omitted)).minute())
+        AppDateFormat.monthDay(date) + " " + date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
     }
 }
 
@@ -57,16 +57,18 @@ private struct HistoryRows<T: Codable & Identifiable & Equatable>: Codable where
     let old: [Row]
     let new: [Row]
 
+    // The editor moves a replaced graph to the end of the line/share arrays.
+    // Moving across other receipts must never make those receipts undo targets.
+    let oldOrder: [UUID]?
+    let newOrder: [UUID]?
+
     static func differences(_ a: [T], _ b: [T]) -> Set<UUID> {
         if a == b { return [] }
         let left = Dictionary(a.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let right = Dictionary(b.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var keys = Set(left.keys).symmetricDifference(right.keys)
-        let before = a.filter { right[$0.id] != nil }
-        let after = b.filter { left[$0.id] != nil }
-        for (x, y) in zip(before, after) where x != y {
-            keys.insert(x.id)
-            keys.insert(y.id)
+        var keys = Set(left.keys)
+        for value in b {
+            if left[value.id] == value { keys.remove(value.id) }
+            else { keys.insert(value.id) }
         }
         return keys
     }
@@ -79,17 +81,34 @@ private struct HistoryRows<T: Codable & Identifiable & Equatable>: Codable where
         }
         old = part(a)
         new = part(b)
+        if a == b || a.lazy.map(\.id).filter({ !keys.contains($0) })
+            .elementsEqual(b.lazy.map(\.id).filter { !keys.contains($0) }) {
+            oldOrder = nil
+            newOrder = nil
+        } else {
+            oldOrder = a.map(\.id)
+            newOrder = b.map(\.id)
+        }
     }
 
     var ids: Set<UUID> { Set(old.map(\.value.id)).union(new.map(\.value.id)) }
     var empty: Bool { old.isEmpty && new.isEmpty }
 
     func apply(_ values: inout [T], reverse: Bool, removing extra: Set<UUID> = []) {
-        guard !empty || !extra.isEmpty else { return }
+        let order = reverse ? oldOrder : newOrder
+        guard !empty || !extra.isEmpty || order != nil else { return }
         let removed = ids.union(extra)
         values.removeAll { removed.contains($0.id) }
         for row in reverse ? old : new {
             values.insert(row.value, at: min(row.index, values.count))
+        }
+        if let order {
+            let byID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var ordered = order.compactMap { byID[$0] }.makeIterator()
+            let keys = Set(order)
+            for i in values.indices where keys.contains(values[i].id) {
+                if let value = ordered.next() { values[i] = value }
+            }
         }
     }
 }
@@ -137,6 +156,16 @@ private struct HistoryDelta: Codable {
             for book in [a, b] {
                 for split in book.itemShares where splits.contains(split.id) { touched.insert(split.receiptItemId) }
             }
+        }
+        if !a.receiptItems.lazy.map(\.id).elementsEqual(b.receiptItems.lazy.map(\.id)) {
+            let old = Dictionary(grouping: a.receiptItems, by: \.receiptId)
+            for (id, lines) in Dictionary(grouping: b.receiptItems, by: \.receiptId)
+                where old[id]?.map(\.id) != lines.map(\.id) { tickets.insert(id) }
+        }
+        if !a.itemShares.lazy.map(\.id).elementsEqual(b.itemShares.lazy.map(\.id)) {
+            let old = Dictionary(grouping: a.itemShares, by: \.receiptItemId)
+            for (id, rows) in Dictionary(grouping: b.itemShares, by: \.receiptItemId)
+                where old[id]?.map(\.id) != rows.map(\.id) { touched.insert(id) }
         }
         if !touched.isEmpty {
             for book in [a, b] {
@@ -239,7 +268,8 @@ private extension HistoryDelta {
             return "更新了商品档案 \(item.displayName)"
         }
         if !stock.empty { return "更新了冰箱" }
-        return "更新了期初余额"
+        if !openingOld.isEmpty || !openingNew.isEmpty { return "更新了期初余额" }
+        return "调整了账本顺序"
     }
 
     func keywords(_ a: LedgerSnapshot, _ b: LedgerSnapshot) -> String {
@@ -526,4 +556,8 @@ final class LedgerHistory {
             if book.balanceBasis[id] == nil { book.balanceBasis[id] = prior.balanceBasis[id] }
         }
     }
+}
+
+extension HistoryComparison {
+    var receiptIDs: Set<UUID> { HistoryDelta(before, after).receipts.ids }
 }

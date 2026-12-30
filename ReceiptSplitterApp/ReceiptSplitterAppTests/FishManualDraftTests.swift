@@ -360,6 +360,30 @@ final class FishManualDraftTests: XCTestCase {
         return try plan(add(number, "面", amount, [amount / 2, amount / 2]), seed).candidate(in: seed)
     }
 
+    func testHistoryRestoredFishTicketAcceptsNextEdit() throws {
+        let f = fixture()
+        try f.seed(7)
+        let q = try f.queue()
+        let original = add(10, "面", 3600, [1800, 1800])
+        let incoming = try plan(original, f.ledger.currentSnapshot)
+        try q.begin(incoming)
+        XCTAssertTrue(try q.recover(f.ledger))
+        let written = try XCTUnwrap(f.ledger.history.steps.last)
+        XCTAssertEqual(written.origin, .fish)
+        try f.ledger.restoreHistory(f.ledger.historyPlan(written, wholeBook: false))
+        XCTAssertEqual(f.ledger.currentSnapshot.retiredFishIDs, [id(10)])
+        XCTAssertThrowsError(try incoming.candidate(in: f.ledger.currentSnapshot))
+        let removed = try XCTUnwrap(f.ledger.history.steps.last)
+        try f.ledger.restoreHistory(f.ledger.historyPlan(removed, wholeBook: false))
+        XCTAssertEqual(f.ledger.currentSnapshot.retiredFishIDs, [])
+        let updated = line("面", 3200, [1600, 1600])
+        let edit = ticket(11, "edit", target: 10, before: try graph(10, f.ledger.currentSnapshot),
+                          after: #"{"mode":"line","receipt":\#(updated)}"#)
+        try q.begin(plan(edit, f.ledger.currentSnapshot))
+        XCTAssertTrue(try q.recover(f.ledger))
+        XCTAssertEqual(f.ledger.receipts.first?.rawTotalMinor, 3200)
+    }
+
     func testShared1CrashAfterSecondWriteAndLostFirstAck() async throws {
         let initial = try noodles(10)
         let f = fixture(initial)

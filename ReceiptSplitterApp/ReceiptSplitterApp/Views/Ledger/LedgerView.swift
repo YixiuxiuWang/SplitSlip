@@ -96,6 +96,7 @@ struct LedgerView: View {
                 HeroPanelTitle(title: "未结账款", subtitle: "按人查看，两套账本互不抵消")
 
                 HStack(spacing: 8) {
+                    HistoryLink(ledger: viewModel, placement: .clock)
                     HeroCircleButton(
                         icon: isExporting ? "hourglass" : "square.and.arrow.up",
                         label: "导出 Excel"
@@ -718,6 +719,7 @@ struct ReceiptDetailView: View {
                     VStack(alignment: .leading, spacing: 22) {
                         header(for: receipt)
                         summarySection(for: receipt)
+                        HistoryLink(ledger: viewModel, placement: .receipt(receipt.id))
                         itemsSection
                     }
                     .padding(24)

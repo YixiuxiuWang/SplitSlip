@@ -81,6 +81,7 @@
 		B9AAF9583095DFE558EC7F6D /* FishPhotoLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13680D4E34DB810CB73AE65 /* FishPhotoLedgerTests.swift */; };
 		5B32F577960C5FB98B24A3B0 /* FishLedgerTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63C3135AC660A3977164329A /* FishLedgerTransportTests.swift */; };
 		5B8CBE849226CB120E6AE4EE /* FishLedgerQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */; };
+		F1CEB77A4E6FF74A71C2067F /* LedgerHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11BF9291F00F045A453DB42 /* LedgerHistoryTests.swift */; };
 		F1A34FA5D97A7CA143949CB3 /* SplitMatrixViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12F1784DD7707B1F7122255 /* SplitMatrixViewModelTests.swift */; };
 		F13D6B4DB685C3A75A38B612 /* SettlementViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14C65DE06BF57CD0F50D6AF /* SettlementViewModelTests.swift */; };
 		F1937964509E571AEE53DBC3 /* SettingsViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F127CCED4E5227F7BC0736E9 /* SettingsViewModelTests.swift */; };
@@ -184,6 +185,7 @@
 		E13680D4E34DB810CB73AE65 /* FishPhotoLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishPhotoLedgerTests.swift; sourceTree = "<group>"; };
 		63C3135AC660A3977164329A /* FishLedgerTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishLedgerTransportTests.swift; sourceTree = "<group>"; };
 		75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishLedgerQueueTests.swift; sourceTree = "<group>"; };
+		F11BF9291F00F045A453DB42 /* LedgerHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerHistoryTests.swift; sourceTree = "<group>"; };
 		F12F1784DD7707B1F7122255 /* SplitMatrixViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitMatrixViewModelTests.swift; sourceTree = "<group>"; };
 		F14C65DE06BF57CD0F50D6AF /* SettlementViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettlementViewModelTests.swift; sourceTree = "<group>"; };
 		F127CCED4E5227F7BC0736E9 /* SettingsViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModelTests.swift; sourceTree = "<group>"; };
@@ -325,6 +327,7 @@
 			isa = PBXGroup;
 			children = (
 				75433AB53E601C80CA9CF726 /* FishLedgerQueueTests.swift */,
+				F11BF9291F00F045A453DB42 /* LedgerHistoryTests.swift */,
 				F12F1784DD7707B1F7122255 /* SplitMatrixViewModelTests.swift */,
 				F14C65DE06BF57CD0F50D6AF /* SettlementViewModelTests.swift */,
 				F127CCED4E5227F7BC0736E9 /* SettingsViewModelTests.swift */,
@@ -604,6 +607,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5B8CBE849226CB120E6AE4EE /* FishLedgerQueueTests.swift in Sources */,
+				F1CEB77A4E6FF74A71C2067F /* LedgerHistoryTests.swift in Sources */,
 				F1A34FA5D97A7CA143949CB3 /* SplitMatrixViewModelTests.swift in Sources */,
 				F13D6B4DB685C3A75A38B612 /* SettlementViewModelTests.swift in Sources */,
 				F1937964509E571AEE53DBC3 /* SettingsViewModelTests.swift in Sources */,
