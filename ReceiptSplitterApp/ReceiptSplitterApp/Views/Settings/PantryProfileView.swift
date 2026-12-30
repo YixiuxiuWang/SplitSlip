@@ -107,13 +107,11 @@ struct PantryProfileView: View {
                     if index < min(gaps.count, 50) - 1 { Divider() }
                 }
             }
-            .background(AppTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         }
     }
 
     private func gapRow(_ gap: PantryProfileGap) -> some View {
-        HStack(spacing: Space.md) {
+        AdaptiveHStack(spacing: Space.md, alignment: .center) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(gap.displayName)
                     .font(.subheadline.weight(.semibold))
@@ -178,7 +176,7 @@ struct PantryProfileView: View {
                             existing: profile
                         )
                     } label: {
-                        HStack(spacing: Space.md) {
+                        AdaptiveHStack(spacing: Space.md, alignment: .center) {
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 Text(profile.displayName)
                                     .font(.subheadline.weight(.semibold))
@@ -201,8 +199,6 @@ struct PantryProfileView: View {
                     if index < filled.count - 1 { Divider() }
                 }
             }
-            .background(AppTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
         }
     }
 
@@ -330,6 +326,8 @@ struct PantryProfileEditSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .appScreenBackground()
             .navigationTitle("填写档案")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -350,14 +348,15 @@ struct PantryProfileEditSheet: View {
     /// 现在给输入框 `minWidth` 和更高的 `layoutPriority`，让标题去换行，
     /// 再补一个占位符，至少有个看得见、点得到的目标。
     private func numberField(_ title: String, unit: String, text: Binding<String>) -> some View {
-        HStack(spacing: Space.sm) {
+        AdaptiveHStack(spacing: Space.sm, alignment: .center) {
             Text(title)
                 .layoutPriority(0)
             Spacer(minLength: 8)
             TextField("0", text: text)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
-                .frame(minWidth: 72, idealWidth: 96, maxWidth: 120)
+                .frame(minWidth: 72, idealWidth: 96, maxWidth: 160)
+                .accessibilityLabel(title + "，" + unit)
                 .layoutPriority(1)
             Text(unit)
                 .font(.caption)

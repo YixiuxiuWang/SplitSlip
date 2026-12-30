@@ -37,13 +37,30 @@ struct RecordView: View {
         NavigationStack {
             GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: Space.lg) {
                     // 英雄面板自带水平内缩，所以它不能吃外层的 24pt 边距；
                     // 用负边距抵掉，其余内容照旧。
                     header
                         .padding(.horizontal, -24)
-                        .cardEntrance(0)
 
+                    AdaptiveHStack(spacing: Space.lg, alignment: .center) {
+                        Button {
+                            showPhotoPicker = true
+                        } label: {
+                            Label("从相册上传", systemImage: "photo")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+                        Button {
+                            showManualEntry = true
+                        } label: {
+                            Label("手动录入", systemImage: "square.and.pencil")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.primary)
+                    .disabled(!viewModel.canStartPhoto)
                     FishPairingHint()
                     if let notice = FishCopy.arrivals(fishSession.received) {
                         NavigationLink(notice) {
@@ -51,52 +68,6 @@ struct RecordView: View {
                                 .environmentObject(fishPairing)
                         }.font(.footnote).fixedSize(horizontal: false, vertical: true)
                     }
-
-                    // 首屏内容不多，原来全堆在顶上、下面空掉快一半。
-                    // 用两个 Spacer 把三个圆钮吊在剩余空间的中间，草稿卡沉到底部。
-                    // 外面套 GeometryReader + minHeight 是为了让 Spacer 在
-                    // ScrollView 里真的能撑开——内容变长时仍然照常滚动。
-                    Spacer(minLength: 12)
-
-                    VStack(spacing: 20) {
-                        CircularIconButton(
-                            systemName: "camera.fill",
-                            title: "拍照识别",
-                            subtitle: "拍摄小票并识别",
-                            size: 152,
-                            variant: .primary,
-                            action: openCamera
-                        )
-                        .frame(maxWidth: .infinity)
-
-                        HStack(spacing: 40) {
-                            // 三个录入方式各一个色：靠颜色形成肌肉记忆。
-                            // 主钮（拍照）保持主题绿——它是默认路径，不该跟另外两个平起平坐。
-                            Button {
-                                showPhotoPicker = true
-                            } label: {
-                                CircularIconLabel(
-                                    systemName: "square.and.arrow.up",
-                                    title: "上传",
-                                    tint: AppTheme.paletteColor(AppTheme.alexHex)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
-
-                            CircularIconButton(
-                                systemName: "plus",
-                                title: "手动",
-                                tint: AppTheme.paletteColor(AppTheme.benHex)
-                            ) {
-                                showManualEntry = true
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(!viewModel.canStartPhoto)
-
-                    Spacer(minLength: 12)
 
                     Button(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
                             (needsNewPickup ? "重新收取小票" : "继续校对小票")) {
@@ -108,6 +79,10 @@ struct RecordView: View {
                             showReview = true
                         }
                     }
+                    .font(.headline)
+                    .padding(.vertical, Space.md)
+                    .frame(maxWidth: .infinity)
+                    .background(AppTheme.chipTint, in: RoundedRectangle(cornerRadius: Radius.small))
                     .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
                     if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
                         discardDesktopButton
@@ -138,15 +113,14 @@ struct RecordView: View {
                     }
                     statusContent
                     pendingRecurringEntry
-                    draftEntry.cardEntrance(hasPendingRecurring ? 2 : 1)
+                    draftEntry
                     recentlyRecorded
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 20)
                 .padding(.bottom, 32)
                 .frame(minHeight: proxy.size.height, alignment: .top)
             }
-            .appScreenBackground()
+            .oceanScreen()
             .toolbar(.hidden, for: .navigationBar)
             }
             .navigationDestination(isPresented: $showManualEntry) {
@@ -280,6 +254,30 @@ struct RecordView: View {
                     set: { viewModel.selectedCurrency = $0 }
                 ))
             }
+            Button(action: openCamera) {
+                AdaptiveHStack(spacing: Space.lg, alignment: .center) {
+                    Image(systemName: "doc.viewfinder")
+                        .font(.system(size: 60, weight: .light))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("拍照识别").font(.title2.bold())
+                        Text("拍摄小票并识别").font(.subheadline)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 21))
+                        .frame(width: 44, height: 44)
+                        .background(AppTheme.onHero, in: Circle())
+                        .foregroundStyle(AppTheme.heroTop)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, Space.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(AppTheme.onHero)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!viewModel.canStartPhoto)
         }
     }
 
@@ -313,7 +311,6 @@ struct RecordView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .appCard(cornerRadius: 20, padding: 16)
-        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private var processingCard: some View {
@@ -323,7 +320,6 @@ struct RecordView: View {
                     .tint(AppTheme.primary)
                 Text(viewModel.processingStatusText ?? "处理中…")
                     .font(.subheadline.weight(.semibold))
-                    .contentTransition(.opacity)
                 Spacer()
             }
             HStack(spacing: 8) {
@@ -393,7 +389,6 @@ struct RecordView: View {
                 }
                 .appCard(cornerRadius: Radius.card, padding: 0)
             }
-            .cardEntrance(hasPendingRecurring ? 3 : 2)
         }
     }
 
@@ -428,7 +423,6 @@ struct RecordView: View {
                 .appCard(cornerRadius: Radius.compact, padding: 16)
             }
             .buttonStyle(CardButtonStyle())
-            .cardEntrance(1)
         }
     }
 

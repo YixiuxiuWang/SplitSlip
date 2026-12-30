@@ -12,6 +12,8 @@ private enum RootTab: Hashable {
 
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var savedNotice: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: RootTab
     @State private var ledgerViewModel: LedgerViewModel
     @State private var settingsViewModel: SettingsViewModel
@@ -82,10 +84,14 @@ struct RootTabView: View {
             RecordView(ledgerViewModel: ledgerViewModel, defaultCurrency: settingsViewModel.defaultCurrency,
                        autoPickup: selectedTab == .record && scenePhase == .active, pairingEpoch: fishPairing.pairedEpoch) {
                 selectedTab = .ledger
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                    savedNotice = UUID()
+                }
+                UIAccessibility.post(notification: .announcement, argument: "记好一笔")
             }
             .tag(RootTab.record)
             .toolbar(.hidden, for: .tabBar)
-            LedgerView(viewModel: ledgerViewModel)
+            LedgerView(viewModel: ledgerViewModel, showingSavedNotice: savedNotice != nil)
                 .tag(RootTab.ledger)
                 .toolbar(.hidden, for: .tabBar)
             SpendStatsView(viewModel: ledgerViewModel, settingsViewModel: settingsViewModel)
@@ -99,12 +105,28 @@ struct RootTabView: View {
         .task(id: scenePhase == .active ? fishPairing.checkID : nil) {
             if scenePhase == .active { await fishSession.runPairing(fishPairing) }
         }
-        .safeAreaInset(edge: .bottom) {
-            // Slide the bar away while typing; a floating capsule hovering on
-            // top of the keyboard reads as a glitch, not a design choice.
+        .overlay(alignment: .bottom) {
+            if savedNotice != nil && selectedTab == .ledger {
+                HStack(spacing: Space.sm) {
+                    FishFigure(pose: .done, width: 56)
+                    Text("记好一笔").font(.headline).foregroundStyle(AppTheme.onHero)
+                }
+                .padding(.vertical, Space.xs)
+                .padding(.horizontal, Space.lg)
+                .background(AppTheme.heroBottom, in: Capsule())
+                .padding(.bottom, Space.sm)
+                .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(false)
+            }
+        }
+        .task(id: savedNotice) {
+            guard let notice = savedNotice else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled && savedNotice == notice { savedNotice = nil }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isKeyboardVisible {
-                GlassTabBar(selection: $selectedTab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                OceanTabBar(selection: $selectedTab)
             }
         }
         .appRootEnvironment()
@@ -120,20 +142,17 @@ struct RootTabView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            withAnimation(.snappy(duration: 0.25)) { isKeyboardVisible = true }
+            isKeyboardVisible = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            withAnimation(.snappy(duration: 0.25)) { isKeyboardVisible = false }
+            isKeyboardVisible = false
         }
     }
 }
 
-/// Custom floating glass tab bar. Replaces the opaque system bar with a
-/// translucent capsule so the themed background weaves behind it. Driven by the
-/// same `selectedTab` binding, so the `TabView` still owns per-tab state.
-private struct GlassTabBar: View {
+private struct OceanTabBar: View {
     @Binding var selection: RootTab
-    @Namespace private var pillNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Item: Identifiable {
         let tab: RootTab
@@ -144,8 +163,8 @@ private struct GlassTabBar: View {
 
     private let items: [Item] = [
         Item(tab: .record, icon: "camera", label: "录入"),
-        Item(tab: .ledger, icon: "person.2", label: "账本"),
-        Item(tab: .stats, icon: "chart.pie", label: "统计"),
+        Item(tab: .ledger, icon: "book.closed", label: "账本"),
+        Item(tab: .stats, icon: "chart.bar", label: "统计"),
         Item(tab: .settings, icon: "gearshape", label: "设置")
     ]
 
@@ -153,31 +172,21 @@ private struct GlassTabBar: View {
         HStack(spacing: 4) {
             ForEach(items) { item in
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.72)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                         selection = item.tab
                     }
                 } label: {
                     let isSelected = selection == item.tab
                     VStack(spacing: 3) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .symbolVariant(isSelected ? .fill : .none)
-                            .symbolEffect(.bounce, value: isSelected)
                         Text(item.label)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(isSelected ? AppTheme.primary : AppTheme.quiet)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background {
-                        // Shared geometry so the pill glides between tabs
-                        // instead of blinking out and back in.
-                        if isSelected {
-                            Capsule()
-                                .fill(AppTheme.primary.opacity(0.14))
-                                .matchedGeometryEffect(id: "selection-pill", in: pillNamespace)
-                        }
-                    }
+                    .padding(.vertical, Space.sm)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -185,14 +194,9 @@ private struct GlassTabBar: View {
                 .accessibilityAddTraits(selection == item.tab ? .isSelected : [])
             }
         }
-        .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().stroke(AppTheme.line.opacity(0.6), lineWidth: 1)
-        }
-        .shadow(color: AppTheme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
-        .padding(.horizontal, 28)
-        .padding(.bottom, 4)
+        .padding(.horizontal, Space.md)
+        .background(AppTheme.surface, ignoresSafeAreaEdges: .bottom)
+        .overlay(alignment: .top) { Divider().overlay(AppTheme.lineSoft) }
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

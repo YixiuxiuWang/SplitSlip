@@ -26,11 +26,8 @@ struct FridgeView: View {
         _editingBatch = State(initialValue: nil)
     }
 
-    /// 各卡的身份色。**都搭在主题绿上，不是取代它**——
-    /// 页面底色、控件、标签栏仍然是那身绿，各卡的色只落在头部图标和主数字上。
-    /// 取值全部来自既有调色板。
     private static let stockTint = AppTheme.paletteColor(AppTheme.selfHex)      // 海蓝：生鲜
-    private static let timelineTint = AppTheme.primary               // 主题绿：结构性的那张
+    private static let timelineTint = AppTheme.primary               // 主题蓝：结构性的那张
     private static let proteinTint = AppTheme.paletteColor(AppTheme.warmHex)    // 紫红：吃进去的能量
     private static let nutritionTint = AppTheme.paletteColor(AppTheme.benHex)   // 紫：模型算出来的
 
@@ -63,10 +60,10 @@ struct FridgeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            summaryCard.cardEntrance(0)
-            urgencyCard.cardEntrance(1)
-            proteinCard.cardEntrance(2)
-            nutritionCard.cardEntrance(3)
+            summaryCard
+            urgencyCard
+            proteinCard
+            nutritionCard
         }
         // 用 fullScreenCover + 透明背景托浮层：这样虚化层能盖满整屏（含标签栏），
         // 卡片自己居中浮着。换成 .sheet 就只能贴在底边，且盖不住标签栏。
@@ -95,7 +92,6 @@ struct FridgeView: View {
                     Text("\(inFridge.count)")
                         .displayNumber()
                         .foregroundStyle(Self.stockTint)
-                        .contentTransition(.numericText())
                     Text("样")
                         .font(.fieldLabel)
                         .foregroundStyle(AppTheme.muted)
@@ -118,9 +114,7 @@ struct FridgeView: View {
             // 一条条点是体力活，而绝大多数的答案就是「吃完了」。
             if !presumed.isEmpty {
                 Button {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        _ = viewModel.confirmAllPresumedFinished()
-                    }
+                    _ = viewModel.confirmAllPresumedFinished()
                 } label: {
                     HStack(spacing: Space.sm) {
                         Image(systemName: "checkmark.circle.fill")
@@ -231,6 +225,7 @@ struct FridgeView: View {
                 }
 
                 ProteinTrendChart(points: points, tint: Self.proteinTint)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .frame(height: trendChartHeight)
 
                 VStack(alignment: .leading, spacing: 6) {

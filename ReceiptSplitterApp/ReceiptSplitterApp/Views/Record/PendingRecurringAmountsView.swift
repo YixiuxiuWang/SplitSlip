@@ -14,8 +14,10 @@ struct PendingRecurringAmountsView: View {
         List {
             ForEach(entries) { entry in
                 PendingRecurringAmountRow(entry: entry, ledgerViewModel: ledgerViewModel)
+                    .listRowBackground(Color.clear)
             }
         }
+        .listStyle(.plain)
         .navigationTitle("待填金额")
         .navigationBarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
@@ -25,7 +27,7 @@ struct PendingRecurringAmountsView: View {
                 EmptyStateView(
                     icon: "dollarsign.circle",
                     title: "没有待填的定期账单",
-                    tint: Color(hex: AppTheme.warmHex)
+                    tint: AppTheme.paletteColor(AppTheme.warmHex)
                 )
             }
         }
@@ -62,7 +64,7 @@ private struct PendingRecurringAmountRow: View {
                     .clipShape(Capsule())
             }
 
-            HStack(spacing: 10) {
+            AdaptiveHStack(spacing: Space.md, alignment: .center) {
                 TextField("金额", text: $amountText)
                     .keyboardType(.decimalPad)
                     .textFieldStyle(.roundedBorder)
@@ -71,6 +73,7 @@ private struct PendingRecurringAmountRow: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AppTheme.primary)
+                .foregroundStyle(AppTheme.onAccent)
                 .disabled(amountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 

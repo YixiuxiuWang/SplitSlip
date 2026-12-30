@@ -69,6 +69,9 @@ struct FishSyncView: View {
 
     var body: some View {
         Form {
+            FishFigure(pose: .call, width: 108)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             if !session.busy && session.waiting == .unpaired && session.issue != .permission {
                 FishPairingHint()
             } else {
@@ -81,7 +84,7 @@ struct FishSyncView: View {
                     }.disabled(session.busy)
                 }
             }
-        }.navigationTitle("跟鱼同步").glassTabBarClearance()
+        }.scrollContentBackground(.hidden).appScreenBackground().navigationTitle("跟鱼同步").glassTabBarClearance()
     }
 }
 

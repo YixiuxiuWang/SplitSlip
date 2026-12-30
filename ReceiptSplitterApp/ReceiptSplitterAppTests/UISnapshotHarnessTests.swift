@@ -334,6 +334,13 @@ final class UISnapshotHarnessTests: XCTestCase {
                 RecordView(ledgerViewModel: demoRecordPendingRecurringLedgerViewModel(),
                            defaultCurrency: .usd, onReceiptSaved: {})
             ), height: 1600),
+            Screen(name: "settlement", content: AnyView(
+                SettlementSheet(viewModel: SettlementViewModel(currency: .usd, maxAmountMinor: 9850))
+            )),
+            Screen(name: "sync", content: AnyView(NavigationStack { FishSyncView(ledger: ledger) })),
+            Screen(name: "search-empty", content: AnyView(NavigationStack { AllReceiptsView(viewModel: ledger) })),
+            Screen(name: "ledger-empty", content: AnyView(LedgerView(viewModel: demoEmptyRecurringLedgerViewModel()))),
+            Screen(name: "ledger-long", content: AnyView(LedgerView(viewModel: demoNegativeLedgerViewModel(debt: 98_765_432)))),
             Screen(name: "ledger", content: AnyView(LedgerView(viewModel: ledger))),
             // 净额为负：英雄卡走另一条配色分支（浅玫瑰），跟正数那条是两套颜色，
             // 只渲正数等于只测了一半。
@@ -999,7 +1006,7 @@ final class UISnapshotHarnessTests: XCTestCase {
     }
 
     /// 我欠别人更多的账本，专供英雄卡负数配色。
-    private static func demoNegativeLedgerViewModel() -> LedgerViewModel {
+    private static func demoNegativeLedgerViewModel(debt: Int = 4210) -> LedgerViewModel {
         let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
         let alex = person("Alex", hex: AppTheme.alexHex, order: 1)
         let mia = person("Mia", hex: AppTheme.miaHex, order: 2)
@@ -1007,7 +1014,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             selfPerson: me,
             people: [alex, mia],
             initialBalances: [
-                alex.id: .init(usd: -4210, rmb: 0),
+                alex.id: .init(usd: -debt, rmb: 0),
                 mia.id: .init(usd: 900, rmb: 0),
             ]
         )

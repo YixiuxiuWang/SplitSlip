@@ -3,6 +3,7 @@ import ReceiptSplitterCore
 
 struct LedgerView: View {
     let viewModel: LedgerViewModel
+    var showingSavedNotice = false
     @State private var showAddPerson = false
     @State private var selectedCurrency: Currency = .usd
     @State private var exportedLedgerFile: LedgerExportFile?
@@ -13,24 +14,20 @@ struct LedgerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: Space.md) {
                     // 英雄区**满幅出血**，不吃外层水平边距——整页唯一一块深色，
                     // 一眼就知道这页在讲什么。其余分段自己留边距。
-                    heroPanel.cardEntrance(0)
-                    VStack(alignment: .leading, spacing: 26) {
-                        settlementCTA.cardEntrance(1)
+                    heroPanel
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        settlementCTA
                         peopleSection
-                            .cardEntrance(2)
-                            .animation(.snappy(duration: 0.3), value: viewModel.people.isEmpty)
                         recentSection
-                            .cardEntrance(3)
-                            .animation(.snappy(duration: 0.3), value: viewModel.receipts.isEmpty)
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, Space.xl)
                 }
                 .padding(.bottom, 32)
             }
-            .appScreenBackground()
+            .oceanScreen()
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showAddPerson) {
                 AddPersonSheet { name, themeColorHex in
@@ -74,28 +71,21 @@ struct LedgerView: View {
         }
     }
 
-    // MARK: - 英雄区
+    // MARK: - 账本页头
 
-    /// 页头和净额合成的一块深色面板，满幅出血、向上盖过状态栏。
-    ///
-    /// 原来是「浅色页头 + 浅色卡片」两段，跟下面一摞白卡长得一模一样，
-    /// 整页没有任何视觉锚点——通篇浅薄荷绿配浅白，对比度天生就低，
-    /// 看着像个通用模板。现在把标题、操作、货币、净额全收进一块深林绿面板：
-    /// 整页只有这一块深色，它就是这一页的脸。
-    ///
-    /// **正负不再换整块面板的颜色**，只换数字的颜色——面板是稳定的身份底，
-    /// 语义色落在金额上，跟下面每一行的绿/红数字是同一套规则。
     private var heroPanel: some View {
         let totals = viewModel.outstandingTotal(for: selectedCurrency)
         let net = totals.theyOweMe - totals.iOwe
         let total = totals.theyOweMe + totals.iOwe
         let hasBalance = totals.theyOweMe != 0 || totals.iOwe != 0
 
-        return HeroPanel {
-            AdaptiveHStack(spacing: 8) {
-                HeroPanelTitle(title: "未结账款", subtitle: "按人查看，两套账本互不抵消")
+        return HeroPanel(pose: showingSavedNotice ? nil : (viewModel.receipts.isEmpty && !hasBalance ? .sleep : .peek)) {
+            AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+                Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Space.sm) {
+                    DarkCurrencyPicker(selection: $selectedCurrency)
                     HeroCircleButton(
                         icon: isExporting ? "hourglass" : "square.and.arrow.up",
                         label: "导出 Excel"
@@ -108,8 +98,7 @@ struct LedgerView: View {
                 }
             }
 
-            DarkCurrencyPicker(selection: $selectedCurrency)
-
+            Text("两套账本互不抵消").font(.supporting).foregroundStyle(AppTheme.onHeroMuted)
             if hasBalance {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(netLabel(net))
@@ -120,15 +109,14 @@ struct LedgerView: View {
                     // 字号拉到 52：整页最大的东西就该是这个数。
                     // 等宽数字，切换货币/金额跳动时不会左右晃。
                     Text(AmountFormatter.signed(net, currency: selectedCurrency))
-                        .displayNumber(size: 44)
+                        .displayNumber(size: 48)
                         .foregroundStyle(Self.heroAmountColor(net: net))
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                        .contentTransition(.numericText())
 
                     AdaptiveHStack(spacing: 22) {
-                        heroStat(icon: "arrow.down.left", title: "共收", amount: totals.theyOweMe)
-                        heroStat(icon: "arrow.up.right", title: "共付", amount: totals.iOwe)
+                        heroStat(icon: "arrow.down.left", title: "待收", amount: totals.theyOweMe)
+                        heroStat(icon: "arrow.up.right", title: "待付", amount: totals.iOwe)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -157,7 +145,7 @@ struct LedgerView: View {
     private func heroStat(icon: String, title: String, amount: Int) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon)
-                .font(.caption.weight(.bold))
+                .font(.system(size: 14, weight: .bold))
                 .frame(width: 26, height: 26)
                 .background(.white.opacity(0.18))
                 .clipShape(Circle())
@@ -189,29 +177,19 @@ struct LedgerView: View {
             NavigationLink {
                 SettlementOverviewView(viewModel: viewModel)
             } label: {
-                HStack(spacing: Space.lg) {
-                    // 用蓝色而不是主题绿：下面每一行的绿/红都是「一笔钱」的语义，
-                    // 而这里是个**导航动作**。同色会让它读起来像又一条余额。
-                    ZStack {
-                        Circle()
-                            .fill(AppTheme.paletteColor(AppTheme.alexHex).opacity(0.16))
-                            .frame(width: 42, height: 42)
-                        Image(systemName: "arrow.left.arrow.right")
-                            .foregroundStyle(AppTheme.paletteColor(AppTheme.alexHex))
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("结算总览")
-                            .font(.headline)
-                        Text("\(viewModel.outstandingPeople.count) 人待结清")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.muted)
-                    }
+                AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+                    Text("未结账款")
+                        .font(.cardTitle)
                     Spacer()
+                    Text("\(viewModel.outstandingPeople.count) 人待结清")
+                        .font(.supporting)
+                        .foregroundStyle(AppTheme.muted)
+                    Text("结算总览").font(.rowTitle).foregroundStyle(AppTheme.primary)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: Radius.compact, padding: 16)
+                .contentShape(Rectangle())
             }
             .buttonStyle(CardButtonStyle())
         }
@@ -248,13 +226,11 @@ struct LedgerView: View {
             }
             .frame(maxWidth: .infinity)
             .appCard(cornerRadius: Radius.card, padding: 24)
-            .transition(.move(edge: .top).combined(with: .opacity))
         } else {
             VStack(spacing: 14) {
                 peopleList
                 settledSection
             }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -264,14 +240,6 @@ struct LedgerView: View {
             if activePeople.isEmpty {
                 allSettledHint
             } else {
-                // 三块独立白板 → 一张带分隔线的卡。
-                //
-                // 每人一张浮动卡的时候，卡与卡之间的间距和卡内的留白差不多，
-                // 读起来是「三个不相干的东西」，而它们其实是一份名单。
-                // 合并之后成组、也更紧凑（省掉两倍的卡片内边距）。
-                //
-                // 点击区没有变：每行仍然是各自的 `NavigationLink`，
-                // 只是按下态从整卡缩放换成了行底色高亮。
                 VStack(spacing: 0) {
                     ForEach(Array(activePeople.enumerated()), id: \.element.id) { index, person in
                         personLink(person)
@@ -280,7 +248,7 @@ struct LedgerView: View {
                                 .overlay(AppTheme.lineSoft)
                                 // 分隔线从文字起始处开始，避开头像——
                                 // 通栏分隔线会把头像那一列切断，看起来像表格。
-                                .padding(.leading, Space.xl + 52 + Space.lg)
+                                .padding(.leading, Space.lg + 44)
                         }
                     }
                 }
@@ -299,7 +267,7 @@ struct LedgerView: View {
     private func settledGroup(_ settledPeople: [Person]) -> some View {
         LazyVStack(spacing: 14) {
             Button {
-                withAnimation(.snappy(duration: 0.25)) { showSettled.toggle() }
+                showSettled.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.seal.fill")
@@ -390,7 +358,6 @@ struct LedgerView: View {
                     Spacer()
                 }
                 .appCard(cornerRadius: Radius.compact, padding: 16)
-                .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 ForEach(viewModel.receipts(matching: "", currency: nil).prefix(6).map { $0 }) { receipt in
                     NavigationLink {
@@ -399,7 +366,6 @@ struct LedgerView: View {
                         ReceiptRowLabel(receipt: receipt)
                     }
                     .buttonStyle(CardButtonStyle())
-                    .scrollEntrance()
                 }
             }
         }
@@ -418,60 +384,35 @@ struct ReceiptRowLabel: View {
     var body: some View {
         let tint = AppTheme.categoryColor(receipt.category)
 
-        return HStack(spacing: 14) {
-            // 图标按分类走。原来每一行都是同一个 `doc.text`——
-            // 一列长得一模一样的图标等于没有图标，白占一个位置。
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 42, height: 42)
+        return AdaptiveHStack(spacing: Space.md, alignment: .center) {
+            HStack(spacing: Space.md) {
                 Image(systemName: receipt.category?.symbolName ?? "tag.fill")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(tint)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text(receipt.merchantName)
-                    .font(.headline)
-                    .lineLimit(1)
-
-                // 日期和金额做成标签：两个都是「这一笔的元数据」，
-                // 排成一行胶囊比一个当副标题、一个飘在右边更成组，也更好扫。
-                HStack(spacing: 6) {
-                    chip(Self.receiptDateFormatter.string(from: receipt.date),
-                         background: AppTheme.surfaceTint,
-                         foreground: AppTheme.muted)
-                    chip(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString,
-                         background: tint.opacity(0.14),
-                         foreground: AppTheme.ink,
-                         monospaced: true)
+                    .frame(width: 42, height: 42)
+                    .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: Radius.small))
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(receipt.merchantName).font(.rowTitle).lineLimit(2)
+                    Text(Self.receiptDateFormatter.string(from: receipt.date))
+                        .font(.supporting).foregroundStyle(AppTheme.muted)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.quiet)
+            HStack(spacing: Space.sm) {
+                Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
+                    .font(.headline.bold()).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.quiet)
+                    .accessibilityHidden(true)
+            }
+            .layoutPriority(1)
         }
-        .padding(.horizontal, showsCard ? 0 : Space.lg)
         .padding(.vertical, showsCard ? 0 : Space.md)
         .modifier(OptionalCard(enabled: showsCard, cornerRadius: Radius.compact))
     }
 
-    private func chip(_ text: String, background: Color, foreground: Color,
-                      monospaced: Bool = false) -> some View {
-        Text(text)
-            .font(.caption.weight(monospaced ? .semibold : .medium))
-            .monospacedDigit()
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(background))
-            .lineLimit(1)
-    }
-
-    // 收据日期按 UTC 午夜存储，展示也用 UTC，保证显示日期与小票上印的一致
     private static let receiptDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -484,7 +425,7 @@ struct ReceiptRowLabel: View {
 }
 
 /// Searchable, currency-filterable list of every receipt, newest first.
-private struct AllReceiptsView: View {
+struct AllReceiptsView: View {
     let viewModel: LedgerViewModel
     @State private var searchText = ""
     @State private var currencyFilter: CurrencyFilter = .all
@@ -528,7 +469,7 @@ private struct AllReceiptsView: View {
                         icon: "doc.text.magnifyingglass",
                         title: "没有匹配的账单",
                         message: "换个商家名或币种再试试",
-                        tint: AppTheme.paletteColor(AppTheme.alexHex)
+                        tint: AppTheme.paletteColor(AppTheme.alexHex), pose: .search
                     )
                     .padding(.top, 40)
                 } else {
@@ -539,7 +480,6 @@ private struct AllReceiptsView: View {
                             ReceiptRowLabel(receipt: receipt)
                         }
                         .buttonStyle(CardButtonStyle())
-                        .scrollEntrance()
                     }
                 }
             }
@@ -592,7 +532,7 @@ private struct SettlementOverviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("全部结清？", isPresented: $showSettleAllConfirm, titleVisibility: .visible) {
             Button("全部结清", role: .destructive) {
-                withAnimation(.snappy(duration: 0.3)) { _ = viewModel.settleAllBalances() }
+                _ = viewModel.settleAllBalances()
             }
             Button("取消", role: .cancel) {}
         } message: {

@@ -28,26 +28,26 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // 英雄面板自带水平内缩，抵掉外层的 24pt。
                     HeroPanel {
-                        HeroPanelTitle(title: "小鱼记账", subtitle: "设置与成员管理")
+                        HeroPanelTitle(title: "设置", subtitle: "小鱼记账 · 偏好与成员管理")
                     }
                     .padding(.horizontal, -24)
-                    .cardEntrance(0)
 
                     if let ledgerViewModel {
                         FishPairingHint()
                         NavigationLink("跟鱼同步") { FishSyncView(ledger: ledgerViewModel) }
                     }
-                    preferencesSection.cardEntrance(2)
-                    budgetSection.cardEntrance(3)
-                    membersSection.cardEntrance(4)
-                    pantrySection.cardEntrance(5)
-                    recurringBillsSection.cardEntrance(6)
+                    preferencesSection
+                    budgetSection
+                    membersSection
+                    pantrySection
+                    recurringBillsSection
                     dataBackupSection
                     aboutFooter
                 }
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.bottom, Space.xxl)
             }
-            .appScreenBackground()
+            .oceanScreen()
             .toolbar(.hidden, for: .navigationBar)
             .onAppear { syncBudgetTexts() }
             .sensoryFeedback(.success, trigger: saveSuccessCount)
@@ -286,6 +286,7 @@ struct SettingsView: View {
                                     Circle()
                                         .fill(AppTheme.paletteColor(person.themeColorHex))
                                         .frame(width: 34, height: 34)
+                                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                                         .overlay {
                                             Text(String(person.name.prefix(1)))
                                                 .font(.subheadline.weight(.bold))
@@ -398,14 +399,14 @@ struct SettingsView: View {
                     .foregroundStyle(AppTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 10) {
+                AdaptiveHStack(spacing: Space.md, alignment: .center) {
                     Button {
                         exportBackup()
                     } label: {
                         Label("导出账本", systemImage: "square.and.arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
+                            .frame(minHeight: 44)
                             .background(AppTheme.primary)
                             .foregroundStyle(AppTheme.onAccent)
                             .clipShape(Capsule())
@@ -420,7 +421,7 @@ struct SettingsView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.primary)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
+                            .frame(minHeight: 44)
                             .background(AppTheme.chipTint)
                             .clipShape(Capsule())
                     }
@@ -431,7 +432,6 @@ struct SettingsView: View {
                     Label(backupFeedback, systemImage: "checkmark.circle.fill")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(AppTheme.primary)
-                        .transition(.opacity)
                 }
             }
             .appCard(cornerRadius: Radius.card, padding: 20)
@@ -500,9 +500,7 @@ struct SettingsView: View {
             return
         }
         pendingImportSnapshot = nil
-        withAnimation(.easeInOut(duration: 0.2)) {
-            backupFeedback = "已从备份恢复账本"
-        }
+        backupFeedback = "已从备份恢复账本"
         saveSuccessCount += 1
     }
 
@@ -527,12 +525,6 @@ struct SettingsView: View {
         return version
     }()
 
-    /// 每个 section 一个颜色，而不是六个一样的绿圆。
-    ///
-    /// 调色板里本来就有六个色，之前全app只用了主题绿一个，白白浪费。
-    /// 设置页是最适合上色的地方：六个 section 彼此无关、需要快速定位，
-    /// 颜色在这儿是**导航线索**而不是装饰——扫一眼就知道「橙色那块是预算」。
-    /// 取值仍然全部来自既有调色板，不新增色相。
     private func sectionIcon(_ systemName: String, tint: Color) -> some View {
         Image(systemName: systemName)
             .font(.subheadline.weight(.semibold))

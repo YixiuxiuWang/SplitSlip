@@ -87,8 +87,6 @@ struct CircularIconLabel: View {
                 .overlay {
                     Circle().strokeBorder(rimGradient, lineWidth: variant == .primary ? 1 : 0.5)
                 }
-                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.12 : 0.06), radius: variant == .primary ? 4 : 3, x: 0, y: variant == .primary ? 2 : 1)
-                .shadow(color: AppTheme.ink.opacity(variant == .primary ? 0.14 : 0.08), radius: variant == .primary ? 20 : 12, x: 0, y: variant == .primary ? 12 : 6)
             Text(title)
                 .font(.headline)
                 .foregroundStyle(AppTheme.ink)

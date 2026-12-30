@@ -70,24 +70,23 @@ struct SpendStatsView: View {
                     } else if viewModel.receipts.isEmpty {
                         emptyState
                     } else {
-                        summaryCard.scrollEntrance().cardEntrance(0)
-                        budgetCard.scrollEntrance().cardEntrance(1)
-                        trendCard.scrollEntrance().cardEntrance(2)
-                        dailyCostCard.scrollEntrance().cardEntrance(3)
-                        categoryCard.scrollEntrance().cardEntrance(4)
-                        merchantCard.scrollEntrance().cardEntrance(5)
-                        itemsCard.scrollEntrance().cardEntrance(6)
+                        summaryCard
+                        budgetCard
+                        trendCard
+                        dailyCostCard
+                        categoryCard
+                        merchantCard
+                        itemsCard
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 20)
                 .padding(.bottom, 32)
             }
             // 这一页把导航栏藏了、自己起了 NavigationStack，TabView 的
             // safeAreaInset 传不进来，最后一张卡会被悬浮标签栏压住
             // （实测冰箱那半的「自动估算」按钮点不到）。
             .glassTabBarClearance()
-            .appScreenBackground()
+            .oceanScreen()
             .toolbar(.hidden, for: .navigationBar)
         }
     }
@@ -108,10 +107,13 @@ struct SpendStatsView: View {
 
     private var header: some View {
         HeroPanel {
-            HeroPanelTitle(
-                title: "统计",
-                subtitle: section == .spending ? "按小票消费日期统计我的花费" : "冰箱里有什么，以及吃进去多少蛋白质"
-            )
+            HStack(spacing: Space.md) {
+                HeroPanelTitle(
+                    title: "统计",
+                    subtitle: section == .spending ? "按小票消费日期统计我的花费" : "冰箱里有什么，以及吃进去多少蛋白质"
+                )
+                if section == .spending { FishFigure(pose: .count, width: 76) }
+            }
 
             DarkSegmentedControl(
                 values: StatsSection.allCases,
@@ -152,7 +154,6 @@ struct SpendStatsView: View {
         let ratio = Double(current - previous) / Double(previous)
         guard abs(ratio) >= 0.005 else { return ("持平", AppTheme.muted) }
         let arrow = ratio > 0 ? "↑" : "↓"
-        // 花费涨了是红、跌了是绿——跟余额那套「绿=对我有利」是同一个直觉。
         let tint = ratio > 0 ? AppTheme.paletteColor(AppTheme.negativeHex) : AppTheme.primary
         return ("\(arrow)\(Int((abs(ratio) * 100).rounded()))%", tint)
     }
@@ -175,7 +176,6 @@ struct SpendStatsView: View {
                     .foregroundStyle(AppTheme.muted)
                 Text(Money(minorUnits: current, currency: selectedCurrency).displayString)
                     .displayNumber()
-                    .contentTransition(.numericText())
             }
 
             Rectangle()
@@ -215,7 +215,6 @@ struct SpendStatsView: View {
                 Text(Money(minorUnits: Int(perDay.rounded()), currency: selectedCurrency).displayString)
                     .displayNumber()
                     .foregroundStyle(Self.dailyCostTint)
-                    .contentTransition(.numericText())
                 Text("/ 天")
                     .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
@@ -281,6 +280,7 @@ struct SpendStatsView: View {
             }
 
             TrendChart(points: points, labels: labels, averageMajor: averageMajor)
+                .dynamicTypeSize(...DynamicTypeSize.large)
                 .frame(height: trendChartHeight)
         }
         .appCard(cornerRadius: Radius.card, padding: 22)
@@ -489,13 +489,12 @@ struct SpendStatsView: View {
             Text(Money(minorUnits: merchant.amountMinor, currency: selectedCurrency).displayString)
                 .font(.metricSmall)
                 // 墨色，不是名次色：金额压在**同色**的浅色条上，
-                // 用名次色写就是浅绿字配浅绿底，几乎读不出来。
                 // 颜色由左边的名次徽章去扛，数字只管好读。
                 .foregroundStyle(AppTheme.ink)
                 .monospacedDigit()
         }
         .padding(.horizontal, 14)
-        .frame(height: 46)
+        .frame(minHeight: 46)
         .background(alignment: .leading) {
             GeometryReader { proxy in
                 LinearGradient(
@@ -753,7 +752,7 @@ private struct TrendChart: View {
     }
 
     private var axisMarks: some AxisContent {
-        AxisMarks(values: labels) { value in
+        AxisMarks(values: labels.enumerated().compactMap { index, label in index.isMultiple(of: 2) || labels.count < 7 ? label : nil }) { value in
             AxisValueLabel {
                 if let label = value.as(String.self) {
                     Text(label)
@@ -782,8 +781,6 @@ private struct TrendChart: View {
 /// （跟统计页其它图表放一起，样式统一），得让隔壁文件用得到。
 struct ProteinTrendChart: View {
     let points: [WeeklyProteinPoint]
-    /// 跟所在卡片的身份色一致。卡头是橙的、主数字是橙的，图却是薄荷绿，
-    /// 三者对不上——身份色得贯穿到图里，一张卡才是一个整体。
     var tint: Color = AppTheme.primary
 
     private struct Row: Identifiable {

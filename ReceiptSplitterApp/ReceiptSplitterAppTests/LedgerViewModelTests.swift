@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import ReceiptSplitterApp
 import ReceiptSplitterCore
 
@@ -181,6 +182,35 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(AppTheme.displayHex("#5b7f75"), AppTheme.primaryHex)
         XCTAssertEqual(AppTheme.displayHex("#AF52DE"), "#AF52DE")
         XCTAssertEqual(Set(AppTheme.personColorPalette).count, 6)
+    }
+
+    @MainActor
+    func testOceanTextContrastInBothAppearances() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            func luminance(_ color: Color) -> CGFloat {
+                let resolved = UIColor(color).resolvedColor(with: traits)
+                var r, g, b, alpha: CGFloat
+                (r, g, b, alpha) = (0, 0, 0, 0)
+                XCTAssertTrue(resolved.getRed(&r, green: &g, blue: &b, alpha: &alpha))
+                func linear(_ value: CGFloat) -> CGFloat {
+                    value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+                }
+                return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            }
+            func check(_ text: Color, _ base: Color) {
+                let a = luminance(text), b = luminance(base)
+                XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5)
+            }
+            let labels = [AppTheme.ink, AppTheme.muted, AppTheme.quiet, AppTheme.primary, AppTheme.negative]
+            for label in labels + AppTheme.personColorPalette.map(AppTheme.paletteColor) {
+                check(label, AppTheme.background)
+                check(label, AppTheme.surface)
+            }
+            check(AppTheme.onAccent, AppTheme.primary)
+            check(AppTheme.onHeroMuted, AppTheme.heroTop)
+            check(AppTheme.onHeroDebt, AppTheme.heroBottom)
+        }
     }
 
     func testDefaultPeopleUseRMBSciPaletteColors() {

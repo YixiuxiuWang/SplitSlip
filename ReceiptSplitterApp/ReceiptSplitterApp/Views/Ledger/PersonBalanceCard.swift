@@ -11,33 +11,30 @@ struct PersonBalanceCard: View {
     var showsCard = true
 
     var body: some View {
-        HStack(spacing: Space.lg) {
-            PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 52)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(person.name)
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.ink)
-                    // 单行省略，不折行：名字折成两行时金额会对不齐整摞卡片的行高，
-                    // 跟分账 chip、人头栏的截断方式也一致。全名留给读屏。
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(balanceDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        AdaptiveHStack(spacing: Space.md, alignment: .center) {
+            HStack(spacing: Space.md) {
+                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 44)
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(person.name)
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.ink)
+                        .lineLimit(2)
+                    Label(balanceDescription, systemImage: direction)
+                        .font(.supporting)
+                        .foregroundStyle(AppTheme.amountColor(minorUnits: selectedAmount))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             Text(displayAmount)
-                .font(.title3.weight(.bold))
+                .font(.title3.bold())
                 .foregroundStyle(AppTheme.amountColor(minorUnits: selectedAmount))
                 .monospacedDigit()
-                .contentTransition(.numericText())
                 .lineLimit(1)
-                .layoutPriority(1)
+                .minimumScaleFactor(0.55)
         }
-        .padding(.horizontal, showsCard ? 0 : Space.xl)
-        .padding(.vertical, showsCard ? 0 : Space.lg)
+        .padding(.vertical, showsCard ? 0 : Space.md)
+        .accessibilityElement(children: .combine)
         .modifier(OptionalCard(enabled: showsCard))
     }
 
@@ -54,14 +51,13 @@ struct PersonBalanceCard: View {
         AmountFormatter.signed(selectedAmount, currency: selectedCurrency)
     }
 
+    private var direction: String {
+        if selectedAmount == 0 { return "checkmark" }
+        return selectedAmount > 0 ? "arrow.down.left" : "arrow.up.right"
+    }
+
     private var balanceDescription: String {
-        switch selectedAmount {
-        case let amount where amount > 0:
-            return "欠我 \(Money(minorUnits: amount, currency: selectedCurrency).displayString)"
-        case let amount where amount < 0:
-            return "我欠 TA \(Money(minorUnits: abs(amount), currency: selectedCurrency).displayString)"
-        default:
-            return "已结清"
-        }
+        if selectedAmount == 0 { return "已结清" }
+        return selectedAmount > 0 ? "对方欠我" : "我欠对方"
     }
 }

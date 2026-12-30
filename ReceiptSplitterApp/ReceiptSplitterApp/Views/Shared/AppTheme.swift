@@ -78,7 +78,6 @@ enum AppTheme {
     static let primary = Color(lightHex: primaryHex, darkHex: "#78DEFF")
     static let negative = Color(lightHex: negativeHex, darkHex: "#FFA6BF")
     static let onAccent = Color(lightHex: surfaceHex, darkHex: "#101A40")
-    static let cardShadow = Color.clear
 
     static func amountColor(minorUnits: Int) -> Color {
         if minorUnits > 0 { return primary }
@@ -175,7 +174,6 @@ struct PillSegmentedControl<Value: Hashable>: View {
     /// 固定段宽（货币这种等宽缩写用）；nil 则按文字宽度自适应（中文标签用）。
     var fixedSegmentWidth: CGFloat?
 
-    @Namespace private var pillNamespace
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var segmentHeight: CGFloat = 30
     @ScaledMetric(relativeTo: .caption) private var flexibleHorizontalPadding: CGFloat = 16
@@ -189,11 +187,8 @@ struct PillSegmentedControl<Value: Hashable>: View {
         return HStack(spacing: 4) {
             ForEach(values, id: \.self) { value in
                 Button {
-                    // Animated so every `.contentTransition(.numericText())`
-                    // downstream (balances, hero net, stats) actually rolls.
-                    withAnimation(.snappy(duration: 0.3)) {
-                        selection = value
-                    }
+
+                    selection = value
                 } label: {
                     Text(title(value))
                         .font(.fieldLabel)
@@ -211,7 +206,6 @@ struct PillSegmentedControl<Value: Hashable>: View {
                             if selection == value {
                                 Capsule()
                                     .fill(AppTheme.primary)
-                                    .matchedGeometryEffect(id: "segment-pill", in: pillNamespace)
                             }
                         }
                 }
@@ -269,32 +263,20 @@ struct AddButtonLabel: View {
 
     var body: some View {
         Image(systemName: "plus")
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .frame(width: Self.size, height: Self.size)
     }
 }
 
-/// Press feedback for tappable cards: a subtle scale + dim on touch so cards
-/// feel physical instead of flat. Apply in place of `.buttonStyle(.plain)`.
 struct CardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.92 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.72), value: configuration.isPressed)
+            .contentShape(Rectangle())
+            .background(configuration.isPressed ? AppTheme.surfaceTint : .clear)
     }
 }
 
-/// 合并列表里单行的按下态。
-///
-/// `CardButtonStyle` 是整卡缩放，用在合并卡的某一行上会看起来像那一行要飞出去。
-/// 行级反馈用底色高亮更合适——范围就是这一行，也不会推动周围的布局。
-struct RowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? AppTheme.surfaceTint : .clear)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
-    }
-}
+typealias RowButtonStyle = CardButtonStyle
 
 /// 按开关决定要不要套卡片外壳。
 struct OptionalCard: ViewModifier {
@@ -311,34 +293,40 @@ struct OptionalCard: ViewModifier {
     }
 }
 
-/// Friendly empty-state block: a themed icon in a soft gradient disc above a
-/// title and optional one-line hint. Replaces the plain system `ContentUnavailableView`
-/// so empty screens still feel designed.
+enum FishPose: String {
+    case peek, sleep, count, box, rewind, done, search, call
+}
+
+struct FishFigure: View {
+    let pose: FishPose
+    let width: CGFloat
+
+    var body: some View {
+        Image(decorative: "Fish-" + pose.rawValue)
+            .resizable()
+            .scaledToFit()
+            .frame(width: width)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct EmptyStateView: View {
     let icon: String
     let title: String
     var message: String? = nil
-    /// 跟着所在页的语义色走。不给就用主题绿。
-    /// 空态原来通篇一个绿，跟它所在的那张卡/那一页毫无关系；
-    /// 带上色之后，「统计页的空态」和「冰箱的空态」一眼就分得出。
     var tint: Color = AppTheme.primary
+    var pose: FishPose? = nil
 
     var body: some View {
         VStack(spacing: Space.md) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.18), tint.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 78, height: 78)
-                    .overlay { Circle().strokeBorder(tint.opacity(0.18), lineWidth: 1) }
+            if let pose {
+                FishFigure(pose: pose, width: 108)
+            } else {
                 Image(systemName: icon)
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.largeTitle)
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
             }
             Text(title)
                 .font(.rowTitle)
@@ -356,43 +344,18 @@ struct EmptyStateView: View {
     }
 }
 
+/// 旧页面和新页面共享列表节样式。保留整行的点击区域。
 struct AppCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = Radius.card
-    var padding: CGFloat = 18
+    var padding: CGFloat
 
     func body(content: Content) -> some View {
         content
-            .padding(padding)
-            // 卡面给一道极轻的垂直渐变，再在顶边描一条白色高光。
-            //
-            // 纯色填充是「prototype 感」最大的来源之一：现实里任何一个表面都有
-            // 光的方向，纯平的白块读起来像占位图。这里的渐变只有几个色阶，
-            // 单看几乎察觉不到，但一叠卡片排下来就有了体积。
-            .background {
-                LinearGradient(
-                    colors: [AppTheme.surface, AppTheme.surfaceTint],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            .padding(.vertical, min(padding, Space.md))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if padding > 0 { Divider().overlay(AppTheme.lineSoft).allowsHitTesting(false) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.7), AppTheme.line.opacity(0.5)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
-            }
-            // 两层阴影：近的一层收得很紧，负责把卡片边缘从背景里咬出来；
-            // 远的一层柔和托底，给层次。
-            // 原来只有一层 radius 22 的大阴影，边缘化得没有形，
-            // 一堆卡片叠在一起就是一片灰蒙蒙。
-            .shadow(color: AppTheme.cardShadow, radius: 3, x: 0, y: 1)
-            .shadow(color: AppTheme.cardShadow, radius: 16, x: 0, y: 8)
     }
 }
 
@@ -414,7 +377,7 @@ struct AppBackground: View {
 
 extension View {
     func appCard(cornerRadius: CGFloat = Radius.card, padding: CGFloat = 18) -> some View {
-        modifier(AppCardModifier(cornerRadius: cornerRadius, padding: padding))
+        modifier(AppCardModifier(padding: padding))
     }
 
     func appScreenBackground() -> some View {
@@ -435,14 +398,27 @@ extension View {
         tint(AppTheme.primary)
     }
 
-    /// Subtle fade-and-settle as rows enter or leave the viewport — the quiet
-    /// "alive" feel of modern iOS lists, without attention-grabbing motion.
-    func scrollEntrance() -> some View {
-        scrollTransition(axis: .vertical) { content, phase in
-            content
-                .opacity(phase.isIdentity ? 1 : 0.55)
-                .scaleEffect(phase.isIdentity ? 1 : 0.96)
-        }
+    /// 状态栏沿用系统前景色。上方单独留出亮天光或夜空，滚动时不让正文穿过。
+    func oceanScreen() -> some View {
+        clipped()
+            .foregroundStyle(AppTheme.ink)
+            .background {
+                AppTheme.background
+                    .ignoresSafeArea()
+                    .overlay(alignment: .top) {
+                        GeometryReader { proxy in
+                            let top = proxy.safeAreaInsets.top
+                            LinearGradient(stops: [
+                                .init(color: AppTheme.sky, location: 0),
+                                .init(color: AppTheme.sky, location: 0.7),
+                                .init(color: AppTheme.heroTop, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                            .frame(height: top)
+                            .offset(y: -top)
+                        }
+                        .allowsHitTesting(false)
+                    }
+            }
     }
 }
 
@@ -477,6 +453,7 @@ extension Color {
 // MARK: - 深色英雄面板
 
 extension AppTheme {
+    static let sky = Color(lightHex: "#9FD7FF", darkHex: "#101D42")
     static let heroTop = Color(lightHex: "#264FAE", darkHex: "#101D42")
     static let heroBottom = Color(lightHex: "#253B91", darkHex: "#0D1530")
     static let glow = Color(lightHex: "#64C4FF", darkHex: "#3686DE")
@@ -485,37 +462,78 @@ extension AppTheme {
     static let onHeroDebt = Color(lightHex: "#FFD8E7", darkHex: "#FFA6BF")
 }
 
-/// 每一页顶部的深色面板：装标题、页级控件，以及这一页最重要的那个数。
-///
-/// 抽成共用组件而不是各页抄一遍——圆角、内外边距、渐变、投影全在这里定，
-/// 以后调强度只改一处。四个 tab 用同一块深色，app 才像一件东西而不是
-/// 「账本页特殊」。
+private struct Waterline: Shape {
+    let offset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: rect.midY))
+        p.addCurve(to: CGPoint(x: rect.width, y: rect.midY),
+                   control1: CGPoint(x: rect.width * 0.36, y: offset),
+                   control2: CGPoint(x: rect.width * 0.65, y: rect.height - offset))
+        p.addLine(to: CGPoint(x: rect.width, y: rect.maxY))
+        p.addLine(to: CGPoint(x: 0, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct OceanEdge: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
+            let drift = reduceMotion ? 0 : 10 * sin(context.date.timeIntervalSinceReferenceDate * 0.6)
+            ZStack {
+                Waterline(offset: 38 - drift).fill(AppTheme.glow.opacity(0.36))
+                Waterline(offset: drift - 4).fill(AppTheme.background)
+            }
+        }
+        .frame(height: 38)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
 struct HeroPanel<Content: View>: View {
-    var spacing: CGFloat = 18
+    var spacing: CGFloat = Space.md
+    var pose: FishPose? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             content
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 22)
-        .padding(.bottom, 26)
+        .padding(.horizontal, Space.xl)
+        .padding(.top, Space.lg)
+        .padding(.bottom, pose == nil ? Space.xxl : (pose == .peek ? 64 : 90))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            LinearGradient(
-                colors: [AppTheme.heroTop, AppTheme.heroBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .clipShape(RoundedRectangle(cornerRadius: Radius.hero, style: .continuous))
-            .shadow(color: AppTheme.heroTop.opacity(0.16), radius: 14, x: 0, y: 8)
+            LinearGradient(colors: [AppTheme.heroTop, AppTheme.heroBottom],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay {
+                    RadialGradient(colors: [AppTheme.glow.opacity(0.38), .clear],
+                                   center: .topTrailing, startRadius: 0, endRadius: 235)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    ZStack {
+                        Circle().stroke(AppTheme.onHero.opacity(0.23)).frame(width: 25, height: 25)
+                        Circle().fill(AppTheme.onHero.opacity(0.2)).frame(width: 7, height: 7)
+                            .offset(x: -21, y: -17)
+                    }
+                    .padding(.trailing, Space.xl)
+                    .padding(.bottom, Space.xxl)
+                    .accessibilityHidden(true)
+                }
         }
-        // 左右内缩做成悬浮卡，而不是满幅出血。出血到状态栏更狠，但状态栏文字
-        // 是跟随系统亮暗的深色，压在深绿上就看不清了；单独反转某一页的状态栏
-        // 得下沉 UIKit，不值当。四角全圆 + 内缩，读起来是刻意的。
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .overlay(alignment: .bottomTrailing) {
+            if let pose {
+                FishFigure(pose: pose, width: 84)
+                    .padding(.trailing, Space.xl)
+                    .offset(y: pose == .peek ? -Space.xs : -Space.sm)
+            }
+        }
+        .overlay(alignment: .bottom) { OceanEdge().offset(y: Space.lg) }
+        .padding(.bottom, Space.lg)
     }
 }
 
@@ -547,7 +565,7 @@ struct HeroCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .frame(width: 48, height: 48)
                 .background(filled ? AnyShapeStyle(Color.white.opacity(0.92)) : AnyShapeStyle(Color.white.opacity(0.13)))
                 .foregroundStyle(filled ? AppTheme.heroTop : Color.white.opacity(0.92))
@@ -558,18 +576,11 @@ struct HeroCircleButton: View {
     }
 }
 
-/// 深色面板上的分段控件。
-///
-/// `PillSegmentedControl` 那套是给浅色底做的（淡青槽 + 深绿滑块），
-/// 压在深林绿面板上会糊成一片。这里是同一个形状语言的深色版：
-/// 半透明白槽 + 纯白滑块，选中项用面板底色的字。
 struct DarkSegmentedControl<Value: Hashable>: View {
     let values: [Value]
     @Binding var selection: Value
     let title: (Value) -> String
     var segmentWidth: CGFloat?
-
-    @Namespace private var namespace
 
     var body: some View {
         HStack(spacing: 4) {
@@ -584,17 +595,17 @@ struct DarkSegmentedControl<Value: Hashable>: View {
     // 拆成独立方法：整段写在 body 里编译器类型检查会超时。
     private func segment(for value: Value) -> some View {
         let isSelected = selection == value
-        let textColor: Color = isSelected ? AppTheme.heroTop : .white.opacity(0.75)
+        let textColor: Color = isSelected ? AppTheme.heroTop : AppTheme.onHero
 
         return Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                selection = value
-            }
+            selection = value
         } label: {
             Text(title(value))
                 .font(.fieldLabel)
                 .foregroundStyle(textColor)
-                .frame(width: segmentWidth, height: 28)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(minHeight: 32)
                 .padding(.horizontal, segmentWidth == nil ? 14 : 0)
                 .background { pill(isSelected: isSelected) }
         }
@@ -608,22 +619,31 @@ struct DarkSegmentedControl<Value: Hashable>: View {
         if isSelected {
             Capsule()
                 .fill(.white)
-                .matchedGeometryEffect(id: "darkSegment", in: namespace)
         }
     }
 }
 
-/// 深色面板上的货币切换（`DarkSegmentedControl` 的薄封装，等宽段）。
 struct DarkCurrencyPicker: View {
     @Binding var selection: Currency
 
     var body: some View {
-        DarkSegmentedControl(
-            values: Currency.allCases,
-            selection: $selection,
-            title: { $0.rawValue },
-            segmentWidth: 58
-        )
+        Menu {
+            Picker("货币", selection: $selection) {
+                ForEach(Currency.allCases, id: \.self) { currency in
+                    Text(currency.rawValue).tag(currency)
+                }
+            }
+        } label: {
+            HStack(spacing: Space.xs) {
+                Text(selection.rawValue).font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .foregroundStyle(AppTheme.onHero)
+            .fixedSize()
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("货币")
+        .accessibilityValue(selection.rawValue)
     }
 }
 
@@ -751,7 +771,6 @@ struct MetricStrip: View {
                         .foregroundStyle(item.tint ?? AppTheme.ink)
                         // 切窗口、切货币时这几个数都会变。主数字早就有过渡了，
                         // 附属数字硬跳会显得它们是另一套东西。
-                        .contentTransition(.numericText())
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -766,12 +785,7 @@ struct MetricStrip: View {
     }
 }
 
-/// 卡片头：色块图标 + 标题 + 右侧附注。
-///
-/// 之前卡片标题就是一行光秃秃的 `Text`，一叠白卡排下来毫无区分。
-/// 加一个带色的图标块之后，每张卡有了身份——而且**颜色是搭在主题绿上的**，
-/// 不是取代它：底色、控件、按钮仍然是那身绿，各卡的色只落在这一个图标上，
-/// 像给同一套西装配不同的口袋巾。
+/// 分节标题和附注。
 struct CardHeader<Trailing: View>: View {
     let icon: String
     let title: String
@@ -827,49 +841,5 @@ extension CardHeader where Trailing == EmptyView {
 struct MenuPickerAlignment: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, -Space.md)
-    }
-}
-
-// MARK: - 运动
-
-/// 卡片入场：淡入 + 轻微上浮，按次序错开。
-///
-/// 静态截图里看不出来，但这是「活的产品」和「设计稿」的分界——
-/// 一屏内容整块瞬间出现，读起来像一张贴图；错开几十毫秒依次落位，
-/// 才有东西被摆上来的感觉。
-///
-/// 幅度刻意压得很小（12pt、0.35s）：这是**质感**不是特效，
-/// 用户不该注意到它，只该觉得「这个 app 挺顺」。
-struct CardEntrance: ViewModifier {
-    let index: Int
-
-    @State private var appeared = Self.skipsAnimation
-
-    /// 快照工具跑的时候直接从终态开始。
-    ///
-    /// 否则 `ImageRenderer` 在动画还没跑完时就截图，渲出来是半透明的卡片——
-    /// 那既毁了快照的可读性，也毁了我拿它做视觉验证的整条路子。
-    /// 这是唯一一处为测试留的旁路，就地说明白。
-    private static var skipsAnimation: Bool {
-        ProcessInfo.processInfo.environment["UI_SNAPSHOT_OUT"] != nil
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 12)
-            .onAppear {
-                guard !appeared else { return }
-                withAnimation(.easeOut(duration: 0.35).delay(Double(index) * 0.05)) {
-                    appeared = true
-                }
-            }
-    }
-}
-
-extension View {
-    /// 依次落位。`index` 决定错开多久。
-    func cardEntrance(_ index: Int) -> some View {
-        modifier(CardEntrance(index: index))
     }
 }

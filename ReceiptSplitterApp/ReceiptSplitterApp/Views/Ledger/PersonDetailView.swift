@@ -18,15 +18,15 @@ struct PersonDetailView: View {
                 // 英雄面板自带水平内缩，抵掉外层的 24pt。
                 heroPanel
                     .padding(.horizontal, -24)
-                    .cardEntrance(0)
-                activitySection.cardEntrance(1)
+                activitySection
             }
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.bottom, Space.xl)
         }
         .glassTabBarClearance()
         .appScreenBackground()
         // inline 标题留给滚动后和返回手势；静止时的身份锁在英雄卡里
-        // （白字压深绿，跟栏上 17pt 不是同一件东西）。
+        // （白字压靛蓝，跟栏上 17pt 不是同一件东西）。
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: viewModel.settlements.count)
@@ -63,16 +63,14 @@ struct PersonDetailView: View {
                     currency: selectedSettlementCurrency,
                     maxAmountMinor: settlementMaxAmountMinor(for: selectedSettlementCurrency)
                 ) { amountMinor in
-                    withAnimation(.snappy(duration: 0.3)) {
-                        _ = viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
-                    }
+                    _ = viewModel.recordSettlement(person: person, currency: selectedSettlementCurrency, amountMinor: amountMinor)
                 }
             )
         }
         .confirmationDialog("删除这条结清记录？", isPresented: settlementDeleteBinding, titleVisibility: .visible) {
             Button("删除结清", role: .destructive) {
                 if let id = pendingDeleteSettlementId {
-                    withAnimation(.snappy(duration: 0.3)) { _ = viewModel.deleteSettlement(id: id) }
+                    _ = viewModel.deleteSettlement(id: id)
                 }
                 pendingDeleteSettlementId = nil
             }
@@ -118,15 +116,11 @@ struct PersonDetailView: View {
         )
     }
 
-    /// 这一页的脸。四个 tab 根页都有深绿英雄卡，详情页是唯一没有的；
-    /// 去重之后整屏最醒目的就变成了白卡上的金额——人消失了。
-    ///
-    /// 净额放进卡里，下面那张 USD/RMB 白卡就删掉，避免又变回「同一份信息写两遍」。
-    /// 正负色走账本英雄卡那套浅色系（R11）：绿字压绿底是串色。
     private var heroPanel: some View {
         HeroPanel {
             AdaptiveHStack(spacing: Space.lg, alignment: .center) {
                 PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 56)
+                    .background(AppTheme.surface, in: Circle())
                     .accessibilityHidden(true)
                 Text(person.name)
                     .font(.largeTitle.weight(.bold))
@@ -147,7 +141,7 @@ struct PersonDetailView: View {
 
     private func heroBalance(currency: Currency, amountMinor: Int) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            Text(currency.rawValue)
+            Text(currency.rawValue + (amountMinor > 0 ? " ↙ 对方欠我" : amountMinor < 0 ? " ↗ 我欠对方" : " 已结清"))
                 .font(.fieldLabel)
                 .tracking(0.5)
                 .foregroundStyle(AppTheme.onHeroMuted)
@@ -156,12 +150,11 @@ struct PersonDetailView: View {
                 .foregroundStyle(heroAmountColor(amountMinor))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
         }
         .accessibilityElement(children: .combine)
     }
 
-    /// 跟 `LedgerView.heroAmountColor` 同源：浅色压深绿底。
+    /// 跟 `LedgerView.heroAmountColor` 同源：浅色压靛蓝底。
     /// 零走中性（已结清），不跟账本净额那套「零也算正」绑在一起——这里是两个币种并排，
     /// 某一边结清了就该安静下来。
     private func heroAmountColor(_ minorUnits: Int) -> Color {
@@ -281,7 +274,7 @@ private struct ActivityRowView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     guard canExpand else { return }
-                    withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+                    expanded.toggle()
                 }
 
             if expanded, let breakdown {

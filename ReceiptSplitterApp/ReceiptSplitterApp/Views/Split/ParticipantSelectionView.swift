@@ -32,7 +32,7 @@ struct ParticipantSelectionView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
 
-                peopleSection.cardEntrance(0)
+                peopleSection
                 continueButton
             }
             .padding(24)
@@ -67,9 +67,7 @@ struct ParticipantSelectionView: View {
                     .font(.title3.weight(.bold))
                 Spacer()
                 Button(allSelected ? "仅自己" : "全选") {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        toggleSelectAll()
-                    }
+                    toggleSelectAll()
                 }
                 .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
@@ -102,9 +100,7 @@ struct ParticipantSelectionView: View {
         let color = AppTheme.paletteColor(person.themeColorHex)
 
         return Button {
-            withAnimation(.snappy(duration: 0.25)) {
-                toggle(person)
-            }
+            toggle(person)
         } label: {
             HStack(spacing: 14) {
                 Circle()
@@ -113,7 +109,7 @@ struct ParticipantSelectionView: View {
                     .overlay {
                         Text(String(person.name.prefix(1)))
                             .font(.headline.weight(.bold))
-                            .foregroundStyle(isSelected ? .white : AppTheme.muted)
+                            .foregroundStyle(isSelected ? AppTheme.onAccent : AppTheme.muted)
                     }
                     .overlay {
                         Circle().stroke(isSelected ? color : AppTheme.line, lineWidth: 1)

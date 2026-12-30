@@ -100,7 +100,7 @@ struct RecurringBillsView: View {
     }
 
     private func billRow(_ bill: RecurringBill) -> some View {
-        HStack(spacing: 12) {
+        AdaptiveHStack(spacing: Space.md, alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(bill.displayName)
                     .font(.subheadline.weight(.semibold))

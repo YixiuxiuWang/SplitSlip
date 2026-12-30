@@ -30,7 +30,6 @@ struct StockOutcomePanel: View {
     @State private var outcome: Outcome
     @State private var finishedAt: Date
     @State private var wastedPercent: Double
-    @State private var appeared = false
 
     init(batch: PantryStockBatch,
          onSave: @escaping (PantryStockRecord) -> Void,
@@ -53,17 +52,15 @@ struct StockOutcomePanel: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .ignoresSafeArea()
-                .opacity(appeared ? 1 : 0)
                 .onTapGesture { close() }
 
-            card
-                .padding(.horizontal, 20)
-                .scaleEffect(appeared ? 1 : 0.94)
-                .opacity(appeared ? 1 : 0)
+            ViewThatFits(in: .vertical) {
+                card.fixedSize(horizontal: false, vertical: true)
+                ScrollView { card }
+            }
+            .padding(.horizontal, Space.xl)
         }
-        .onAppear {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { appeared = true }
-        }
+
     }
 
     private var card: some View {
@@ -80,7 +77,6 @@ struct StockOutcomePanel: View {
         }
         .background(AppTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .shadow(color: AppTheme.ink.opacity(0.16), radius: 28, y: 12)
         .frame(maxWidth: 420)
     }
 
@@ -124,14 +120,14 @@ struct StockOutcomePanel: View {
     private var outcomePicker: some View {
         PillSegmentedControl(
             values: Outcome.allCases,
-            selection: $outcome.animation(.easeInOut(duration: 0.2)),
+            selection: $outcome,
             title: \.title
         )
         .accessibilityLabel("这批怎么没的")
     }
 
     private var dateRow: some View {
-        HStack {
+        AdaptiveHStack(alignment: .center) {
             Text("哪天没的")
                 .font(.subheadline)
             Spacer()
@@ -145,14 +141,13 @@ struct StockOutcomePanel: View {
 
     private var wasteSlider: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            AdaptiveHStack(alignment: .center) {
                 Text("扔掉了")
                     .font(.subheadline)
                 Spacer()
                 Text("\(Int(wastedPercent))%")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.negative)
-                    .contentTransition(.numericText())
             }
             Slider(value: $wastedPercent, in: 5...100, step: 5)
                 .tint(AppTheme.negative)
@@ -160,7 +155,6 @@ struct StockOutcomePanel: View {
                 .font(.caption2)
                 .foregroundStyle(AppTheme.muted)
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var actions: some View {
@@ -178,10 +172,6 @@ struct StockOutcomePanel: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
-                    // 主按钮固定用主题色，**不跟商品色走**：菠菜是橙色，
-                    // 而橙色在这张卡里已经是「扔掉了」的警示色，
-                    // 主操作跟警示同色会读成「确认扔掉」。
-                    // 商品色只负责标身份（顶部那个圆点）。
                     .background(AppTheme.primary)
                     .foregroundStyle(AppTheme.onAccent)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
@@ -205,7 +195,6 @@ struct StockOutcomePanel: View {
     }
 
     private func close() {
-        withAnimation(.easeIn(duration: 0.16)) { appeared = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { dismiss() }
+        dismiss()
     }
 }

@@ -267,6 +267,7 @@ struct FridgeUrgencyList: View {
     /// 嵌在统计页 `ScrollView` / 快照窗口里，行分不到空间，卡片只剩标题。
     /// 可见内容走 `VStack`（有固有高度，上一轮七类就是这样渲出来的）。
     /// 每行一只固定高度的 `List` 只用来挂系统 `swipeActions`。
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var oneLineRowHeight: CGFloat = 48
     @ScaledMetric(relativeTo: .body) private var twoLineRowHeight: CGFloat = 66
 
@@ -343,7 +344,7 @@ struct FridgeUrgencyList: View {
         .scrollDisabled(true)
         .scrollContentBackground(.hidden)
         .background(Color.clear)
-        .frame(height: height)
+        .frame(height: height + (dynamicTypeSize.isAccessibilitySize ? 68 : 0))
     }
 
     @ViewBuilder
@@ -364,31 +365,32 @@ struct FridgeUrgencyList: View {
 
     private func urgencyRow(_ row: FridgeUrgencyRow) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: Space.sm) {
-                Text(row.icon)
-                    .font(.body)
-                HStack(spacing: 4) {
-                    Text(row.batch.displayName)
-                        .font(.rowTitle)
-                        .foregroundStyle(AppTheme.ink)
-                        .lineLimit(1)
-                    if row.sourceMark != nil {
-                        Text("估")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.quiet)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(AppTheme.chipTint)
-                            .clipShape(Capsule())
+            AdaptiveHStack(spacing: Space.xs, alignment: .center) {
+                HStack(spacing: Space.sm) {
+                    Text(row.icon)
+                        .font(.body)
+                    HStack(spacing: 4) {
+                        Text(row.batch.displayName)
+                            .font(.rowTitle)
+                            .foregroundStyle(AppTheme.ink)
+                            .lineLimit(1)
+                        if row.sourceMark != nil {
+                            Text("估")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.quiet)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(AppTheme.chipTint)
+                                .clipShape(Capsule())
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
                 if !row.decisionCaption.isEmpty {
                     Text(row.decisionCaption)
                         .font(.fieldLabel)
                         .foregroundStyle(row.urgencyTint)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .lineLimit(1).minimumScaleFactor(0.65)
                         .layoutPriority(1)
                 }
 

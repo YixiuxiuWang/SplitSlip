@@ -163,9 +163,7 @@ struct SplitMatrixView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("全部均摊") {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        viewModel.applyEqualSplitToAllItems()
-                    }
+                    viewModel.applyEqualSplitToAllItems()
                 }
                 .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
@@ -203,13 +201,13 @@ struct SplitMatrixView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(viewModel.people) { person in
-                            participantChip(person, maxWidth: proxy.size.width / 3)
+                            participantChip(person, maxWidth: proxy.size.width / (dynamicTypeSize.isAccessibilitySize ? 1.5 : 3))
                         }
                     }
                     .padding(.vertical, 1)
                 }
             }
-            .frame(height: 38)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 62 : 38)
         }
     }
 
@@ -218,9 +216,7 @@ struct SplitMatrixView: View {
         let color = AppTheme.paletteColor(person.themeColorHex)
 
         return Button {
-            withAnimation(.snappy(duration: 0.25)) {
-                viewModel.toggleParticipant(person)
-            }
+            viewModel.toggleParticipant(person)
         } label: {
             HStack(spacing: 7) {
                 Circle()
@@ -243,7 +239,7 @@ struct SplitMatrixView: View {
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 12)
-            .frame(height: 36)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 60 : 36)
             .frame(maxWidth: maxWidth)
             .background {
                 Capsule().fill(isActive ? color.opacity(0.18) : AppTheme.surfaceTint)
@@ -265,16 +261,13 @@ struct SplitMatrixView: View {
         HStack(spacing: 0) {
             ForEach(viewModel.activePeople) { person in
                 personHeaderCell(person)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
-                .stroke(AppTheme.line.opacity(0.7), lineWidth: 1)
-        }
-        .shadow(color: AppTheme.cardShadow, radius: 12, x: 0, y: 6)
+        .background(AppTheme.surfaceTint)
+        .overlay(alignment: .bottom) { Divider().overlay(AppTheme.line) }
         // 吸顶后它会浮在网格上方，涂抹必须避开这一带——底下的格子用户看不见。
         .background {
             GeometryReader { proxy in
@@ -288,9 +281,7 @@ struct SplitMatrixView: View {
         let isAllSelected = viewModel.isParticipatingInAllItems(person: person)
         let totalMinor = viewModel.totalShareAmount(for: person.id)
         return Button {
-            withAnimation(.snappy(duration: 0.25)) {
-                viewModel.toggleAllItems(for: person)
-            }
+            viewModel.toggleAllItems(for: person)
         } label: {
             VStack(spacing: 3) {
                 PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 32)
@@ -314,7 +305,6 @@ struct SplitMatrixView: View {
                     .font(.caption2)
                     .foregroundStyle(totalMinor != 0 ? AppTheme.muted : AppTheme.quiet)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
@@ -323,6 +313,7 @@ struct SplitMatrixView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("切换\(person.name)所有项目")
+        .accessibilityValue(Money(minorUnits: totalMinor, currency: viewModel.currency).displayString)
     }
 
     // MARK: - Item rows
@@ -464,14 +455,11 @@ struct SplitMatrixView: View {
                     .foregroundStyle(AppTheme.muted)
             } else {
                 cellStrip(for: item)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
         }
-        .padding(12)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Radius.compact, style: .continuous)
-                .stroke(AppTheme.lineSoft, lineWidth: 1)
-        }
+        .padding(Space.md)
+        .overlay(alignment: .bottom) { Divider().overlay(AppTheme.lineSoft) }
     }
 
     @ViewBuilder
@@ -518,14 +506,9 @@ struct SplitMatrixView: View {
                         Circle().stroke(isSelected ? color : AppTheme.line, lineWidth: 1)
                     }
                 Text(String(person.name.prefix(1)).uppercased())
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(isSelected ? .white : AppTheme.quiet)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(isSelected ? AppTheme.onAccent : AppTheme.quiet)
             }
-            // Underdamped spring: selecting pops the circle slightly past its
-            // resting size, the small overshoot reads as tactile confirmation.
-            .scaleEffect(isSelected ? 1.06 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isSelected)
-
             if isSelected, let amountText {
                 // 人物色移到胶囊底色上，数字本身用 ink。原来是拿人物色当 11pt 的
                 // 字色铺在近白的 surfaceTint 上，原色板下对比度不足
@@ -537,7 +520,6 @@ struct SplitMatrixView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppTheme.ink)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .padding(.horizontal, 6)
@@ -571,9 +553,7 @@ struct SplitMatrixView: View {
             // 长按一格原地松手时，UIKit 那边已经把它涂翻了，SwiftUI 的点按还会再
             // 触发一次——不挡住就等于白涂一场（震了、闪了、状态没变）。
             guard !justPaintedKeys.contains(PaintKey(itemId: item.id, personId: person.id)) else { return }
-            withAnimation(.snappy(duration: 0.25)) {
-                viewModel.toggle(person: person, for: item)
-            }
+            viewModel.toggle(person: person, for: item)
         }
         .accessibilityLabel("\(person.name)，\(item.name)")
         // 金额胶囊本身已经 accessibilityHidden，把数字并进这里，否则读屏听不到钱。
@@ -602,9 +582,7 @@ struct SplitMatrixView: View {
         }
         guard var state = paintState, !state.painted.contains(key) else { return }
 
-        withAnimation(.snappy(duration: 0.18)) {
-            viewModel.setParticipation(person: hit.person, for: hit.item, isSelected: state.target)
-        }
+        viewModel.setParticipation(person: hit.person, for: hit.item, isSelected: state.target)
         state.painted.insert(key)
         paintState = state
     }
