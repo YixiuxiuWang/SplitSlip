@@ -1272,6 +1272,10 @@ final class LedgerViewModel {
     /// This wholesale overwrite is irreversible — callers must confirm first.
     func replaceLedger(with snapshot: LedgerSnapshot, onSaved: () -> Void = {}) {
         guard readOnlyReason == nil else { return }
+        // Portable backups omit the local tombstones that applySnapshot preserves.
+        var incomingBook = snapshot
+        incomingBook.retiredFishIDs = retiredFishIDs
+        guard incomingBook != currentSnapshot else { return }
         if let beforeFishImport {
             guard Thread.isMainThread, MainActor.assumeIsolated({ beforeFishImport() }) else { return }
         }

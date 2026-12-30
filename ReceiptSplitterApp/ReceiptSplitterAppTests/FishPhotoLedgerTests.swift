@@ -372,6 +372,8 @@ final class FishPhotoLedgerTests: XCTestCase {
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path])
         try f.reopen()
         await f.reject(.startup, .notPersisted)
+        XCTAssertNil(f.ledger.readOnlyReason)
+        XCTAssertEqual(f.session.issue, .notPersisted)
         XCTAssertNil(try f.head())
         XCTAssertTrue(try f.ledger.durableFishSnapshot().receipts.isEmpty)
         try await f.perform(action)
@@ -379,11 +381,26 @@ final class FishPhotoLedgerTests: XCTestCase {
         XCTAssertEqual(f.wire.paths.filter { $0.hasSuffix("/ack") }.count, 1)
     }
 
+    func testClearedPhotoIntentDoesNotFreezeLaunchPreparation() async throws {
+        let f = try fixture()
+        let action = try await f.action()
+        f.store.dropWrite = true
+        await f.reject(action, .notPersisted)
+        try f.reopen()
+        f.session.prepare(f.ledger)
+        XCTAssertNil(f.ledger.readOnlyReason)
+        XCTAssertEqual(f.session.issue, .notPersisted)
+        XCTAssertFalse(try FishLedgerQueue(directory: f.root, pairingID: f.computer.pairingID).unresolved)
+        XCTAssertTrue(try f.ledger.durableFishSnapshot().receipts.isEmpty)
+        XCTAssertFalse(f.wire.paths.contains(PhotoWire.path + "/ack"))
+    }
+
     func testWriteWithoutReadbackSendsNothingUntilRestartVerifiesIntent() async throws {
         let f = try fixture()
         let action = try await f.action()
         f.store.failReadback = true
         await f.reject(action, .notPersisted)
+        XCTAssertEqual(f.ledger.readOnlyReason, .unverifiedWrite)
         XCTAssertTrue(f.session.recent.isEmpty)
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path])
         try f.reopen()

@@ -186,12 +186,122 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 413), "账本太大，请先导出备份，再检查有没有重复的账")
         XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 415), "账本格式不支持，请更新 SplitSlip 鱼")
         XCTAssertEqual(FishCopy.sync(nil, .invalid), "请到账本核对金额和分摊，改好后会自动同步")
-        XCTAssertEqual(FishCopy.sync(nil, .notPersisted), "请重新打开应用，核对账本后再记")
-        XCTAssertNil(FishCopy.sync(.offline, .unreachable, aligned: last))
-        XCTAssertNil(FishCopy.sync(nil, nil))
-        for issue in [FishDraftIssue.busy, .invalidResponse, .changed, .alreadyRecorded, .conflict] {
-            XCTAssertNil(FishCopy.sync(nil, issue, aligned: last))
+        XCTAssertEqual(FishCopy.sync(nil, .notPersisted), "请先核对账本，未入账的小票请重新拍照或发送")
+        let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收"
+        XCTAssertEqual(FishCopy.sync(.offline, .unreachable), retry)
+        XCTAssertEqual(FishCopy.sync(.offline, .unreachable, aligned: last), retry + "\n上次对齐：" + last)
+        XCTAssertEqual(FishCopy.sync(nil, nil, aligned: last, current: false), retry + "\n上次对齐：" + last)
+        XCTAssertEqual(FishCopy.sync(nil, .invalidResponse, aligned: last), retry + "\n上次对齐：" + last)
+        XCTAssertEqual(FishCopy.sync(nil, nil), "还没对过账，连上电脑就会自己对")
+        XCTAssertEqual(FishCopy.sync(nil, .busy, aligned: last), "正在对账…")
+        let waits: [FishManualSession.Waiting?] = [nil, .unpaired, .weChat, .resend, .offline]
+        let issues: [FishDraftIssue?] = [nil, .unsupported, .permission, .changed, .invalid, .notPersisted,
+            .alreadyRecorded, .conflict, .pairing, .busy, .confirmation, .older, .declined, .unreachable, .invalidResponse]
+        for waiting in waits {
+            for issue in issues {
+                XCTAssertFalse(FishCopy.sync(waiting, issue).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
+    }
+
+    func testOnlyTicketErrorsCanProduceRejections() throws {
+        // The former catch-all would return invalid for both local errors.
+        let gap = LedgerBackup.SplitGap(receiptIndex: 0, rowIndex: 1, missing: 12)
+        XCTAssertThrowsError(try FishResult(rejecting: gap)) { XCTAssertEqual($0 as? LedgerBackup.SplitGap, gap) }
+        XCTAssertThrowsError(try FishResult(rejecting: FishDraftIssue.notPersisted)) {
+            XCTAssertEqual($0 as? FishDraftIssue, .notPersisted)
+        }
+        XCTAssertEqual(try FishResult(rejecting: FishDraftIssue.changed), .changed)
+        XCTAssertEqual(try FishResult(rejecting: FishDraftIssue.invalid), .invalid)
+        let malformed = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad ticket"))
+        XCTAssertEqual(try FishResult(rejecting: malformed), .invalid)
+    }
+
+    func testConflictWhileHeldPollsListAndRebindsUnsentAck() async throws {
+        let f = fixture()
+        try f.seed(8)
+        f.link.tickets = [add()]
+        f.link.books = [.held("confirmation"), .http(409), .ok]
+        f.link.acknowledgements = [.lost]
+        await f.reject(.unreachable)
+        f.link.high = 10
+        f.link.review = "confirmation"
+        await f.reject(.confirmation)
+        XCTAssertEqual(f.link.paths.last, "/v1/inbox")
+        f.restart()
+        await f.reject(.confirmation)
+        XCTAssertEqual(f.link.uploads.map(\.order), [9, 9])
+        XCTAssertEqual(f.link.acks.count, 1)
+        f.link.review = "none"
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.map(\.order), [9, 9, 11])
+        XCTAssertEqual(try f.acks().map(\.ledgerOrder), [9, 11])
+    }
+
+    func testLocalGapDuringDetailKeepsTicketForRepair() async throws {
+        let initial = try noodles(40)
+        let f = fixture(initial)
+        try f.seed(4)
+        f.link.tickets = [ticket(41, "delete", target: 40, before: try graph(40, initial))]
+        var partial = try noodles(42)
+        partial.receipts[0].desktopRevision = nil
+        partial.itemShares[0].amountMinor -= 1
+        f.link.beforeResponse = { [weak f, partial] route in
+            guard let f, route == path(41) else { return }
+            f.ledger.recordReceipt(partial.receipts[0], items: partial.receiptItems, shares: partial.itemShares)
+        }
+        await f.reject(.invalid)
+        await f.session.automatic?.value
+        XCTAssertNotNil(f.session.splitHint)
+        XCTAssertFalse(try f.queue().contains(id(41)))
+        XCTAssertTrue(f.link.acks.isEmpty)
+        f.link.beforeResponse = nil
+        partial.itemShares[0].amountMinor += 1
+        XCTAssertTrue(f.ledger.updateReceipt(partial.receipts[0], items: partial.receiptItems, shares: partial.itemShares))
+        await f.session.automatic?.value
+        XCTAssertEqual(try f.acks().map(\.result), [.applied])
+    }
+
+    func testTruncatedAckKeepsExactBytesUntilRetry() async throws {
+        let f = fixture()
+        try f.seed(5)
+        f.link.tickets = [add()]
+        f.link.acknowledgements = [.short, .ok]
+        await f.reject(.unreachable)
+        XCTAssertFalse(try f.queue().disputed)
+        XCTAssertEqual(try f.queue().next, f.link.acks.first)
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.acks.count, 2)
+        XCTAssertEqual(f.link.acks.first, f.link.acks.last)
+        XCTAssertEqual(f.link.uploads.count, 1)
+    }
+
+    func testReimportOfSamePortableBookDoesNotRequestReview() async throws {
+        var initial = try noodles(10)
+        initial.retiredFishIDs = [id(99)]
+        let f = fixture(initial)
+        try f.seed(8)
+        f.session.prepare(f.ledger)
+        f.ledger.replaceLedger(with: initial)
+        let backup = try LedgerBackup.decodeSnapshot(from: LedgerBackup.makeBackupData(from: initial))
+        f.ledger.replaceLedger(with: backup)
+        XCTAssertFalse(try f.queue().needsBook)
+        XCTAssertEqual(f.store.writes, 0)
+        try await f.run()
+        XCTAssertTrue(f.link.uploads.isEmpty)
+        XCTAssertEqual(f.ledger.currentSnapshot.retiredFishIDs, [id(99)])
+    }
+
+    func testNavigationPassesPairingAndEditOriginalExplicitly() throws {
+        // This checks the call sites in a local simulator checkout, not SwiftUI's private view tree.
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ReceiptSplitterApp/Views")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: views.path), "Requires the source checkout")
+        let record = try String(contentsOf: views.appendingPathComponent("Record/RecordView.swift"), encoding: .utf8)
+        let edit = try String(contentsOf: views.appendingPathComponent("Review/ReceiptReviewView.swift"), encoding: .utf8)
+        XCTAssertTrue(record.contains(".environmentObject(fishPairing)"))
+        XCTAssertTrue(edit.contains(".environment(\\.fishOriginal, original)"))
     }
 
     private func book() -> LedgerSnapshot {

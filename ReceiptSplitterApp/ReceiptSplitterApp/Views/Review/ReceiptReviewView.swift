@@ -139,8 +139,9 @@ struct ReceiptReviewView: View {
                         existingReceipt: original.receipt, existingItems: original.receiptItems,
                         existingShares: original.itemShares, itemRowIdentifiers: viewModel.itemRowIdentifiers
                     ),
-                    ledgerViewModel: ledgerViewModel, original: original, onReceiptSaved: onReceiptSaved
+                    ledgerViewModel: ledgerViewModel, onReceiptSaved: onReceiptSaved
                 )
+                .environment(\.fishOriginal, original)
             } else {
                 ParticipantSelectionView(
                     ledgerViewModel: ledgerViewModel,

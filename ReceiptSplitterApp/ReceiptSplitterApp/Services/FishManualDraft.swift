@@ -7,6 +7,16 @@ enum FishDraftIssue: Error, Equatable {
     case busy, confirmation, older, declined, unreachable, invalidResponse
 }
 
+extension FishResult {
+    init(rejecting error: Error) throws {
+        switch error {
+        case FishDraftIssue.changed: self = .changed
+        case FishDraftIssue.invalid, is DecodingError: self = .invalid
+        default: throw error
+        }
+    }
+}
+
 struct FishGraph: Codable, Equatable, Sendable {
     var receipt: Receipt
     var receiptItems: [ReceiptItem]
@@ -361,7 +371,7 @@ final class FishManualSession: ObservableObject {
             guard let client = configured(), client.isCurrent() else { return }
             resetPairing(client.pairingID)
             _ = try recover(ledger, client)
-        } catch { ledger.freezeFish() }
+        } catch { issue = .notPersisted }
     }
 
     private func recover(_ ledger: LedgerViewModel, _ client: any FishLedgerTransport) throws -> FishLedgerQueue {
@@ -373,6 +383,9 @@ final class FishManualSession: ObservableObject {
             lastAdoption = q.lastAdoption
             lastAligned = q.lastAligned
             return q
+        } catch FishReceiptError.invalidDraft {
+            // The photo was absent from a verified book and its intent was cleared.
+            throw FishDraftIssue.notPersisted
         } catch {
             ledger.freezeFish()
             throw error
@@ -550,6 +563,9 @@ final class FishManualSession: ObservableObject {
         if response.status == 403 { throw FishDraftIssue.permission }
         guard response.stage == .business, !(500...599).contains(response.status) else { throw FishDraftIssue.unreachable }
         if response.status == 406 { throw FishDraftIssue.unsupported }
+        if packet != nil, response.status == 400,
+           let message = try? JSONDecoder().decode([String: String].self, from: response.data),
+           message["error"] == "传输不完整，请重传原包" { throw FishDraftIssue.unreachable }
         return response
     }
 
@@ -623,7 +639,7 @@ final class FishManualSession: ObservableObject {
                 let draft = try JSONDecoder().decode(FishDraft.self, from: reply.data)
                 plan = try draft.plan(entry, in: book, detail: reply.data)
             } catch {
-                let result: FishResult = error as? FishDraftIssue == .changed ? .changed : .invalid
+                let result = try FishResult(rejecting: error)
                 try q.record(entry.id, revision: entry.revision, result: result)
                 continue
             }
@@ -700,7 +716,7 @@ final class FishManualSession: ObservableObject {
             try q.checkDisk()
             _ = try ledger.durableFishSnapshot()
             let code = response.status
-            if code == 409, !q.confirmation {
+            if code == 409 {
                 try q.reject(packet, code: code)
                 let list = try await inbox(client)
                 try checkPairing(client)
@@ -713,8 +729,6 @@ final class FishManualSession: ObservableObject {
                 return
             }
             if [400, 413, 415, 422].contains(code), !q.confirmation {
-                let message = try? JSONDecoder().decode([String: String].self, from: response.data)
-                if code == 400, message?["error"] == "传输不完整，请重传原包" { throw FishDraftIssue.unreachable }
                 try q.reject(packet, code: code)
                 throw FishDraftIssue.invalid
             }

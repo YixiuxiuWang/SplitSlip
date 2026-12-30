@@ -2,6 +2,17 @@ import SwiftUI
 import UIKit
 import ReceiptSplitterCore
 
+private struct FishOriginalKey: EnvironmentKey {
+    static let defaultValue: FishGraph? = nil
+}
+
+extension EnvironmentValues {
+    var fishOriginal: FishGraph? {
+        get { self[FishOriginalKey.self] }
+        set { self[FishOriginalKey.self] = newValue }
+    }
+}
+
 /// Split editor. Interaction model:
 /// - Tap a cell to toggle one person for one item. The whole cell is the target,
 ///   金额那颗胶囊也算在内——点按只有"勾选/取消"一个意思，不会误开金额编辑。
@@ -17,7 +28,7 @@ import ReceiptSplitterCore
 struct SplitMatrixView: View {
     @State var viewModel: SplitMatrixViewModel
     let ledgerViewModel: LedgerViewModel
-    var original: FishGraph? = nil
+    @Environment(\.fishOriginal) private var original
     let onReceiptSaved: () -> Void
     @Environment(RecordViewModel.self) private var recording: RecordViewModel?
     @EnvironmentObject private var fishSession: FishManualSession

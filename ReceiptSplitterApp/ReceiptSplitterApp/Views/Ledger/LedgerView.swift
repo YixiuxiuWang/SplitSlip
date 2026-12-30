@@ -793,10 +793,11 @@ struct ReceiptDetailView: View {
                         allShares: original.itemShares,
                         people: [viewModel.selfPerson] + viewModel.people
                     ),
-                    ledgerViewModel: viewModel, original: original
+                    ledgerViewModel: viewModel
                 ) {
                     showEditSplit = false
                 }
+                .environment(\.fishOriginal, original)
             }
         }
         .confirmationDialog("删除这张账单？", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {

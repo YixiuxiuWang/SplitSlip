@@ -11,12 +11,14 @@ enum FishCopy {
         original != nil && original == current ? nil : "这笔刚在微信里改过，请重新打开"
     }
     static func sync(_ waiting: FishManualSession.Waiting?, _ issue: FishDraftIssue?,
-                     aligned: String? = nil, split: String? = nil, failure: Int? = nil) -> String? {
+                     aligned: String? = nil, split: String? = nil, failure: Int? = nil, current: Bool = true) -> String {
+        if issue == .busy { return "正在对账…" }
+        let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收" + (aligned.map { "\n上次对齐：" + $0 } ?? "")
         switch waiting {
         case .unpaired: return issue == .permission ? "请在微信里让鱼检查这台手机的记账权限" : pair
         case .weChat: return issue == .changed ? "有笔账没对上，请在微信里找鱼核对" : "请在微信里回复鱼的核对消息"
         case .resend: return issue == .older ? "鱼有更新的账，请先核对手机这本" : "你选了保留原账，想用手机这本就重新发"
-        case .offline: return nil
+        case .offline: return retry
         case nil:
             switch issue {
             case .unsupported: return "请在微信里让鱼检查记账功能"
@@ -25,9 +27,11 @@ enum FishCopy {
                 if failure == 413 { return "账本太大，请先导出备份，再检查有没有重复的账" }
                 if failure == 415 { return "账本格式不支持，请更新 SplitSlip 鱼" }
                 return "请到账本核对金额和分摊，改好后会自动同步"
-            case .notPersisted: return "请重新打开应用，核对账本后再记"
-            case nil: return aligned.map { "都对齐了，" + $0 }
-            default: return nil
+            case .notPersisted: return "请先核对账本，未入账的小票请重新拍照或发送"
+            case nil:
+                guard let aligned else { return "还没对过账，连上电脑就会自己对" }
+                return current ? "都对齐了，" + aligned : retry
+            default: return retry
             }
         }
     }
@@ -55,7 +59,7 @@ struct FishSyncView: View {
     @EnvironmentObject private var session: FishManualSession
 
     private var aligned: String? {
-        guard session.phase == .synced, let time = session.lastAligned else { return nil }
+        guard let time = session.lastAligned else { return nil }
         let format = DateFormatter()
         format.dateFormat = Calendar.current.isDateInToday(time) ? "'今天' HH:mm" : "yyyy年M月d日 HH:mm"
         return format.string(from: time)
@@ -63,10 +67,11 @@ struct FishSyncView: View {
 
     var body: some View {
         Form {
-            if session.waiting == .unpaired && session.issue != .permission {
+            if !session.busy && session.waiting == .unpaired && session.issue != .permission {
                 FishPairingHint()
-            } else if let message = FishCopy.sync(session.waiting, session.issue, aligned: aligned,
-                                                  split: session.splitHint, failure: session.bookFailure) {
+            } else {
+                let message = FishCopy.sync(session.waiting, session.busy ? .busy : session.issue, aligned: aligned,
+                                            split: session.splitHint, failure: session.bookFailure, current: session.phase == .synced)
                 Text(message).fixedSize(horizontal: false, vertical: true)
                 if session.waiting == .resend {
                     Button { Task { try? await session.run(.resume, on: ledger) } } label: {

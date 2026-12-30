@@ -246,7 +246,7 @@ final class FishLedgerQueue {
                 reset.intent = nil
                 reset.fingerprint = nil
                 try persist(reset)
-                throw FishDraftIssue.notPersisted
+                throw FishReceiptError.invalidDraft
             }
             do {
                 let entry = try JSONDecoder().decode(FishEntry.self, from: data)
@@ -355,15 +355,13 @@ final class FishLedgerQueue {
     }
 
     func reject(_ packet: FishLedgerPacket, code: Int, older: Bool = false) throws {
-        guard packet.order != nil, packet == next, !confirmation || older else { throw FishDraftIssue.conflict }
+        guard packet.order != nil, packet == next, !confirmation || older || code == 409 else { throw FishDraftIssue.conflict }
         var changed = state
         changed.pending = state.packets.compactMap(\.id)
         changed.packets = []
         changed.lastContent = nil
-        if older {
-            changed.stopped = .older
-            changed.confirmation = false
-        }
+        changed.confirmation = false
+        if older { changed.stopped = .older }
         else if code == 409 { changed.lookup = true }
         else {
             changed.failedBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String

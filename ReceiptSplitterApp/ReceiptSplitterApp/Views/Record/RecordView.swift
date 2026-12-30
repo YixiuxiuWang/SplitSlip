@@ -20,6 +20,7 @@ struct RecordView: View {
     @State private var pendingSource: ReceiptSource = .photo
     @State private var showPendingRecurring = false
     @EnvironmentObject private var fishSession: FishManualSession
+    @EnvironmentObject private var fishPairing: FishWeChatPairing
     @State private var confirmDiscard = false
     @State private var confirmDesktopDiscard = false
 
@@ -47,6 +48,7 @@ struct RecordView: View {
                     if let notice = FishCopy.arrivals(fishSession.received) {
                         NavigationLink(notice) {
                             FishArrivals(ledger: ledgerViewModel)
+                                .environmentObject(fishPairing)
                         }.font(.footnote).fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -189,6 +191,7 @@ struct RecordView: View {
                     }
                 }
                 .ignoresSafeArea()
+                .environmentObject(fishPairing)
             }
             .onChange(of: selectedPhotoItem) { _, newItem in
                 loadPhoto(newItem)
