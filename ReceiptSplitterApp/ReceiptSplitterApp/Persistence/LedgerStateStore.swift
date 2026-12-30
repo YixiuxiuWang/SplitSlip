@@ -383,7 +383,9 @@ extension LedgerBackup {
                 book.receipts[i] = receipt
             }
             if let row = try checkFishRows(receipt, items: rows, shares: rows.flatMap { splits[$0.id, default: []] }) {
-                guard receipt.desktopRevision == nil else { throw FishDraftIssue.invalid }
+                // Never hide an invalid total behind an incomplete split.
+                guard receipt.desktopRevision == nil, receipt.rawTotalMinor == snapshot.receipts[i].rawTotalMinor
+                else { throw FishDraftIssue.invalid }
                 if gap == nil {
                     gap = SplitGap(receiptIndex: i, rowIndex: row.index, missing: row.missing)
                 }

@@ -15,11 +15,13 @@ struct RootTabView: View {
     @State private var selectedTab: RootTab
     @State private var ledgerViewModel: LedgerViewModel
     @State private var settingsViewModel: SettingsViewModel
+    @State private var moveFile: MoveFile?
     @State private var isKeyboardVisible = false
     @StateObject private var fishPairing = FishWeChatPairing()
     @EnvironmentObject private var fishSession: FishManualSession
 
     init(ledger: LedgerViewModel) {
+        if ledger.readOnlyReason == nil { ledger.moveHistory?.project(to: .standard) }
         _selectedTab = State(initialValue: .record)
         _ledgerViewModel = State(initialValue: ledger)
         _settingsViewModel = State(initialValue: SettingsViewModel())
@@ -27,6 +29,20 @@ struct RootTabView: View {
 
     var body: some View {
         Group { content }
+            .onOpenURL { url in
+                if url.isFileURL && url.pathExtension.lowercased() == "json" && ledgerViewModel.readOnlyReason == nil {
+                    moveFile = MoveFile(url: url)
+                }
+            }
+            .sheet(item: $moveFile) { file in
+                NavigationStack { MoveFlow(ledger: ledgerViewModel, settings: settingsViewModel, file: file) }
+            }
+            .task(id: scenePhase) {
+                guard scenePhase == .active, ledgerViewModel.readOnlyReason == nil, moveFile == nil else { return }
+                let drop = MoveFile.drop
+                if await Task.detached(operation: { FileManager.default.fileExists(atPath: drop.path) }).value,
+                   moveFile == nil { moveFile = MoveFile(url: drop) }
+            }
             .task(id: scenePhase == .active) {
                 guard scenePhase == .active else { return }
                 while !Task.isCancelled {

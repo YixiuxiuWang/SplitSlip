@@ -34,6 +34,7 @@ struct SettingsView: View {
                     .cardEntrance(0)
 
                     if let ledgerViewModel {
+                        NavigationLink("从旧 App 搬过来") { MoveFlow(ledger: ledgerViewModel, settings: viewModel) }
                         FishPairingHint()
                         NavigationLink("跟鱼同步") { FishSyncView(ledger: ledgerViewModel) }
                     }
@@ -88,7 +89,7 @@ struct SettingsView: View {
                 Button("覆盖导入", role: .destructive) { confirmImport() }
                 Button("取消", role: .cancel) { pendingImportSnapshot = nil }
             } message: {
-                Text("请确认备份文件来自 SplitSlip。导入会覆盖当前账本，无法撤销。")
+                Text("这里只用于恢复小鱼自己的备份。旧 App 请用「从旧 App 搬过来」。导入会覆盖当前账本，无法撤销。")
             }
             .alert("操作失败", isPresented: backupErrorBinding) {
                 Button("好", role: .cancel) { backupErrorMessage = nil }
@@ -416,7 +417,7 @@ struct SettingsView: View {
                         backupFeedback = nil
                         showBackupImporter = true
                     } label: {
-                        Label("导入账本", systemImage: "square.and.arrow.down")
+                        Label("覆盖导入", systemImage: "square.and.arrow.down")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.primary)
                             .frame(maxWidth: .infinity)

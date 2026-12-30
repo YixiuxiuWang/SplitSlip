@@ -72,6 +72,10 @@ struct MoveExtras: Codable, Equatable, Sendable {
 
 struct MoveHistory: Codable, Equatable, Sendable {
     var fingerprints = [String: String]()
+    var people = [String: UUID]()
+    // The current pantry UI has a single source per profile. Retain the finer
+    // legacy distinctions locally, keyed by profile UUID, for future edits.
+    var profileSources = [String: [String: String]]()
     var openings = [String: CurrencyBalanceTotals]()
     var pending = [MovePhoto]()
     var handled = [UUID]()
@@ -91,6 +95,7 @@ struct MovePackage: Sendable {
     var photos: [MovePhoto] = []
     var extras = MoveExtras()
     var ignored = [String]()
+    var profileSources = [String: [String: String]]()
 
     private typealias Object = [String: Any]
     private struct Envelope: Decodable {
@@ -147,6 +152,19 @@ struct MovePackage: Sendable {
         }
         // Never trust another installation's deletion history or import baselines.
         if body.removeValue(forKey: "moveHistory") != nil { ignored.insert("moveHistory") }
+        var profileSources = [String: [String: String]]()
+        if var profiles = body["pantryProfiles"] as? [Object] {
+            for i in profiles.indices {
+                guard let id = profiles[i]["id"] as? String else { continue }
+                for key in ["unitGramsSource", "gramsPerMilliliterSource", "nutritionSource"] {
+                    if let source = profiles[i][key] as? String {
+                        profileSources[id, default: [:]][key] = source
+                        profiles[i].removeValue(forKey: key)
+                    }
+                }
+            }
+            body["pantryProfiles"] = profiles
+        }
         let snapshot = try decoder.decode(LedgerSnapshot.self, from: JSONSerialization.data(withJSONObject: body))
         let canonical = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? Object ?? [:]
 
@@ -171,7 +189,7 @@ struct MovePackage: Sendable {
         }
         try snapshot.checkFields(in: clean(body, canonical, "", false))
         try LedgerBackup.validateMove(snapshot)
-        return Self(old: snapshot, photos: photos, extras: extras, ignored: ignored.sorted())
+        return Self(old: snapshot, photos: photos, extras: extras, ignored: ignored.sorted(), profileSources: profileSources)
     }
 }
 
@@ -218,7 +236,13 @@ struct MovePlan: Sendable {
         let old = package.old
         var plan = Self(base: base, result: base)
         if !package.ignored.isEmpty {
-            plan.notices.append("略过了不影响金额的栏目：" + package.ignored.joined(separator: "、"))
+            let labels = package.ignored.map { key in
+                switch key {
+                case "eggPurchasePreferences", "eggPurchaseConfirmations": return "鸡蛋购买偏好和确认记录"
+                default: return key
+                }
+            }
+            plan.notices.append("略过了不影响金额的栏目：" + Set(labels).sorted().joined(separator: "、"))
         }
         var book = base
         var history = base.moveHistory ?? MoveHistory()
@@ -227,9 +251,12 @@ struct MovePlan: Sendable {
         func name(_ person: Person) -> String { person.name.trimmingCharacters(in: .whitespacesAndNewlines) }
         for person in old.people {
             guard person.id != base.selfPerson.id else { throw MoveProblem("朋友的编号和「我」相同，请先核对。") }
+            let previous = history.people[person.id.uuidString]
             if let match = book.people.first(where: { $0.id == person.id }) ??
+                book.people.first(where: { $0.id == previous }) ??
                 book.people.first(where: { !name(person).isEmpty && name($0) == name(person) }) {
                 ids[person.id] = match.id
+                if match.id != person.id { history.people[person.id.uuidString] = match.id }
             } else {
                 book.people.append(person)
                 ids[person.id] = person.id
@@ -242,6 +269,7 @@ struct MovePlan: Sendable {
         for (id, amount) in old.balanceBasis where history.openings[id.uuidString] == nil {
             let target = try mapped(id)
             let local = book.balanceBasis[target] ?? .zero
+            if base.balanceBasis[target] == amount { continue }
             book.balanceBasis[target] = .init(usd: local.usd + amount.usd, rmb: local.rmb + amount.rmb)
             history.openings[id.uuidString] = amount
         }
@@ -259,7 +287,7 @@ struct MovePlan: Sendable {
         for var bill in old.recurringBills {
             bill.payerPersonId = try mapped(bill.payerPersonId)
             if let index = book.recurringBills.firstIndex(where: { $0.id == bill.id }) {
-                if let date = bill.lastGeneratedOccurrence, date > book.recurringBills[index].lastGeneratedOccurrence ?? .distantPast {
+                if let date = bill.lastGeneratedOccurrence, date > (book.recurringBills[index].lastGeneratedOccurrence ?? .distantPast) {
                     book.recurringBills[index].lastGeneratedOccurrence = date
                 }
             } else { book.recurringBills.append(bill) }
@@ -290,7 +318,11 @@ struct MovePlan: Sendable {
             }.sorted { $0.id.uuidString < $1.id.uuidString }
             let graph = FishGraph(receipt: receipt, receiptItems: rows, itemShares: shares)
             if let local = FishGraph.read(id, in: base) {
-                if local == graph { plan.existing.append(receipt); continue }
+                if local == graph {
+                    imported.formUnion(rows.map(\.id))
+                    plan.existing.append(receipt)
+                    continue
+                }
                 guard let prior = history.fingerprints[id.uuidString], try fingerprint(local) == prior,
                       receipt.updatedAt >= local.receipt.updatedAt else {
                     plan.conflicts.append(receipt)
@@ -332,9 +364,22 @@ struct MovePlan: Sendable {
             book.pendingRecurringAmountEntries.append(entry)
         }
 
+        // Recover a missing or stale watermark without replacing the local schedule.
+        for i in book.recurringBills.indices {
+            let bill = book.recurringBills[i]
+            guard old.recurringBills.contains(where: { $0.id == bill.id }) else { continue }
+            let generated = book.receipts.filter { billID($0, in: book.recurringBills) == bill.id }.map(\.date)
+            let queued = book.pendingRecurringAmountEntries.filter { $0.billId == bill.id }.map(\.occurrence)
+            if let latest = (generated + queued).max(), latest > (bill.lastGeneratedOccurrence ?? .distantPast) {
+                book.recurringBills[i].lastGeneratedOccurrence = latest
+            }
+        }
         for profile in old.pantryProfiles where !book.pantryProfiles.contains(where: {
             $0.id == profile.id || $0.strictKey == profile.strictKey
-        }) { book.pantryProfiles.append(profile) }
+        }) {
+            book.pantryProfiles.append(profile)
+            history.profileSources[profile.id.uuidString] = package.profileSources[profile.id.uuidString]
+        }
         let available = Set(book.receiptItems.map(\.id))
         for record in old.pantryStockRecords where (available.contains(record.receiptItemId) || base.receipts.isEmpty)
             && !book.pantryStockRecords.contains(where: { $0.id == record.id || $0.receiptItemId == record.receiptItemId }) {

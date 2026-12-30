@@ -314,11 +314,64 @@ final class UISnapshotHarnessTests: XCTestCase {
         }
     }
 
+    private static func moveScreens() -> [Screen] {
+        final class DemoStore: LedgerStateStoring {
+            var saved: LedgerSnapshot?
+            func loadSnapshot() -> LedgerSnapshot? { saved }
+            func saveSnapshot(_ snapshot: LedgerSnapshot) { saved = snapshot }
+        }
+        let empty = LedgerViewModel(people: [], initialBalances: [:]).currentSnapshot
+        let old = MoveFixture.book(full: false)
+        let package = MovePackage(old: old, photos: MoveFixture.photos())
+        let first = try! MovePlan.make(package, into: empty)
+        let again = try! MovePlan.make(package, into: first.result)
+        var nearby = empty
+        MoveFixture.add(0, to: &nearby, delta: 2)
+        let possible = try! MovePlan.make(package, into: nearby)
+        var local = empty
+        local.people = [MoveFixture.person("白云")]
+        local.balanceBasis = [local.people[0].id: .init(usd: 824, rmb: -351)]
+        let different = try! MovePlan.make(package, into: local)
+        let store = DemoStore()
+        store.saved = first.result
+        let moved = LedgerViewModel(storage: store)
+        func screen(_ name: String, _ view: some View) -> Screen {
+            Screen(name: "move-" + name, content: AnyView(
+                ScrollView {
+                    view.frame(maxWidth: .infinity, alignment: .leading).padding(Space.xl)
+                }.appScreenBackground()
+            ))
+        }
+        return [
+            screen("guide", MoveInstructions {}),
+            screen("first", MovePreview(plan: first, include: .constant([]))),
+            screen("again", MovePreview(plan: again, include: .constant([]))),
+            screen("possible", MovePreview(plan: possible, include: .constant([]))),
+            screen("different", MovePreview(plan: different, include: .constant([]))),
+            screen("finished", MoveFinished(ledger: moved, plan: first) {}),
+            screen("inbox", MoveInbox(ledger: moved))
+        ]
+    }
+
+    func testMoveScreens() {
+        let screens = Self.moveScreens()
+        XCTAssertEqual(Set(screens.map(\.name)), Set("move-guide,move-first,move-again,move-possible,move-different,move-finished,move-inbox".components(separatedBy: ",")))
+        for screen in screens {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                autoreleasepool {
+                    let capture = Self.snapshot(screen.content, size: Self.iPhone15, style: style, contentSize: .large)
+                    XCTAssertFalse(capture.usedFallback)
+                    XCTAssertEqual(capture.image.map(Self.isBlank), false, screen.name)
+                }
+            }
+        }
+    }
+
     private static func screens() -> [Screen] {
         let ledger = demoLedgerViewModel()
         let settings = SettingsViewModel()
         let now = snapshotNow
-        return [
+        return moveScreens() + [
             Screen(name: "record", content: AnyView(
                 RecordView(ledgerViewModel: ledger, defaultCurrency: .usd, onReceiptSaved: {})
             )),
