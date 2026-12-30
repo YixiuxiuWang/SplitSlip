@@ -327,17 +327,18 @@ extension LedgerBackup {
         try checkedSnapshot(snapshot, zone: zone, moving: false)
     }
 
-    static func validateMove(_ snapshot: LedgerSnapshot) throws {
-        _ = try checkedSnapshot(snapshot, zone: .current, moving: true)
+    @discardableResult
+    static func validateMove(_ snapshot: LedgerSnapshot) throws -> [Receipt] {
+        var incomplete: [Receipt] = []
+        _ = try checkedSnapshot(snapshot, zone: .current, moving: true) { incomplete.append($0) }
+        return incomplete
     }
 
-    private static func checkedSnapshot(_ snapshot: LedgerSnapshot, zone: TimeZone, moving: Bool) throws -> LedgerSnapshot {
+    static func validateReferences(_ snapshot: LedgerSnapshot) throws {
         guard let people = checkedMemberIDs(in: snapshot) else { throw FishDraftIssue.invalid }
         let receipts = Set(snapshot.receipts.map(\.id))
         let items = Set(snapshot.receiptItems.map(\.id))
         let bills = Set(snapshot.recurringBills.map(\.id))
-        let signed = -maxFishInteger...maxFishInteger
-        let positive = 0...maxFishInteger
         guard snapshot.selfPerson.isSelf, !snapshot.people.contains(where: \.isSelf),
               receipts.count == snapshot.receipts.count, items.count == snapshot.receiptItems.count,
               bills.count == snapshot.recurringBills.count,
@@ -347,12 +348,22 @@ extension LedgerBackup {
               Set(snapshot.pantryStockRecords.map(\.id)).count == snapshot.pantryStockRecords.count,
               Set(snapshot.pendingRecurringAmountEntries.map(\.id)).count == snapshot.pendingRecurringAmountEntries.count,
               snapshot.pendingRecurringAmountEntries.allSatisfy({ bills.contains($0.billId) }),
-              snapshot.balanceBasis.values.allSatisfy({ signed.contains($0.usd) && signed.contains($0.rmb) }),
+              snapshot.balanceBasis.keys.allSatisfy(people.contains),
+              snapshot.settlements.allSatisfy({ people.contains($0.fromPersonId) && people.contains($0.toPersonId) }),
               snapshot.receipts.allSatisfy({ people.contains($0.payerPersonId) }),
               snapshot.receiptItems.allSatisfy({ receipts.contains($0.receiptId) }),
               snapshot.itemShares.allSatisfy({ items.contains($0.receiptItemId) && people.contains($0.personId) }) else {
             throw FishDraftIssue.invalid
         }
+    }
+
+    private static func checkedSnapshot(_ snapshot: LedgerSnapshot, zone: TimeZone, moving: Bool,
+                                        incomplete: ((Receipt) -> Void)? = nil) throws -> LedgerSnapshot {
+        try validateReferences(snapshot)
+        let signed = -maxFishInteger...maxFishInteger
+        let positive = 0...maxFishInteger
+        guard snapshot.balanceBasis.values.allSatisfy({ signed.contains($0.usd) && signed.contains($0.rmb) })
+        else { throw FishDraftIssue.invalid }
         for bill in snapshot.recurringBills {
             switch bill.schedule {
             case let .monthly(every, anchorDay):
@@ -375,19 +386,25 @@ extension LedgerBackup {
         book.excludedPantryReceiptItemIDs = nil
         book.moveHistory = nil
         var gap: SplitGap?
+        var roundedDesktop = false
         for i in book.receipts.indices {
             var receipt = book.receipts[i]
             let rows = lines[receipt.id, default: []]
             if let diff = totalDifference(receipt, rows), moving || canRound(receipt, diff) {
+                if receipt.desktopRevision != nil && diff != 0 { roundedDesktop = true }
                 receipt.rawTotalMinor += diff
                 book.receipts[i] = receipt
             }
             if let row = try checkFishRows(receipt, items: rows, shares: rows.flatMap { splits[$0.id, default: []] }) {
-                // Never hide an invalid total behind an incomplete split.
-                guard receipt.desktopRevision == nil, receipt.rawTotalMinor == snapshot.receipts[i].rawTotalMinor
-                else { throw FishDraftIssue.invalid }
-                if gap == nil {
-                    gap = SplitGap(receiptIndex: i, rowIndex: row.index, missing: row.missing)
+                if moving {
+                    incomplete?(snapshot.receipts[i])
+                } else {
+                    // Never hide an invalid total behind an incomplete split.
+                    guard receipt.desktopRevision == nil, receipt.rawTotalMinor == snapshot.receipts[i].rawTotalMinor
+                    else { throw FishDraftIssue.invalid }
+                    if gap == nil {
+                        gap = SplitGap(receiptIndex: i, rowIndex: row.index, missing: row.missing)
+                    }
                 }
             }
             book.receipts[i].date = try fishDay(receipt.date, zone: zone)
@@ -399,12 +416,15 @@ extension LedgerBackup {
         }
         for i in book.settlements.indices {
             let settlement = book.settlements[i]
-            guard positive.contains(settlement.amountMinor), people.contains(settlement.fromPersonId),
-                  people.contains(settlement.toPersonId) else { throw FishDraftIssue.invalid }
+            guard positive.contains(settlement.amountMinor) else { throw FishDraftIssue.invalid }
             book.settlements[i].date = try fishDay(settlement.date, zone: zone)
         }
         // Only diagnose an otherwise valid book. Never release an incomplete snapshot.
-        if let gap { throw gap }
+        if let gap {
+            // A desktop mismatch must not be hidden by another receipt's split hint.
+            if roundedDesktop { throw FishDraftIssue.invalid }
+            throw gap
+        }
         return book
     }
 }

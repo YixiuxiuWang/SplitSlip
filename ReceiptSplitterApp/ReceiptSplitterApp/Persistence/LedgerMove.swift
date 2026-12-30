@@ -16,7 +16,7 @@ extension LedgerBackup {
     }
 
     static func canRound(_ receipt: Receipt, _ difference: Int) -> Bool {
-        receipt.desktopRevision == nil && abs(difference) <= min(100, receipt.rawTotalMinor / 100)
+        abs(difference) <= 10 || (receipt.desktopRevision == nil && abs(difference) <= min(100, receipt.rawTotalMinor / 100))
     }
 
     static func mismatches(_ book: LedgerSnapshot) -> [(receipt: Receipt, difference: Int)] {
@@ -146,6 +146,7 @@ struct MovePackage: Sendable {
     var photos: [MovePhoto] = []
     var extras = MoveExtras()
     var ignored = [String]()
+    var recurringZones = [String]()
     var profileSources = [String: [String: String]]()
 
     private typealias Object = [String: Any]
@@ -170,7 +171,16 @@ struct MovePackage: Sendable {
     }
 
     private static func parse(_ data: Data) throws -> Self {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? Object else {
+        // Only omit null object members. Null array elements must still fail,
+        // as must missing required fields when the typed snapshot is decoded.
+        func omittingNulls(_ raw: Any) -> Any {
+            if let fields = raw as? Object {
+                return fields.filter { !($0.value is NSNull) }.mapValues(omittingNulls)
+            }
+            if let array = raw as? [Any] { return array.map(omittingNulls) }
+            return raw
+        }
+        guard let root = omittingNulls(try JSONSerialization.jsonObject(with: data)) as? Object else {
             throw MoveProblem("请选择导出的账本或搬家包。")
         }
         var body = root
@@ -216,6 +226,17 @@ struct MovePackage: Sendable {
             }
             body["pantryProfiles"] = profiles
         }
+        var zones = Set<String>()
+        if var bills = body["recurringBills"] as? [Object] {
+            for i in bills.indices {
+                guard let raw = bills[i].removeValue(forKey: "timeZoneIdentifier") else { continue }
+                guard let name = raw as? String, TimeZone(identifier: name) != nil else {
+                    throw MoveProblem("每月账单的时区读不出来，请检查搬家包。")
+                }
+                zones.insert(name)
+            }
+            body["recurringBills"] = bills
+        }
         let snapshot = try decoder.decode(LedgerSnapshot.self, from: JSONSerialization.data(withJSONObject: body))
         let canonical = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? Object ?? [:]
 
@@ -240,7 +261,8 @@ struct MovePackage: Sendable {
         }
         try snapshot.checkFields(in: clean(body, canonical, "", false))
         try LedgerBackup.validateMove(snapshot)
-        return Self(old: snapshot, photos: photos, extras: extras, ignored: ignored.sorted(), profileSources: profileSources)
+        return Self(old: snapshot, photos: photos, extras: extras, ignored: ignored.sorted(),
+                    recurringZones: zones.sorted(), profileSources: profileSources)
     }
 }
 
@@ -293,6 +315,9 @@ struct MovePlan: Sendable {
     static func make(_ package: MovePackage, into base: LedgerSnapshot, include: Set<UUID> = []) throws -> Self {
         let old = package.old
         var plan = Self(base: base, result: base)
+        for zone in package.recurringZones where zone != TimeZone.current.identifier {
+            plan.notices.append("每月账单原来按\(zone)时区算，现在按手机的时区算")
+        }
         if !package.ignored.isEmpty {
             let labels = package.ignored.map { key in
                 switch key {
@@ -307,15 +332,39 @@ struct MovePlan: Sendable {
         let retired = Set(base.retiredFishIDs ?? [])
         var ids = [old.selfPerson.id: base.selfPerson.id]
         func name(_ person: Person) -> String { person.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let localIDs = Set(base.people.map(\.id))
+        let incomingNames = Dictionary(grouping: old.people, by: name)
+        let localNames = Dictionary(grouping: base.people, by: name)
+        var reserved = Set<UUID>()
         for person in old.people {
             guard person.id != base.selfPerson.id else { throw MoveProblem("朋友的编号和「我」相同，请先核对。") }
-            let previous = history.people[person.id.uuidString]
-            if let match = book.people.first(where: { $0.id == person.id }) ??
-                book.people.first(where: { $0.id == previous }) ??
-                book.people.first(where: { !name(person).isEmpty && name($0) == name(person) }) {
+            if localIDs.contains(person.id) {
+                ids[person.id] = person.id
+                reserved.insert(person.id)
+            }
+        }
+        // Reserve every known identity before considering any name. Never use
+        // a friend appended by this import as a match for another incoming ID.
+        for person in old.people where ids[person.id] == nil {
+            if let prior = history.people[person.id.uuidString], localIDs.contains(prior),
+               reserved.insert(prior).inserted {
+                ids[person.id] = prior
+            }
+        }
+        let known = Set(ids.keys.filter { $0 != old.selfPerson.id })
+        var warned = Set<String>()
+        for person in old.people where ids[person.id] == nil {
+            let key = name(person)
+            let candidates = localNames[key] ?? []
+            if !key.isEmpty, incomingNames[key]?.count == 1, candidates.count == 1,
+               let match = candidates.first, reserved.insert(match.id).inserted {
                 ids[person.id] = match.id
-                if match.id != person.id { history.people[person.id.uuidString] = match.id }
+                history.people[person.id.uuidString] = match.id
             } else {
+                if !key.isEmpty, ((incomingNames[key]?.count ?? 0) > 1 || !candidates.isEmpty),
+                   warned.insert(key).inserted {
+                    plan.notices.append("有两位都叫\(key)，没有合在一起")
+                }
                 book.people.append(person)
                 ids[person.id] = person.id
             }
@@ -327,7 +376,7 @@ struct MovePlan: Sendable {
         for (id, amount) in old.balanceBasis where history.openings[id.uuidString] == nil {
             let target = try mapped(id)
             let local = book.balanceBasis[target] ?? .zero
-            if base.balanceBasis[target] == amount { continue }
+            if (id == target || known.contains(id)), base.balanceBasis[target] == amount { continue }
             book.balanceBasis[target] = .init(usd: local.usd + amount.usd, rmb: local.rmb + amount.rmb)
             history.openings[id.uuidString] = amount
         }
@@ -483,7 +532,12 @@ struct MovePlan: Sendable {
             book.retiredFishIDs = (base.retiredFishIDs ?? []).filter { !book.fishKeys.contains($0) }
         }
         do {
-            try LedgerBackup.validateMove(book)
+            for receipt in try LedgerBackup.validateMove(book) {
+                plan.notices.append("「\(receipt.merchantName)」还有商品没分完，搬来后请先分好再同步。")
+            }
+            for issue in LedgerBackup.mismatches(book) {
+                plan.notices.append("「\(issue.receipt.merchantName)」的总额和明细差 \(abs(issue.difference)) 分，核对后才能同步。")
+            }
             // Prove that the combined blob can be opened by the strict primary store
             // before replacing its previous value. This work stays off the UI thread.
             guard try LedgerSnapshot.decodeStored(JSONEncoder().encode(book)) == book

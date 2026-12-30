@@ -161,6 +161,8 @@ private struct HistoryIDs: Codable {
         hasValue = b != nil
     }
 
+    var ids: Set<UUID> { rows.ids }
+
     func applying(to value: [UUID]?, reverse: Bool) -> [UUID]? {
         var list = (value ?? []).map(Key.init)
         rows.apply(&list, reverse: reverse)
@@ -199,6 +201,8 @@ private struct MoveDelta: Codable {
         currency = .init(a?.extras.defaultCurrency, b?.extras.defaultCurrency)
         projection = .init(a?.projectionID, b?.projectionID)
     }
+
+    var photoIDs: Set<UUID> { pending.ids.union(handled?.ids ?? []) }
 
     func apply(_ value: inout MoveHistory?, reverse: Bool) {
         var result = value ?? MoveHistory()
@@ -333,7 +337,9 @@ private struct HistoryDelta: Codable {
     }
 
     func overlaps(_ other: Self) -> Bool {
-        !receipts.ids.isDisjoint(with: other.receipts.ids) ||
+        if let move, let later = other.move, !move.photoIDs.isDisjoint(with: later.photoIDs) { return true }
+        if let excluded, let later = other.excluded, !excluded.ids.isDisjoint(with: later.ids) { return true }
+        return !receipts.ids.isDisjoint(with: other.receipts.ids) ||
         !payments.ids.isDisjoint(with: other.payments.ids) ||
         !people.ids.isDisjoint(with: other.people.ids) ||
         !rules.ids.isDisjoint(with: other.rules.ids) ||
@@ -518,10 +524,14 @@ final class LedgerHistory {
         let broken = cursor != data.count || (exists && data.isEmpty)
         if broken || steps.contains(where: { $0.origin == .restart }) { warnAboutDamage() }
         guard let current else { return }
-        if broken, let file {
-            // Preserve the entire original, including any unreadable suffix.
-            try FileManager.default.copyItem(at: file, to: file.appendingPathExtension(UUID().uuidString))
-            try data.prefix(cursor).write(to: file, options: .atomic)
+        if broken, let file, cursor < data.count {
+            // Keep the verified prefix in place even if there is no room to
+            // archive the damaged suffix. Never require a second full ledger.
+            try? data.suffix(from: cursor).write(to: file.appendingPathExtension(UUID().uuidString),
+                                                options: .withoutOverwriting)
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: UInt64(cursor))
         }
         if steps.isEmpty {
             try append(nil, current, origin: broken ? .restart : .start, title: "从这里开始记录")
@@ -667,9 +677,11 @@ final class LedgerHistory {
         normalized.retiredFishIDs = current.retiredFishIDs ?? []
         guard candidate != normalized else { throw HistoryProblem.same }
         do {
-            try LedgerBackup.validateMove(candidate)
-        } catch is LedgerBackup.SplitGap {
-            // A local receipt can still be waiting for a split.
+            // A saved book may contain totals awaiting review. Do not apply
+            // stricter import or wire rules when restoring it locally.
+            try LedgerBackup.validateReferences(candidate)
+            guard try LedgerSnapshot.decodeStored(JSONEncoder().encode(candidate)) == candidate
+            else { throw HistoryProblem.invalid }
         } catch {
             throw HistoryProblem.invalid
         }
