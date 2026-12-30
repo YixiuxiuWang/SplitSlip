@@ -102,6 +102,11 @@ jobs:
           if not out:
               out.append('No explicit error or failed test lines found in logs.')
           pathlib.Path('fish-ledger-errors.txt').write_text('\n'.join(out) + '\n', encoding='utf-8')
+          # The same lines as annotations: those can be read without signing in, logs and artifacts cannot.
+          seen = list(dict.fromkeys(re.sub(r'^.*/(?=[^/]+\.swift:)', '', l) for l in out))
+          for i in range(0, min(len(seen), 160), 20):
+              text = '\n'.join(l[:400] for l in seen[i:i + 20])
+              print('::error title=fish-ledger ' + str(i // 20 + 1) + '::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
       - name: Upload failure summary
         if: failure()
