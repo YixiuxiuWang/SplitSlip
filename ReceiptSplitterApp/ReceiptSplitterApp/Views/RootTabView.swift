@@ -19,13 +19,26 @@ struct RootTabView: View {
     @StateObject private var fishPairing = FishWeChatPairing()
     @EnvironmentObject private var fishSession: FishManualSession
 
-    init(ledgerStateStore: LedgerStateStoring? = nil) {
+    init(ledger: LedgerViewModel) {
         _selectedTab = State(initialValue: .record)
-        _ledgerViewModel = State(initialValue: LedgerViewModel(storage: ledgerStateStore ?? UserDefaultsLedgerStateStore()))
+        _ledgerViewModel = State(initialValue: ledger)
         _settingsViewModel = State(initialValue: SettingsViewModel())
     }
 
     var body: some View {
+        Group { content }
+            .task(id: scenePhase == .active) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    fishSession.start(ledgerViewModel)
+                    if fishSession.waiting == .unpaired { fishPairing.requestCheck() }
+                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                }
+            }
+            .onChange(of: fishPairing.pairedEpoch) { _, _ in fishSession.start(ledgerViewModel) }
+    }
+
+    @ViewBuilder private var content: some View {
         if let reason = ledgerViewModel.readOnlyReason {
             // Keep editing, import/export and automatic work out of the view hierarchy.
             List {

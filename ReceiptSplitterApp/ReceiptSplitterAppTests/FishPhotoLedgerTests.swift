@@ -39,7 +39,10 @@ private final class PhotoWire: @unchecked Sendable {
     var requests: [URLRequest] {
         allRequests.filter { $0.url?.path != "/v1/pair/window" && $0.url?.path != "/health" }
     }
-    var paths: [String] { requests.compactMap { $0.url?.path } }
+    var photoRequests: [URLRequest] {
+        requests.filter { !($0.url?.path == "/v1/inbox" && $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == "2") }
+    }
+    var paths: [String] { photoRequests.compactMap { $0.url?.path } }
     func client(secret: String = "b") throws -> FishReceiptClient {
         let fragment = String(repeating: "a", count: 64) + "." + String(repeating: secret, count: 64)
         let pair = try FishPairing("https://192.168.1.7:3093#" + fragment)
@@ -66,21 +69,28 @@ private final class PhotoWire: @unchecked Sendable {
             if path == "/health" {
                 return json(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
             }
-            if path == "/v1/inbox" { return json(scenario.inbox) }
+            if path == "/v1/inbox" {
+                if request.value(forHTTPHeaderField: "X-Ledger-Drafts") == "2" {
+                    return json(scenario.inbox.replacingOccurrences(of: #"{"tickets""#, with: #"{"high":0,"review":"none","tickets""#))
+                }
+                return json(scenario.inbox)
+            }
             if path == Self.path {
                 if scenario.revokeOnDetail { scenario.current = false }
                 return json(scenario.detail)
             }
             if path == Self.textPath, let text = scenario.textDetail { return json(text) }
             if path == Self.textPath + "/ack" {
-                return json(#"{"state":"saved","id":"\#(Self.textID)"}"#)
+                return json(#"{"state":"acked","result":"applied","id":"\#(Self.textID)"}"#)
             }
             if path == "/v1/ledger", let body = request.httpBody {
                 if scenario.loseBook { throw URLError(.networkConnectionLost) }
-                if scenario.holdBook { return json(#"{"current":false,"reason":"confirmation"}"#, 202) }
                 let book = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: body)
                 let count = book.snapshot.receipts.count + book.snapshot.settlements.count
                 let digest = String(repeating: "a", count: 64)
+                if scenario.holdBook {
+                    return json(#"{"current":false,"reason":"confirmation","records":\#(count),"digest":"\#(digest)"}"#, 202)
+                }
                 if scenario.olderBook {
                     return json(#"{"current":false,"reason":"older","records":\#(count),"digest":"\#(digest)"}"#)
                 }
@@ -251,7 +261,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         let f = try fixture()
         let action = try await f.action()
         try await f.perform(action)
-        let calls = f.wire.requests
+        let calls = f.wire.photoRequests
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path, "/v1/ledger", PhotoWire.path + "/ack"])
         let publication = try XCTUnwrap(calls.first { $0.url?.path == "/v1/ledger" })
         let book = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: XCTUnwrap(publication.httpBody)).snapshot
@@ -276,11 +286,13 @@ final class FishPhotoLedgerTests: XCTestCase {
                        ["revision": 3, "ledgerOrder": order])
         XCTAssertNil(ack.value(forHTTPHeaderField: "X-Ledger-Order"))
         XCTAssertTrue(calls.allSatisfy { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == nil })
+        XCTAssertEqual(f.wire.requests.filter { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") != nil }
+            .compactMap { $0.url?.path }, ["/v1/inbox"])
         XCTAssertNil(try f.head())
         try f.reopen()
         XCTAssertEqual(try f.ledger.durableFishSnapshot().receipts.map(\.id), [receipt.id])
         await f.reject(action, .alreadyRecorded)
-        XCTAssertEqual(f.wire.requests.count, calls.count)
+        XCTAssertEqual(f.wire.photoRequests.count, calls.count)
     }
 
     func testRepairedOrRevokedBeforeConfirmationDoesNotWrite() async throws {
@@ -346,7 +358,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         shares[0].amountMinor -= 1
         await f.reject(.savePhoto(photo, receipt: receipt, items: items, shares: shares), .invalid)
         let queue = try FishLedgerQueue(directory: f.root, pairingID: f.computer.pairingID)
-        try queue.recover(f.ledger.durableFishSnapshot())
+        try queue.recover(f.ledger)
         XCTAssertNil(queue.next)
         XCTAssertFalse(queue.contains(receipt.id))
     }
@@ -356,7 +368,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         let action = try await f.action()
         f.store.dropWrite = true
         await f.reject(action, .notPersisted)
-        XCTAssertNil(f.session.decision)
+        XCTAssertTrue(f.session.recent.isEmpty)
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path])
         try f.reopen()
         await f.reject(.startup, .notPersisted)
@@ -372,7 +384,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         let action = try await f.action()
         f.store.failReadback = true
         await f.reject(action, .notPersisted)
-        XCTAssertNil(f.session.decision)
+        XCTAssertTrue(f.session.recent.isEmpty)
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path])
         try f.reopen()
         try await f.perform(.startup)
@@ -395,7 +407,7 @@ final class FishPhotoLedgerTests: XCTestCase {
             try f.reopen()
             f.wire.change { $0.loseBook = false; $0.holdBook = false }
             try await f.perform(.startup)
-            let books = f.wire.requests.filter { $0.url?.path == "/v1/ledger" }
+            let books = f.wire.photoRequests.filter { $0.url?.path == "/v1/ledger" }
             XCTAssertEqual(books.map(\.httpBody), [head.body, head.body])
             XCTAssertEqual(books.map { $0.value(forHTTPHeaderField: "X-Ledger-Order") }, ["1", "1"])
             XCTAssertEqual(f.wire.paths.last, PhotoWire.path + "/ack")
@@ -410,31 +422,19 @@ final class FishPhotoLedgerTests: XCTestCase {
         f.wire.change { $0.olderBook = true }
         try await f.perform(action)
         XCTAssertEqual(f.session.issue, .older)
-        let head = try XCTUnwrap(f.head())
-        let paths = f.wire.paths
         let id = try XCTUnwrap(UUID(uuidString: PhotoWire.id))
         XCTAssertTrue(f.ledger.deleteReceipt(id: id))
         await f.session.automatic?.value
         try f.reopen()
         f.wire.change { $0.olderBook = false }
-        try await f.perform(.startup)
-        await f.reject(.sync, .older)
-        XCTAssertEqual(f.wire.paths, paths)
-        XCTAssertEqual(try f.head(), head)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        let review = try XCTUnwrap(f.session.review)
-        try await f.perform(.resume(review.id))
-        let publications = f.wire.requests.filter { $0.url?.path == "/v1/ledger" }
-        XCTAssertEqual(publications.map { $0.value(forHTTPHeaderField: "X-Ledger-Order") }, ["1", "2"])
+        await f.reject(.startup, .older)
+        XCTAssertEqual(f.session.waiting, .resend)
+        await f.reject(.resume, .changed)
+        let publications = f.wire.photoRequests.filter { $0.url?.path == "/v1/ledger" }
+        XCTAssertEqual(publications.last?.value(forHTTPHeaderField: "X-Ledger-Review"), "1")
         XCTAssertFalse(f.wire.paths.contains(PhotoWire.path + "/ack"))
         let queue = try FishLedgerQueue(directory: f.root, pairingID: f.computer.pairingID)
-        let evidence = try XCTUnwrap(queue.reviewed.first)
-        XCTAssertEqual(evidence.packets.first, head)
-        let ack = try XCTUnwrap(evidence.packets.last)
-        XCTAssertEqual(ack.path, PhotoWire.path + "/ack")
-        XCTAssertFalse(ack.drafts)
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body),
-                       ["revision": 3, "ledgerOrder": 1])
+        XCTAssertTrue(queue.disputed)
         XCTAssertTrue(queue.contains(id))
         XCTAssertNil(queue.next)
     }
@@ -452,8 +452,8 @@ final class FishPhotoLedgerTests: XCTestCase {
             f.wire.change { $0.loseAck = false; $0.wrongAck = false }
             try await f.perform(.startup)
             XCTAssertEqual(f.wire.paths.filter { $0 == "/v1/ledger" }.count, 1)
-            XCTAssertEqual(f.wire.requests.suffix(2).map(\.httpBody), [packet.body, packet.body])
-            XCTAssertTrue(f.wire.requests.suffix(2).allSatisfy { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == nil })
+            XCTAssertEqual(f.wire.photoRequests.suffix(2).map(\.httpBody), [packet.body, packet.body])
+            XCTAssertTrue(f.wire.photoRequests.suffix(2).allSatisfy { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == nil })
             XCTAssertEqual(try f.ledger.durableFishSnapshot().receipts.count, 1)
             XCTAssertNil(try f.head())
         }
@@ -473,7 +473,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         try f.reopen()
         await f.reject(action, .alreadyRecorded)
         XCTAssertTrue(try f.ledger.durableFishSnapshot().receipts.isEmpty)
-        let books = f.wire.requests.filter { $0.url?.path == "/v1/ledger" }
+        let books = f.wire.photoRequests.filter { $0.url?.path == "/v1/ledger" }
         XCTAssertEqual(books.compactMap { $0.value(forHTTPHeaderField: "X-Ledger-Order") }, ["1", "2", "3"])
         XCTAssertEqual(f.wire.paths.filter { $0.hasSuffix("/ack") }.count, 1)
     }
@@ -492,7 +492,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         f.wire.change { $0.loseAck = false }
         try await f.perform(.startup)
         XCTAssertEqual(Array(f.wire.paths.suffix(2)), [PhotoWire.path + "/ack", "/v1/ledger"])
-        let replay = try XCTUnwrap(f.wire.requests.dropLast().last)
+        let replay = try XCTUnwrap(f.wire.photoRequests.dropLast().last)
         XCTAssertEqual(replay.httpBody, pending.body)
         XCTAssertNil(replay.value(forHTTPHeaderField: "X-Ledger-Drafts"))
         XCTAssertTrue(try f.ledger.durableFishSnapshot().receipts.isEmpty)
@@ -521,7 +521,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         receipt.payerPersonId = UUID()
         await f.reject(.savePhoto(photo, receipt: receipt, items: items, shares: shares), .invalid)
         let queue = try FishLedgerQueue(directory: f.root, pairingID: f.computer.pairingID)
-        try queue.recover(f.ledger.durableFishSnapshot())
+        try queue.recover(f.ledger)
         XCTAssertNil(queue.next)
         XCTAssertFalse(queue.contains(receipt.id))
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path])
@@ -537,7 +537,7 @@ final class FishPhotoLedgerTests: XCTestCase {
         XCTAssertEqual(f.wire.paths, ["/v1/inbox", PhotoWire.path, PhotoWire.path])
     }
 
-    func testPhotoThenManualDraftShareOrdersButOnlyDraftOptsIn() async throws {
+    func testPhotoThenAutomaticDraftShareOrdersButOnlyDraftOptsIn() async throws {
         let f = try fixture()
         let action = try await f.action()
         try await f.perform(action)
@@ -546,23 +546,21 @@ final class FishPhotoLedgerTests: XCTestCase {
         f.wire.change {
             $0.inbox = #"{"tickets":[{\#(row)}]}"#
             $0.textDetail = #"""
-            {\#(row),"receipt":{"merchantName":"测试早餐","dateISO8601":"2026-12-28","currency":"USD","category":"dining",
+            {\#(row),"kind":"add","targetId":"\#(PhotoWire.textID)","people":[{"id":"\#(id)","name":"测试甲","isSelf":true}],
+             "before":{"sameIds":[]},"after":{"merchantName":"测试早餐","dateISO8601":"2026-12-28","currency":"USD","category":"dining",
              "items":[{"name":"测试早餐","quantity":1,"amountMinor":750,"taxMinor":0,"crvMinor":0,"isTaxable":false}],
              "taxMinor":0,"tipMinor":0,"discountMinor":0,"totalMinor":750,"unassignedAmountLines":[],
              "splitPlan":{"version":1,"payerPersonId":"\#(id)","items":[{"shares":[{"personId":"\#(id)","amountMinor":750}]}]}}}
             """#
         }
-        try await f.perform(.refresh)
-        let offer = try XCTUnwrap(f.session.offer)
-        try await f.perform(.save(offer.id))
+        try await f.perform(.automatic)
         let calls = f.wire.requests
-        let orders = calls.compactMap { $0.value(forHTTPHeaderField: "X-Ledger-Order") }
-        XCTAssertEqual(orders, ["1", "2"])
-        let enabled = calls.filter { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == "1" }
+        XCTAssertEqual(calls.compactMap { $0.value(forHTTPHeaderField: "X-Ledger-Order") }, ["1", "2"])
+        let enabled = calls.filter { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == "2" }
         XCTAssertEqual(enabled.compactMap { $0.url?.path },
-                       ["/v1/inbox", PhotoWire.textPath, PhotoWire.textPath, PhotoWire.textPath + "/ack"])
+                       ["/v1/inbox", "/v1/inbox", PhotoWire.textPath, PhotoWire.textPath + "/ack"])
         let body = try XCTUnwrap(calls.last?.httpBody)
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: body), ["revision": 1, "ledgerOrder": 2])
+        XCTAssertEqual(try JSONDecoder().decode(FishAck.self, from: body), FishAck(revision: 1, ledgerOrder: 2, result: .applied))
         let snapshot = try f.ledger.durableFishSnapshot()
         XCTAssertEqual(snapshot.receipts.map(\.rawTotalMinor), [1552, 750])
         XCTAssertNil(try f.head())

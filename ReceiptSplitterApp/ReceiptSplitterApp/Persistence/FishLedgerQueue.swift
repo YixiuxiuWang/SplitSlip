@@ -2,59 +2,124 @@ import CryptoKit
 import Foundation
 import ReceiptSplitterCore
 
+struct FishArrival: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let kind: FishDraft.Kind
+    let name: String
+    let amountMinor: Int
+    let currency: Currency
+    let receivedAt: Date
+}
+
+struct FishIntent: Codable, Sendable {
+    let id: UUID
+    let revision: Int
+    let detail: Data?
+    let before: FishGraph?
+    let after: FishGraph?
+    let settlement: Settlement?
+    let summary: FishArrival?
+
+    var target: UUID { before?.receipt.id ?? id }
+
+    func applied(in book: LedgerSnapshot) -> Bool {
+        if let settlement { return book.settlements.contains(settlement) }
+        guard var expected = after else {
+            return !book.receipts.contains { $0.id == target } && (book.retiredFishIDs ?? []).contains(target)
+        }
+        expected.itemShares.sort { $0.id.uuidString < $1.id.uuidString }
+        return FishGraph.read(target, in: book) == expected
+    }
+
+    func candidate(in book: LedgerSnapshot) throws -> LedgerSnapshot {
+        guard FishGraph.read(target, in: book) == before else { throw FishDraftIssue.changed }
+        if before == nil {
+            guard !book.settlements.contains(where: { $0.id == id }), !(book.retiredFishIDs ?? []).contains(id)
+            else { throw FishDraftIssue.changed }
+        }
+        var result = book
+        result.retiredFishIDs = book.retiredFishIDs ?? []
+        if let settlement {
+            result.settlements.append(settlement)
+        } else if let index = book.receipts.firstIndex(where: { $0.id == target }) {
+            if let after {
+                result.receipts[index] = after.receipt
+                if before?.receiptItems != after.receiptItems || before?.itemShares != after.itemShares {
+                    guard after.receiptItems.count == 1, let row = after.receiptItems.first,
+                          let i = result.receiptItems.firstIndex(where: { $0.id == row.id }) else { throw FishDraftIssue.changed }
+                    result.receiptItems[i] = row
+                    result.itemShares.removeAll { $0.receiptItemId == row.id }
+                    result.itemShares += after.itemShares
+                }
+            } else {
+                result.receipts.remove(at: index)
+                let rows = Set(book.receiptItems.filter { $0.receiptId == target }.map(\.id))
+                result.receiptItems.removeAll { $0.receiptId == target }
+                result.itemShares.removeAll { rows.contains($0.receiptItemId) }
+                result.retiredFishIDs = Set((book.retiredFishIDs ?? []) + [target]).sorted { $0.uuidString < $1.uuidString }
+            }
+        } else if let after {
+            result.receipts.append(after.receipt)
+            result.receiptItems += after.receiptItems
+            result.itemShares += after.itemShares
+        }
+        _ = try LedgerBackup.fishSnapshot(result)
+        return result
+    }
+}
+
+enum FishResult: String, Codable, Sendable { case applied, changed, invalid }
+
+struct FishAck: Codable, Equatable, Sendable {
+    let revision: Int
+    let ledgerOrder: Int
+    let result: FishResult?
+}
+
 struct FishLedgerPacket: Codable, Equatable, Sendable {
     let path: String
     let body: Data
     let order: Int?
     let drafts: Bool
+    var reviewID: UUID?
+    var id: UUID? { UUID(uuidString: String(path.split(separator: "/").dropFirst(2).first ?? "")) }
 }
 
-/// One file per pairing, one atomic replacement per transition. A ledger and
-/// the acknowledgement citing its order are committed together. Transport
-/// decisions (including whether a reply is final) belong to the caller.
 @MainActor
 final class FishLedgerQueue {
-    enum Termination: String, Codable {
-        case older, declined
-        case restored // Local undo/import of a previously stopped book, never a peer reply.
-
-        var issue: FishDraftIssue {
-            switch self {
-            case .older: return .older
-            case .declined: return .declined
-            case .restored: return .changed
-            }
-        }
-    }
-
-    // Evidence only. These packets never enter the sender again, including
-    // the ACK whose ledgerOrder names the original, unadopted book.
-    struct ReviewRecord: Codable, Equatable {
-        let reason: Termination
-        let packets: [FishLedgerPacket]
-        let replacementOrder: Int
-        let stoppedContent: Data
-        let replacementContent: Data
-    }
-
-    private struct Intent: Codable, Equatable {
-        let id: UUID
+    enum Termination: String, Codable { case older, declined }
+    struct Outcome: Codable, Equatable {
         let revision: Int
-        let fingerprint: Data
+        let result: FishResult? // Photos keep their two-field ACK.
+        var dispute: Int?
+        var ledgerOrder: Int?
     }
-
+    struct Adoption: Codable, Equatable {
+        let digest: String
+        let records: Int
+        let exportedAt: Date
+    }
     private struct State: Codable, Equatable {
         let version: Int
         let pairingID: String
         var order = 0
         var lastContent: Data?
-        var intent: Intent?
-        var handled: Set<UUID> = []
+        var intent: Data?
+        var fingerprint: Data?
+        var handled: [UUID: Outcome] = [:]
+        var pending: [UUID] = []
         var packets: [FishLedgerPacket] = []
-        // Absent in earlier v1 files. A stopped head stays byte-for-byte in
-        // packets until an explicit review atomically records its disposition.
         var stopped: Termination?
-        var reviewed: [ReviewRecord]?
+        var reviewID: UUID?
+        var confirmation = false
+        var lookup = true
+        var rejected: Data?
+        var failure: Int?
+        var failedBuild: String?
+        var adopted: Adoption?
+        var aligned: Date?
+        var recent: [FishArrival] = []
+        var resubmitting = false
     }
 
     private let file: URL
@@ -73,13 +138,13 @@ final class FishLedgerQueue {
         file = root.appendingPathComponent("ledger-\(key).bin")
         if let stored = try Self.read(file) {
             let decoded = try PropertyListDecoder().decode(State.self, from: stored.payload)
-            guard decoded.version == 1, decoded.pairingID == pairingID,
+            guard decoded.version == 2, decoded.pairingID == pairingID,
                   (0...LedgerBackup.maxFishInteger).contains(decoded.order),
-                  (decoded.order == 0) == (decoded.lastContent == nil) else { throw FishDraftIssue.conflict }
+                  (decoded.intent == nil) == (decoded.fingerprint == nil) else { throw FishDraftIssue.conflict }
             state = decoded
             diskStamp = stored.stamp
         } else {
-            state = State(version: 1, pairingID: pairingID)
+            state = State(version: 2, pairingID: pairingID)
         }
     }
 
@@ -98,7 +163,7 @@ final class FishLedgerQueue {
 
     // A second scene may have opened the same pairing. A stale instance must
     // be reopened, never allowed to overwrite another scene's unconfirmed work.
-    private func checkDisk() throws {
+    func checkDisk() throws {
         guard try Self.read(file)?.stamp == diskStamp else { throw FishDraftIssue.conflict }
     }
 
@@ -116,95 +181,103 @@ final class FishLedgerQueue {
         state = candidate
     }
 
-    private struct Graph: Encodable {
-        let receipt: Receipt
-        let items: [ReceiptItem]
-        let shares: [ItemShare]
-    }
-
     private static func fingerprint<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return Data(SHA256.hash(data: try encoder.encode(value)))
     }
 
-    private static func graph(_ receipt: Receipt, _ items: [ReceiptItem], _ shares: [ItemShare]) throws -> Data {
-        try LedgerBackup.checkFishReceipt(receipt, items: items, shares: shares)
-        return try fingerprint(Graph(receipt: receipt, items: items,
-                                     shares: shares.sorted { $0.id.uuidString < $1.id.uuidString }))
+    var order: Int { state.order }
+    var stopped: Termination? { state.stopped }
+    var recent: [FishArrival] { state.recent }
+    var lastAligned: Date? { state.aligned }
+    var lastAdoption: Adoption? { state.adopted }
+    var needsLookup: Bool { state.lookup }
+    var needsBook: Bool { state.reviewID != nil || state.lastContent == nil || !state.pending.isEmpty }
+    var confirmation: Bool { state.confirmation }
+    var failure: Int? { state.failure }
+    var disputed: Bool { state.handled.values.contains { $0.dispute != nil } }
+    var unresolved: Bool { state.intent != nil }
+    var next: FishLedgerPacket? {
+        guard !unresolved, (try? checkDisk()) != nil else { return nil }
+        return state.packets.first
+    }
+    var ack: FishLedgerPacket? {
+        if confirmation { return state.packets.first { $0.drafts } }
+        return next?.order == nil ? next : nil
+    }
+    func contains(_ id: UUID) -> Bool { state.handled[id] != nil }
+
+    func begin(_ intent: FishIntent) throws {
+        guard !unresolved, state.stopped == nil, state.packets.isEmpty else { throw FishDraftIssue.conflict }
+        guard !contains(intent.id) else { throw FishDraftIssue.alreadyRecorded }
+        var changed = state
+        let bytes = try JSONEncoder().encode(intent)
+        changed.intent = bytes
+        changed.fingerprint = Data(SHA256.hash(data: bytes))
+        try persist(changed)
     }
 
-    func begin(id: UUID, revision: Int, receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) throws {
-        guard state.stopped == nil, state.intent == nil else { throw FishDraftIssue.conflict }
+    func record(_ id: UUID, revision: Int, result: FishResult?, arrival: FishArrival? = nil) throws {
         guard !contains(id) else { throw FishDraftIssue.alreadyRecorded }
-        guard id == receipt.id, revision == receipt.desktopRevision,
-              (1...LedgerBackup.maxFishInteger).contains(revision) else { throw FishDraftIssue.invalid }
-        var updated = state
-        updated.intent = Intent(id: id, revision: revision, fingerprint: try Self.graph(receipt, items, shares))
-        try persist(updated)
+        var changed = state
+        changed.handled[id] = Outcome(revision: revision, result: result)
+        changed.pending.append(id)
+        if let arrival { changed.recent = Array(([arrival] + state.recent).prefix(20)) }
+        changed.intent = nil
+        changed.fingerprint = nil
+        try persist(changed)
     }
 
-    func contains(_ id: UUID) -> Bool { state.handled.contains(id) }
-
-    func recover(_ snapshot: LedgerSnapshot) throws {
-        let portable = try LedgerBackup.fishSnapshot(snapshot)
-        let retired = Set(snapshot.retiredFishIDs ?? [])
-        var missingWrite = false
-        var updated = state
-        updated.handled.formUnion(retired)
-        updated.handled.formUnion(snapshot.receipts.map(\.id))
-        if let intent = state.intent {
-            if let receipt = snapshot.receipts.first(where: { $0.id == intent.id }) {
-                let rows = snapshot.receiptItems.filter { $0.receiptId == receipt.id }
-                let ids = Set(rows.map(\.id))
-                let splits = snapshot.itemShares.filter { ids.contains($0.receiptItemId) }
-                guard !retired.contains(receipt.id), receipt.desktopRevision == intent.revision,
-                      try Self.graph(receipt, rows, splits) == intent.fingerprint else {
-                    throw FishDraftIssue.conflict
-                }
-                try Self.appendBook(portable, to: &updated, force: true)
-                // Preserve the header with the packet. The receipt may have
-                // been edited or deleted by the time this ACK is retried.
-                updated.packets.append(try Self.response(id: intent.id, revision: intent.revision, order: updated.order,
-                                                         drafts: receipt.source == .manual))
-            } else {
-                missingWrite = !retired.contains(intent.id)
+    func recover(_ ledger: LedgerViewModel) throws {
+        try checkDisk()
+        guard let bytes = state.intent else { return }
+        guard Data(SHA256.hash(data: bytes)) == state.fingerprint else { throw FishDraftIssue.conflict }
+        let intent = try JSONDecoder().decode(FishIntent.self, from: bytes)
+        var book = try ledger.durableFishSnapshot()
+        if !intent.applied(in: book) {
+            // Photos still need a fresh, explicit confirmation after a dropped write.
+            guard let data = intent.detail else {
+                guard FishGraph.read(intent.id, in: book) == nil else { throw FishDraftIssue.conflict }
+                var reset = state
+                reset.intent = nil
+                reset.fingerprint = nil
+                try persist(reset)
+                throw FishDraftIssue.notPersisted
             }
-            // Absent and never saved: release for a fresh explicit attempt.
-            // Deleted after save: the durable tombstone above prevents replay.
-            // In neither case is an acknowledgement synthesized.
-            updated.intent = nil
+            do {
+                let entry = try JSONDecoder().decode(FishEntry.self, from: data)
+                _ = try JSONDecoder().decode(FishDraft.self, from: data).plan(entry, in: book, detail: data)
+                book = try ledger.commitFish(intent.candidate(in: book))
+            } catch FishDraftIssue.changed {
+                try record(intent.id, revision: intent.revision, result: .changed)
+                return
+            }
         }
-        try persist(updated)
-        if missingWrite { throw FishDraftIssue.notPersisted }
+        guard intent.applied(in: book) else { throw FishDraftIssue.notPersisted }
+        try record(intent.id, revision: intent.revision, result: intent.detail == nil ? nil : .applied, arrival: intent.summary)
     }
 
-    func decline(id: UUID, revision: Int) throws {
-        guard state.stopped == nil, state.intent == nil else { throw FishDraftIssue.conflict }
-        guard !contains(id) else { throw FishDraftIssue.alreadyRecorded }
-        guard (1...LedgerBackup.maxFishInteger).contains(revision) else { throw FishDraftIssue.invalid }
-        var updated = state
-        updated.handled.insert(id)
-        updated.packets.append(try Self.response(id: id, revision: revision, order: nil, drafts: true))
-        try persist(updated)
+    func requestReview(resume: Bool = false) throws {
+        guard !unresolved else { throw FishDraftIssue.conflict }
+        var changed = state
+        changed.reviewID = UUID()
+        if resume {
+            changed.lookup = true
+            changed.resubmitting = true
+            changed.stopped = nil
+        }
+        try persist(changed)
     }
 
-    private static func response(id: UUID, revision: Int, order: Int?, drafts: Bool) throws -> FishLedgerPacket {
-        var fields = ["revision": revision]
-        if let order { fields["ledgerOrder"] = order }
-        let action = order == nil ? "decline" : "ack"
-        let path = "/v1/receipts/\(id.uuidString.lowercased())/\(action)"
-        return FishLedgerPacket(path: path, body: try JSONEncoder().encode(fields), order: nil, drafts: drafts)
-    }
-
-    func enqueue(_ snapshot: LedgerSnapshot, force: Bool, zone: TimeZone = .current) throws {
-        guard state.intent == nil else { throw FishDraftIssue.conflict }
-        let portable = try LedgerBackup.fishSnapshot(snapshot, zone: zone)
-        var updated = state
-        updated.handled.formUnion(snapshot.retiredFishIDs ?? [])
-        updated.handled.formUnion(snapshot.receipts.map(\.id))
-        try Self.appendBook(portable, to: &updated, force: force)
-        try persist(updated)
+    func reconcile(high: Int, review: String) throws {
+        guard state.packets.isEmpty else { throw FishDraftIssue.conflict }
+        var changed = state
+        if state.order == 0, high > 0, changed.reviewID == nil { changed.reviewID = UUID() }
+        if review == "declined", !state.resubmitting { changed.stopped = .declined }
+        changed.lookup = review == "confirmation"
+        if !changed.lookup { changed.order = high; changed.resubmitting = false }
+        try persist(changed)
     }
 
     private struct Opening: Encodable {
@@ -217,14 +290,14 @@ final class FishLedgerQueue {
         let openings: [Opening]
     }
 
-    private static func contentKey(_ book: LedgerSnapshot, legacy: Bool = false) throws -> Data {
+    private static func contentKey(_ book: LedgerSnapshot) throws -> Data {
         // Exclude exportedAt from deduplication and impose a stable order on
         // the UUID dictionary. Never re-encode a previously queued packet.
         var copy = book
         copy.balanceBasis = [:]
         // The export may choose a different second after a zone change.
         // Only these two fields represent days in the ledger UI.
-        if !legacy {
+        do {
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(secondsFromGMT: 0)!
             for i in book.receipts.indices {
@@ -236,107 +309,92 @@ final class FishLedgerQueue {
         }
         let openings = book.balanceBasis.map { Opening(id: $0.key, totals: $0.value) }
             .sorted { $0.id.uuidString < $1.id.uuidString }
-        let digest = try fingerprint(Content(snapshot: copy, openings: openings))
-        // Tag day-based keys. Earlier v1 files stored a bare SHA-256 digest.
-        return legacy ? digest : Data([1]) + digest
+        return try fingerprint(Content(snapshot: copy, openings: openings))
     }
 
-    private static func appendBook(_ book: LedgerSnapshot, to updated: inout State, force: Bool) throws {
-        let key = try contentKey(book)
-        if (!force || !updated.packets.isEmpty) {
-            if updated.lastContent == key { return }
-            if updated.lastContent?.count == SHA256.Digest.byteCount {
-                if let latest = updated.packets.last(where: { $0.order == updated.order }) {
-                    if try contentKey(of: latest) == key { return }
-                } else if try contentKey(book, legacy: true) == updated.lastContent {
-                    return // Already sent. Only an exact legacy match can be established.
-                }
-            }
-        }
-        guard updated.order < LedgerBackup.maxFishInteger else { throw FishDraftIssue.invalid }
+    func enqueue(_ snapshot: LedgerSnapshot, force: Bool = false, zone: TimeZone = .current) throws {
+        guard !unresolved, state.stopped == nil, state.packets.isEmpty, !state.lookup else { throw FishDraftIssue.conflict }
+        let book = try LedgerBackup.fishSnapshot(snapshot, zone: zone)
+        let key = try Self.contentKey(book)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        if key == state.rejected, state.failedBuild == build { throw FishDraftIssue.invalid }
+        if !force, !needsBook, state.lastContent == key { return }
+        guard state.order < LedgerBackup.maxFishInteger else { throw FishDraftIssue.invalid }
+        var changed = state
         let data = try LedgerBackup.makeBackupData(from: book)
-        guard data.count <= 32 * 1024 * 1024 else { throw FishDraftIssue.invalid }
-        updated.order += 1
-        updated.lastContent = key
-        updated.packets.append(FishLedgerPacket(path: "/v1/ledger", body: data, order: updated.order, drafts: false))
-    }
-
-    var next: FishLedgerPacket? {
-        guard state.intent == nil, (try? checkDisk()) != nil else { return nil }
-        return state.packets.first
-    }
-
-    var stopped: Termination? { state.stopped }
-    var reviewed: [ReviewRecord] { state.reviewed ?? [] }
-
-    // Compare the same portable representation whether this packet is
-    // still the latest export or an edit arrived while it awaited a reply.
-    private static func contentKey(of packet: FishLedgerPacket) throws -> Data {
-        try contentKey(LedgerBackup.decodeSnapshot(from: packet.body))
-    }
-
-    // Check only the actual head. A restored backup behind a pending 202
-    // must never prevent checking the earlier order with its original bytes.
-    func isRestored(_ packet: FishLedgerPacket) throws -> Bool {
-        guard let order = packet.order, let last = reviewed.last,
-              order > last.replacementOrder else { return false }
-        let key = try Self.contentKey(of: packet)
-        for record in reviewed.reversed() {
-            if record.stoppedContent == key { return true }
-            if record.replacementContent == key { return false }
-            // Old records retain the stopped packet, but only a seconds-based
-            // digest of its replacement. Never infer clearance from that digest.
-            if record.stoppedContent.count == SHA256.Digest.byteCount {
-                guard let stopped = record.packets.first else { throw FishDraftIssue.conflict }
-                if try Self.contentKey(of: stopped) == key { return true }
+        guard data.count <= 32 * 1024 * 1024 else {
+            changed.failure = 413
+            changed.failedBuild = build
+            changed.rejected = key
+            try persist(changed)
+            throw FishDraftIssue.invalid
+        }
+        changed.order += 1
+        changed.lastContent = key
+        changed.failure = nil
+        changed.failedBuild = nil
+        changed.rejected = nil
+        changed.packets = [FishLedgerPacket(path: "/v1/ledger", body: data, order: changed.order,
+                                            drafts: false, reviewID: state.reviewID)]
+        for id in state.pending {
+            guard let result = state.handled[id] else { throw FishDraftIssue.conflict }
+            if result.result == nil, !book.receipts.contains(where: { $0.id == id }) {
+                changed.handled[id]?.dispute = 409
+                continue
             }
+            let body = FishAck(revision: result.revision, ledgerOrder: changed.order, result: result.result)
+            changed.packets.append(FishLedgerPacket(path: "/v1/receipts/\(id.uuidString.lowercased())/ack",
+                body: try JSONEncoder().encode(body), order: nil, drafts: result.result != nil))
         }
-        return false
+        changed.pending = []
+        try persist(changed)
     }
 
-    func stop(_ packet: FishLedgerPacket, because reason: Termination) throws {
-        guard state.stopped == nil, state.intent == nil, state.packets.first == packet,
-              packet.path == "/v1/ledger", packet.order != nil else { throw FishDraftIssue.conflict }
-        var updated = state
-        updated.stopped = reason
-        try persist(updated)
-    }
-
-    // Only the most recent local edit can be chosen. An intervening edit
-    // followed by undo must not turn the stopped book into a new proposal.
-    func reviewableOrder() throws -> Int? {
-        guard state.stopped != nil, state.intent == nil,
-              let head = state.packets.first, let original = head.order,
-              let latest = state.packets.last, let order = latest.order,
-              order > original, order == state.order else { return nil }
-        for packet in state.packets.dropFirst().dropLast() where packet.path != "/v1/ledger" {
-            guard packet.path.hasSuffix("/ack"),
-                  try JSONDecoder().decode([String: Int].self, from: packet.body)["ledgerOrder"] == original
-            else { throw FishDraftIssue.conflict }
+    func reject(_ packet: FishLedgerPacket, code: Int, older: Bool = false) throws {
+        guard packet.order != nil, packet == next, !confirmation || older else { throw FishDraftIssue.conflict }
+        var changed = state
+        changed.pending = state.packets.compactMap(\.id)
+        changed.packets = []
+        changed.lastContent = nil
+        if older {
+            changed.stopped = .older
+            changed.confirmation = false
         }
-        return try Self.contentKey(of: head) != Self.contentKey(of: latest) ? order : nil
-    }
-
-    func resume(reviewing order: Int) throws {
-        guard let reason = state.stopped, let head = state.packets.first,
-              let latest = state.packets.last,
-              try reviewableOrder() == order else { throw FishDraftIssue.changed }
-        var updated = state
-        updated.reviewed = reviewed + [ReviewRecord(
-            reason: reason, packets: Array(state.packets.dropLast()), replacementOrder: order,
-            stoppedContent: try Self.contentKey(of: head),
-            replacementContent: try Self.contentKey(of: latest))]
-        updated.packets = [latest]
-        updated.stopped = nil
-        try persist(updated)
-    }
-
-    func complete(_ packet: FishLedgerPacket) throws {
-        guard state.stopped == nil, state.intent == nil, state.packets.first == packet else {
-            throw FishDraftIssue.conflict
+        else if code == 409 { changed.lookup = true }
+        else {
+            changed.failedBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+            changed.rejected = state.lastContent
+            changed.failure = code
         }
-        var updated = state
-        updated.packets.removeFirst()
-        try persist(updated)
+        try persist(changed)
+    }
+
+    func received(_ packet: FishLedgerPacket, adoption: Adoption?, declined: Bool = false) throws {
+        guard packet.order != nil, packet == next else { throw FishDraftIssue.conflict }
+        var changed = state
+        if packet.reviewID == state.reviewID { changed.reviewID = nil }
+        changed.confirmation = adoption == nil && !declined
+        if !changed.confirmation {
+            changed.packets.removeFirst()
+            if declined { changed.stopped = .declined }
+            else { changed.adopted = adoption }
+        }
+        try persist(changed)
+    }
+
+    func markAligned() throws {
+        guard !unresolved, state.packets.isEmpty, !needsBook, !disputed, state.stopped == nil else { return }
+        var changed = state
+        changed.aligned = state.adopted?.exportedAt
+        try persist(changed)
+    }
+
+    func complete(_ packet: FishLedgerPacket, dispute: Int? = nil) throws {
+        guard packet == ack, let id = packet.id else { throw FishDraftIssue.conflict }
+        var changed = state
+        changed.packets.removeAll { $0 == packet }
+        changed.handled[id]?.dispute = dispute
+        changed.handled[id]?.ledgerOrder = try JSONDecoder().decode(FishAck.self, from: packet.body).ledgerOrder
+        try persist(changed)
     }
 }

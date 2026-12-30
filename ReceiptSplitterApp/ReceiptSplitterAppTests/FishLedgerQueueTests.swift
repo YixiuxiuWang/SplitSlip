@@ -63,7 +63,9 @@ final class FishLedgerQueueTests: XCTestCase {
         }
 
         @MainActor func start(_ q: FishLedgerQueue) throws {
-            try q.begin(id: id, revision: revision, receipt: receipt, items: [item], shares: [share])
+            let graph = FishGraph(receipt: receipt, receiptItems: [item], itemShares: [share])
+            try q.begin(FishIntent(id: id, revision: revision, detail: nil, before: nil, after: graph,
+                                   settlement: nil, summary: nil))
         }
 
         @MainActor func save(_ ledger: LedgerViewModel) throws -> LedgerSnapshot {
@@ -85,200 +87,47 @@ final class FishLedgerQueueTests: XCTestCase {
     }
 
     @MainActor
-    func testRestartBetweenCommitAndRecoveryBindsAckToExactlyThatBook() async throws {
+    func testQueueRequiresHighAndRejectsStaleWritersAcrossScenes() async throws {
         let root = try temporaryDirectory()
-        let example = Example()
-        do {
-            let storage = try store(root)
-            storage.saveSnapshot(example.seed)
-            storage.flush()
-            let ledger = LedgerViewModel(storage: storage)
-            let queue = try FishLedgerQueue(directory: root, pairingID: "a")
-            try queue.enqueue(ledger.durableFishSnapshot(), force: false)
-            try example.start(queue)
-            let saved = try example.save(ledger)
-            XCTAssertEqual(saved.receipts, [example.receipt])
-            XCTAssertEqual(saved.balanceBasis, example.seed.balanceBasis)
-        }
-
-        let ledger = LedgerViewModel(storage: try store(root))
-        let queue = try FishLedgerQueue(directory: root, pairingID: "a")
-        let saved = try ledger.durableFishSnapshot()
-        XCTAssertEqual(saved.balanceBasis, example.seed.balanceBasis)
-        try queue.recover(saved)
-        try queue.recover(saved)
-        let first = try XCTUnwrap(queue.next)
-        XCTAssertEqual(first.order, 1)
-        XCTAssertTrue(try LedgerBackup.decodeSnapshot(from: first.body).receipts.isEmpty)
-        try queue.complete(first)
-        let book = try XCTUnwrap(queue.next)
-        XCTAssertEqual(book.order, 2)
-        XCTAssertEqual(book.path, "/v1/ledger")
-        XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: book.body).receipts.map(\.id), [example.id])
-        XCTAssertThrowsError(try queue.complete(first))
-        try queue.complete(book)
-
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "a")
-        let ack = try XCTUnwrap(reopened.next)
-        XCTAssertEqual(ack.path, "/v1/receipts/\(example.id.uuidString.lowercased())/ack")
-        XCTAssertTrue(ack.drafts)
-        XCTAssertNil(ack.order)
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body),
-                       ["revision": example.revision, "ledgerOrder": 2])
-        try reopened.complete(ack)
-        try reopened.enqueue(saved, force: false)
-        XCTAssertNil(reopened.next)
-        XCTAssertTrue(reopened.contains(example.id))
-        XCTAssertThrowsError(try example.start(reopened))
+        let e = Example()
+        let first = try FishLedgerQueue(directory: root, pairingID: "a")
+        let stale = try FishLedgerQueue(directory: root, pairingID: "a")
+        let other = try FishLedgerQueue(directory: root, pairingID: "b")
+        XCTAssertThrowsError(try first.enqueue(e.saved))
+        try first.reconcile(high: 8, review: "none")
+        try first.enqueue(e.saved)
+        XCTAssertNotNil(first.next?.reviewID)
+        XCTAssertEqual(first.next?.order, 9)
+        XCTAssertThrowsError(try stale.requestReview())
+        XCTAssertNil(other.next)
+        XCTAssertFalse(first.contains(e.id))
+        XCTAssertThrowsError(try first.complete(XCTUnwrap(first.next)))
+        let original = try XCTUnwrap(first.next)
+        try first.received(original, adoption: nil)
+        try first.requestReview()
+        XCTAssertEqual(first.next, original)
+        try first.received(original, adoption: .init(digest: "ok", records: 1, exportedAt: .now))
+        try first.enqueue(e.saved)
+        XCTAssertEqual(first.next?.order, 10)
+        XCTAssertNotEqual(first.next?.reviewID, original.reviewID)
     }
 
     @MainActor
-    func testInterruptedBeforeSaveCanRetryButCannotAcknowledgeOrDeclineWhileUnresolved() async throws {
-        let root = try temporaryDirectory()
+    func testLocalOversizeRetainsResultUntilBookShrinks() async throws {
+        let q = try FishLedgerQueue(directory: temporaryDirectory(), pairingID: "limit")
         let e = Example()
-        let queue = try FishLedgerQueue(directory: root, pairingID: "a")
-        try e.start(queue)
-        XCTAssertFalse(queue.contains(e.id))
-        XCTAssertThrowsError(try queue.enqueue(e.seed, force: true))
-        XCTAssertThrowsError(try queue.decline(id: e.id, revision: e.revision))
-        let recovered = try FishLedgerQueue(directory: root, pairingID: "a")
-        XCTAssertThrowsError(try recovered.recover(e.seed)) { error in
-            XCTAssertEqual(error as? FishDraftIssue, .notPersisted)
-        }
-        XCTAssertNil(recovered.next)
-        XCTAssertFalse(recovered.contains(e.id))
-        try recovered.recover(e.seed)
-        try e.start(recovered)
-        try recovered.recover(e.saved)
-        XCTAssertEqual(recovered.next?.order, 1)
-    }
-
-    @MainActor
-    func testMismatchNeverProducesBookOrAck() async throws {
-        let root = try temporaryDirectory()
-        let e = Example()
-        for index in 0..<8 {
-            let queue = try FishLedgerQueue(directory: root, pairingID: "changed-\(index)")
-            try e.start(queue)
-            var changed = e.saved
-            switch index {
-            case 0: changed.receipts[0].desktopRevision = 8
-            case 1: changed.receipts[0].date.addTimeInterval(86_400)
-            case 2: changed.receipts[0].payerPersonId = e.friend.id
-            case 3: changed.itemShares[0].amountMinor -= 1
-            case 4: changed.receiptItems[0].name = "换了商品"
-            case 5: changed.receipts[0].merchantName = "另一家"
-            case 6: changed.receipts[0].rawTotalMinor += 1
-            default: changed.itemShares[0].personId = e.me.id
-            }
-            XCTAssertThrowsError(try queue.recover(changed))
-            XCTAssertThrowsError(try queue.enqueue(changed, force: true))
-            XCTAssertNil(queue.next)
-            XCTAssertThrowsError(try queue.decline(id: e.id, revision: e.revision))
-        }
-    }
-
-    @MainActor
-    func testEditDeleteAndForcedRetryKeepOriginalBytesUntilCompleted() async throws {
-        let root = try temporaryDirectory()
-        let e = Example()
-        let storage = try store(root)
-        storage.saveSnapshot(e.seed)
-        storage.flush()
-        let ledger = LedgerViewModel(storage: storage)
-        let queue = try FishLedgerQueue(directory: root, pairingID: "a")
-        var notifications = 0
-        ledger.onFishChange = { notifications += 1 }
-        try e.start(queue)
-        let saved = try e.save(ledger)
-        XCTAssertEqual(notifications, 0)
-        try queue.recover(saved)
-        let original = try XCTUnwrap(queue.next)
-        var edit = e.receipt
-        edit.merchantName = "修订"
-        XCTAssertTrue(ledger.updateReceipt(edit, items: [e.item], shares: [e.share]))
-        let edited = try ledger.durableFishSnapshot()
-        try queue.enqueue(edited, force: false)
-        try queue.enqueue(edited, force: true)
-        XCTAssertTrue(ledger.deleteReceipt(id: e.id))
-        XCTAssertEqual(notifications, 2)
-        let deletion = try ledger.durableFishSnapshot()
-        try queue.enqueue(deletion, force: false)
-
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "a")
-        try reopened.recover(deletion)
-        try reopened.enqueue(deletion, force: true)
-        XCTAssertEqual(reopened.next, original)
-        try reopened.complete(original)
-        let ack = try XCTUnwrap(reopened.next)
-        XCTAssertTrue(ack.path.hasSuffix("/ack"))
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body)["ledgerOrder"], 1)
-        try reopened.complete(ack)
-        let second = try XCTUnwrap(reopened.next)
-        XCTAssertEqual(second.order, 2)
-        XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: second.body).receipts.first?.merchantName, "修订")
-        try reopened.complete(second)
-        let third = try XCTUnwrap(reopened.next)
-        XCTAssertEqual(third.order, 3)
-        XCTAssertTrue(try LedgerBackup.decodeSnapshot(from: third.body).receipts.isEmpty)
-        try reopened.complete(third)
-        XCTAssertNil(reopened.next)
-        XCTAssertTrue(reopened.contains(e.id))
-        XCTAssertThrowsError(try e.start(reopened))
-        try reopened.enqueue(deletion, force: true)
-        XCTAssertEqual(reopened.next?.order, 4)
-    }
-
-    @MainActor
-    func testDeletionBeforeRecoveryIsNotMistakenForAnUnwrittenIntent() async throws {
-        let root = try temporaryDirectory()
-        let e = Example()
-        do {
-            let storage = try store(root)
-            storage.saveSnapshot(e.seed)
-            storage.flush()
-            let ledger = LedgerViewModel(storage: storage)
-            try e.start(FishLedgerQueue(directory: root, pairingID: "a"))
-            _ = try e.save(ledger)
-            XCTAssertTrue(ledger.deleteReceipt(id: e.id))
-            ledger.flushPendingSave()
-        }
-        let queue = try FishLedgerQueue(directory: root, pairingID: "a")
-        let ledger = LedgerViewModel(storage: try store(root))
-        let book = try ledger.durableFishSnapshot()
-        try queue.recover(book)
-        XCTAssertTrue(queue.contains(e.id))
-        XCTAssertNil(queue.next)
-        XCTAssertThrowsError(try e.start(queue))
-        XCTAssertThrowsError(try e.save(ledger))
-        XCTAssertThrowsError(try queue.decline(id: e.id, revision: e.revision))
-    }
-
-    @MainActor
-    func testPairingIsolationDeclineAndStaleWriter() async throws {
-        let root = try temporaryDirectory()
-        let e = Example()
-        let a = try FishLedgerQueue(directory: root, pairingID: "one")
-        let stale = try FishLedgerQueue(directory: root, pairingID: "one")
-        try a.decline(id: e.id, revision: e.revision)
-        XCTAssertThrowsError(try stale.enqueue(e.seed, force: true))
-        let packet = try XCTUnwrap(a.next)
-        XCTAssertEqual(packet.path, "/v1/receipts/\(e.id.uuidString.lowercased())/decline")
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: packet.body), ["revision": e.revision])
-        let b = try FishLedgerQueue(directory: root, pairingID: "two")
-        XCTAssertNil(b.next)
-        XCTAssertFalse(b.contains(e.id))
-        try b.enqueue(e.seed, force: false)
-        XCTAssertEqual(b.next?.order, 1)
-        XCTAssertThrowsError(try b.complete(packet))
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "one")
-        XCTAssertEqual(reopened.next, packet)
-        try reopened.complete(packet)
-        let settled = try FishLedgerQueue(directory: root, pairingID: "one")
-        XCTAssertNil(settled.next)
-        XCTAssertTrue(settled.contains(e.id))
-        XCTAssertThrowsError(try e.start(settled))
-        XCTAssertThrowsError(try settled.decline(id: e.id, revision: e.revision))
+        var large = e.saved
+        large.receipts[0].merchantName = String(repeating: "a", count: 32 * 1024 * 1024)
+        try q.reconcile(high: 0, review: "none")
+        try q.record(e.id, revision: 1, result: .changed)
+        XCTAssertThrowsError(try q.enqueue(large))
+        XCTAssertEqual(q.failure, 413)
+        XCTAssertNil(q.next)
+        try q.enqueue(e.saved)
+        try q.received(XCTUnwrap(q.next), adoption: .init(digest: "ok", records: 1, exportedAt: .now))
+        let ack = try XCTUnwrap(q.ack)
+        XCTAssertEqual(try JSONDecoder().decode(FishAck.self, from: ack.body),
+                       FishAck(revision: 1, ledgerOrder: 1, result: .changed))
     }
 
     @MainActor
@@ -287,6 +136,7 @@ final class FishLedgerQueueTests: XCTestCase {
         let e = Example()
         let directory = root.appendingPathComponent("queue")
         let queue = try FishLedgerQueue(directory: directory, pairingID: "a")
+        try queue.reconcile(high: 0, review: "none")
         try queue.enqueue(e.saved, force: false)
         let packet = try XCTUnwrap(queue.next)
         let moved = root.appendingPathComponent("moved")
@@ -296,7 +146,7 @@ final class FishLedgerQueueTests: XCTestCase {
         // next is deliberately nonthrowing. drain's final recover must
         // distinguish this read error from a successfully emptied queue.
         XCTAssertNil(queue.next)
-        XCTAssertThrowsError(try queue.recover(e.saved))
+        XCTAssertThrowsError(try queue.checkDisk())
         XCTAssertThrowsError(try queue.complete(packet))
         try manager.removeItem(at: directory)
         try manager.moveItem(at: moved, to: directory)
@@ -309,7 +159,7 @@ final class FishLedgerQueueTests: XCTestCase {
         try bytes.write(to: file, options: .atomic)
         XCTAssertThrowsError(try FishLedgerQueue(directory: directory, pairingID: "a"))
         XCTAssertNil(queue.next)
-        XCTAssertThrowsError(try queue.recover(e.saved))
+        XCTAssertThrowsError(try queue.checkDisk())
         XCTAssertThrowsError(try queue.enqueue(e.seed, force: true))
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
@@ -353,6 +203,7 @@ final class FishLedgerQueueTests: XCTestCase {
         XCTAssertEqual(saved.pantryProfiles, core.pantryProfiles)
         XCTAssertEqual(try Data(contentsOf: file), legacy.stored)
         let queue = try FishLedgerQueue(directory: root, pairingID: "a")
+        try queue.reconcile(high: 0, review: "none")
         try queue.enqueue(saved, force: false)
         let packet = try XCTUnwrap(queue.next)
         XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: packet.body).pantryProfiles, core.pantryProfiles)
@@ -483,6 +334,7 @@ final class FishLedgerQueueTests: XCTestCase {
         let root = try temporaryDirectory()
         let book = Example().full
         let queue = try FishLedgerQueue(directory: root, pairingID: "a")
+        try queue.reconcile(high: 0, review: "none")
         try queue.enqueue(book, force: false)
         let packet = try XCTUnwrap(queue.next)
         let backup = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: packet.body)
@@ -556,158 +408,6 @@ final class FishLedgerQueueTests: XCTestCase {
     }
 
     @MainActor
-    func testHistoricalQueueRetainsDaysAmountsAndStoppedPacket() async throws {
-        let root = try temporaryDirectory()
-        var book = Example().full
-        book.receipts[0].date = Date(timeIntervalSinceReferenceDate: 820_454_399.875)
-        book.settlements[0].date = Date(timeIntervalSinceReferenceDate: 812_505_600)
-        let queue = try FishLedgerQueue(directory: root, pairingID: "days")
-        try queue.enqueue(book, force: false)
-        let head = try XCTUnwrap(queue.next)
-        let sent = try LedgerBackup.decodeSnapshot(from: head.body)
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-        XCTAssertTrue(utc.isDate(sent.receipts[0].date, inSameDayAs: book.receipts[0].date))
-        XCTAssertTrue(utc.isDate(sent.settlements[0].date, inSameDayAs: book.settlements[0].date))
-        XCTAssertEqual(sent.receipts[0].rawTotalMinor, 301)
-        XCTAssertEqual(sent.settlements[0].amountMinor, 27)
-        XCTAssertNil(queue.stopped)
-        try queue.stop(head, because: .older)
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "days")
-        try reopened.enqueue(book, force: false)
-        var invalid = book
-        invalid.itemShares[0].amountMinor = 302
-        XCTAssertThrowsError(try reopened.enqueue(invalid, force: false))
-        XCTAssertEqual(reopened.next, head)
-        XCTAssertEqual(reopened.stopped, .older)
-        XCTAssertNil(try reopened.reviewableOrder())
-    }
-
-    @MainActor
-    func testZoneChangeCannotReviseStoppedBookEvenAfterUndo() async throws {
-        let root = try temporaryDirectory()
-        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-        let west = try XCTUnwrap(TimeZone(secondsFromGMT: -7 * 3600))
-        var a = Example().full
-        a.receipts[0].desktopRevision = nil
-        a.receipts[0].date = Date(timeIntervalSinceReferenceDate: 812_505_600)
-        a.settlements[0].date = a.receipts[0].date.addingTimeInterval(60)
-        let shifted = try LedgerBackup.fishSnapshot(a, zone: west)
-        XCTAssertNotEqual(shifted.receipts[0].date, a.receipts[0].date)
-        XCTAssertNotEqual(shifted.settlements[0].date, a.settlements[0].date)
-
-        let q = try FishLedgerQueue(directory: root, pairingID: "hold")
-        try q.enqueue(a, force: false, zone: utc)
-        let head = try XCTUnwrap(q.next)
-        try q.stop(head, because: .declined)
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "hold")
-        try reopened.enqueue(a, force: true, zone: west)
-        XCTAssertNil(try reopened.reviewableOrder())
-        var b = a
-        b.receipts[0].date = a.receipts[0].date.addingTimeInterval(86_400)
-        try reopened.enqueue(b, force: false, zone: west)
-        XCTAssertEqual(try reopened.reviewableOrder(), 2)
-        try reopened.enqueue(a, force: false, zone: west)
-        XCTAssertNil(try reopened.reviewableOrder())
-        XCTAssertThrowsError(try reopened.resume(reviewing: 2))
-        XCTAssertThrowsError(try reopened.resume(reviewing: 3))
-        XCTAssertEqual(reopened.next, head)
-        XCTAssertEqual(reopened.stopped, .declined)
-        XCTAssertTrue(reopened.reviewed.isEmpty)
-    }
-
-    @MainActor
-    func testRestoredBookAcrossZonesWaitsBehindPendingReplacement() async throws {
-        let root = try temporaryDirectory()
-        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-        let west = try XCTUnwrap(TimeZone(secondsFromGMT: -7 * 3600))
-        var a = Example().full
-        a.receipts[0].date = Date(timeIntervalSinceReferenceDate: 812_505_600)
-        a.settlements[0].date = a.receipts[0].date.addingTimeInterval(60)
-        let q = try FishLedgerQueue(directory: root, pairingID: "undo")
-        try q.enqueue(a, force: false, zone: utc)
-        let head = try XCTUnwrap(q.next)
-        try q.stop(head, because: .older)
-        var b = a
-        b.settlements[0].date = a.settlements[0].date.addingTimeInterval(86_400)
-        try q.enqueue(b, force: false, zone: utc)
-        XCTAssertEqual(try q.reviewableOrder(), 2)
-        try q.resume(reviewing: 2)
-        let pending = try XCTUnwrap(q.next)
-        let history = q.reviewed
-        XCTAssertEqual(history.first?.packets, [head])
-        // A 202 leaves B pending. A later undo must wait its turn.
-        try q.enqueue(b, force: true, zone: west)
-        try q.enqueue(a, force: false, zone: west)
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "undo")
-        XCTAssertEqual(reopened.next, pending)
-        XCTAssertFalse(try reopened.isRestored(pending))
-        XCTAssertNil(reopened.stopped)
-        try reopened.complete(pending)
-        let restored = try XCTUnwrap(reopened.next)
-        XCTAssertEqual(restored.order, 3)
-        XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: restored.body),
-                       try LedgerBackup.fishSnapshot(a, zone: west))
-        XCTAssertTrue(try reopened.isRestored(restored))
-        try reopened.stop(restored, because: .restored)
-        var edit = a
-        edit.receiptItems[0].name = "换了商品"
-        try reopened.enqueue(edit, force: false, zone: utc)
-        let finalQueue = try FishLedgerQueue(directory: root, pairingID: "undo")
-        XCTAssertEqual(try finalQueue.reviewableOrder(), 4)
-        XCTAssertEqual(finalQueue.stopped, .restored)
-        XCTAssertEqual(finalQueue.next, restored)
-        XCTAssertEqual(finalQueue.reviewed, history)
-    }
-
-
-    @MainActor
-    func testLegacyReviewUsesStoppedPacketAndKeepsPendingOrderAcrossZones() async throws {
-        let root = try temporaryDirectory()
-        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-        let west = try XCTUnwrap(TimeZone(secondsFromGMT: -7 * 3600))
-        var a = Example().full
-        a.receipts[0].date = Date(timeIntervalSinceReferenceDate: 812_505_600)
-        var b = a
-        b.receiptItems[0].name = "别的商品"
-        let q = try FishLedgerQueue(directory: root, pairingID: "legacy")
-        try q.enqueue(a, force: false, zone: utc)
-        try q.stop(XCTUnwrap(q.next), because: .declined)
-        try q.enqueue(b, force: false, zone: utc)
-        try q.resume(reviewing: 2)
-        let pending = try XCTUnwrap(q.next)
-
-        // Stand in for opaque pre-change digests. Preserve the actual packet evidence.
-        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        let file = try XCTUnwrap(files.first)
-        let payload = try Data(contentsOf: file).dropFirst(SHA256.Digest.byteCount)
-        let object = try PropertyListSerialization.propertyList(from: Data(payload), format: nil)
-        var state = try XCTUnwrap(object as? [String: Any])
-        var records = try XCTUnwrap(state["reviewed"] as? [[String: Any]])
-        let oldA = Data(repeating: 1, count: 32)
-        let oldB = Data(repeating: 2, count: 32)
-        records[0]["stoppedContent"] = oldA
-        records[0]["replacementContent"] = oldB
-        state["reviewed"] = records
-        state["lastContent"] = oldB
-        let legacy = try PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0)
-        let bytes = Data(SHA256.hash(data: legacy)) + legacy
-        try bytes.write(to: file, options: .atomic)
-
-        let reopened = try FishLedgerQueue(directory: root, pairingID: "legacy")
-        try reopened.enqueue(b, force: false, zone: west)
-        XCTAssertEqual(try Data(contentsOf: file), bytes)
-        XCTAssertEqual(reopened.next, pending)
-        try reopened.complete(pending)
-        try reopened.enqueue(a, force: false, zone: west)
-        let restored = try XCTUnwrap(reopened.next)
-        XCTAssertEqual(restored.order, 3)
-        XCTAssertTrue(try reopened.isRestored(restored))
-        XCTAssertEqual(reopened.reviewed.first?.stoppedContent, oldA)
-        XCTAssertEqual(reopened.reviewed.first?.replacementContent, oldB)
-    }
-
-    @MainActor
     func testAccountingReferencesCustomTipAndFixedBillSurviveWithoutLocalHistory() async throws {
         let root = try temporaryDirectory()
         let e = Example()
@@ -726,6 +426,7 @@ final class FishLedgerQueueTests: XCTestCase {
             endDate: nil, isPaused: true, lastGeneratedOccurrence: nil, note: "隔月", createdAt: e.date
         ))
         let queue = try FishLedgerQueue(directory: root, pairingID: "a")
+        try queue.reconcile(high: 0, review: "none")
         try queue.enqueue(book, force: false)
         let bytes = try XCTUnwrap(queue.next?.body)
         let restored = try LedgerBackup.decodeSnapshot(from: bytes)
@@ -744,15 +445,17 @@ final class FishLedgerQueueTests: XCTestCase {
         var book = e.saved
         book.balanceBasis[e.me.id] = .init(usd: 9_007_199_254_740_991, rmb: 0)
         let queue = try FishLedgerQueue(directory: root, pairingID: "a")
+        try queue.reconcile(high: 0, review: "none")
         try queue.enqueue(book, force: false)
         let packet = try XCTUnwrap(queue.next)
         XCTAssertTrue(String(decoding: packet.body, as: UTF8.self).contains("9007199254740991"))
         XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: packet.body).balanceBasis, book.balanceBasis)
         let restart = try FishLedgerQueue(directory: root, pairingID: "a")
         book.balanceBasis = Dictionary(uniqueKeysWithValues: book.balanceBasis.reversed().map { ($0.key, $0.value) })
-        try restart.enqueue(book, force: true)
+        XCTAssertThrowsError(try restart.enqueue(book, force: true))
         XCTAssertEqual(restart.next, packet)
-        try restart.complete(packet)
+        try restart.received(packet, adoption: .init(digest: "ok", records: 1, exportedAt: .now))
+        try restart.enqueue(book)
         XCTAssertNil(restart.next)
         book.balanceBasis[e.me.id] = .init(usd: 9_007_199_254_740_992, rmb: 0)
         XCTAssertThrowsError(try restart.enqueue(book, force: false))
@@ -916,18 +619,20 @@ final class FishLedgerQueueTests: XCTestCase {
         let pending = try FishLedgerQueue(directory: root, pairingID: "a")
         XCTAssertThrowsError(try e.start(pending))
         XCTAssertNil(pending.next)
-        try pending.recover(reopened.durableFishSnapshot())
+        try pending.recover(reopened)
+        try pending.reconcile(high: 0, review: "none")
+        try pending.enqueue(reopened.durableFishSnapshot())
         let book = try XCTUnwrap(pending.next)
         XCTAssertEqual(book.path, "/v1/ledger")
         XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: book.body).receipts.map(\.id), [e.id])
-        try pending.complete(book)
+        try pending.received(book, adoption: .init(digest: "ok", records: 1, exportedAt: .now))
         let ack = try XCTUnwrap(pending.next)
         XCTAssertEqual(ack.path, "/v1/receipts/\(e.id.uuidString.lowercased())/ack")
         XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body),
                        ["revision": e.revision, "ledgerOrder": 1])
         try pending.complete(ack)
         XCTAssertTrue(reopened.deleteReceipt(id: e.id))
-        try pending.recover(reopened.durableFishSnapshot())
+        try pending.recover(reopened)
         XCTAssertThrowsError(try e.start(pending))
         XCTAssertThrowsError(try e.save(reopened))
         reopened.recordReceipt(e.receipt, items: [e.item], shares: [e.share])
@@ -1018,7 +723,7 @@ final class FishLedgerQueueTests: XCTestCase {
         XCTAssertTrue(ledger.receipts.isEmpty)
         XCTAssertThrowsError(try ledger.durableFishSnapshot())
         let restarted = try FishLedgerQueue(directory: root, pairingID: "a")
-        let wrong = try XCTUnwrap(storage.persistedFishSnapshot())
+        let wrong = LedgerViewModel(storage: storage)
         XCTAssertThrowsError(try restarted.recover(wrong))
         XCTAssertNil(restarted.next)
     }
@@ -1055,11 +760,13 @@ final class FishLedgerQueueTests: XCTestCase {
         XCTAssertNil(queue.next)
         let reopened = LedgerViewModel(storage: DiskLedger(first.file))
         let pending = try FishLedgerQueue(directory: root, pairingID: "a")
-        try pending.recover(reopened.durableFishSnapshot())
+        try pending.recover(reopened)
+        try pending.reconcile(high: 0, review: "none")
+        try pending.enqueue(reopened.durableFishSnapshot())
         let book = try XCTUnwrap(pending.next)
         XCTAssertEqual(book.path, "/v1/ledger")
         XCTAssertEqual(try LedgerBackup.decodeSnapshot(from: book.body).receipts.map(\.id), [e.id])
-        try pending.complete(book)
+        try pending.received(book, adoption: .init(digest: "ok", records: 1, exportedAt: .now))
         XCTAssertEqual(pending.next?.path, "/v1/receipts/\(e.id.uuidString.lowercased())/ack")
     }
 

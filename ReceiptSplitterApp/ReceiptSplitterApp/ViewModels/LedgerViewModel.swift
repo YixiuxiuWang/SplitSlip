@@ -81,6 +81,11 @@ struct ReceiptBreakdownDisplay: Equatable, Sendable {
     let netMinor: Int
 }
 
+final class FishEdit {
+    let id: UUID
+    init(_ id: UUID) { self.id = id }
+}
+
 @Observable
 final class LedgerViewModel {
     private static let themeColorPalette = AppTheme.personColorPalette
@@ -121,10 +126,19 @@ final class LedgerViewModel {
     private let storage: LedgerStateStoring?
     var hasPersistentStore: Bool { storage != nil }
     @ObservationIgnored var onFishChange: (@MainActor () -> Void)?
+    @ObservationIgnored var beforeFishImport: (@MainActor () -> Bool)?
+    // The view owns the lease. Closing a window also releases its target.
+    let editingFish = NSHashTable<FishEdit>.weakObjects()
+    private var recoveringFish = false
+    @ObservationIgnored private var attemptedFishWrite: LedgerSnapshot?
     enum ReadOnlyReason: Equatable {
         case preview, unavailable, unverifiedWrite
     }
-    private(set) var readOnlyReason: ReadOnlyReason?
+    private var storeReason: ReadOnlyReason?
+    private(set) var readOnlyReason: ReadOnlyReason? {
+        get { recoveringFish ? .unverifiedWrite : storeReason }
+        set { storeReason = newValue }
+    }
     // The disk version can differ from the migrated snapshot shown in the editor.
     // A nil primary authorizes a first write only while the store proves it is empty.
     @ObservationIgnored private var verifiedPrimary: LedgerSnapshot?
@@ -287,6 +301,7 @@ final class LedgerViewModel {
     func deleteSettlement(id settlementId: UUID) -> Bool {
         guard readOnlyReason == nil else { return false }
         guard settlements.contains(where: { $0.id == settlementId }) else { return false }
+        retireFishIDs([settlementId])
         settlements.removeAll { $0.id == settlementId }
         recalculateBalances()
         return saveSnapshot()
@@ -385,7 +400,8 @@ final class LedgerViewModel {
     }
 
     @discardableResult
-    func updateReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) -> Bool {
+    func updateReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare], original: FishGraph? = nil) -> Bool {
+        if let original, FishGraph.read(receipt.id, in: currentSnapshot) != original { return false }
         guard readOnlyReason == nil else { return false }
         guard hasReceiptMembers(receipt, shares: shares) else { return false }
         guard let receiptIndex = receipts.firstIndex(where: { $0.id == receipt.id }) else { return false }
@@ -397,7 +413,8 @@ final class LedgerViewModel {
     }
 
     @discardableResult
-    func deleteReceipt(id receiptId: UUID) -> Bool {
+    func deleteReceipt(id receiptId: UUID, original: FishGraph? = nil) -> Bool {
+        if let original, FishGraph.read(receiptId, in: currentSnapshot) != original { return false }
         guard readOnlyReason == nil else { return false }
         guard receipts.contains(where: { $0.id == receiptId }) else { return false }
         retireFishIDs([receiptId])
@@ -865,16 +882,17 @@ final class LedgerViewModel {
     func durableFishSnapshot() throws -> LedgerSnapshot {
         // A failed write can be retried only if the primary still proves our old book.
         // A different book needs a fresh model before recovering the pending intent.
-        guard readOnlyReason == nil || readOnlyReason == .unverifiedWrite,
+        guard !recoveringFish, readOnlyReason == nil || readOnlyReason == .unverifiedWrite,
               let storage else { throw FishDraftIssue.notPersisted }
         storage.flush()
         let current = currentSnapshot
         guard var saved = storage.persistedFishSnapshot() else {
             let empty = LedgerSnapshot(selfPerson: current.selfPerson, people: [], balanceBasis: [:],
                                        settlements: [], receipts: [], receiptItems: [], itemShares: [])
-            guard readOnlyReason == nil, verifiedPrimary == nil, current == empty, storage.fishCanStartEmpty() else {
+            guard verifiedPrimary == nil, current == empty, storage.fishCanStartEmpty() else {
                 throw FishDraftIssue.notPersisted
             }
+            readOnlyReason = nil
             return empty
         }
         guard saved == verifiedPrimary else { throw FishDraftIssue.notPersisted }
@@ -890,7 +908,7 @@ final class LedgerViewModel {
     /// caller already wrote the intent and will recover it after this returns.
     @MainActor
     func commitFish(receipt: Receipt, items: [ReceiptItem], shares: [ItemShare]) throws -> LedgerSnapshot {
-        guard let storage else { throw FishDraftIssue.notPersisted }
+        guard storage != nil else { throw FishDraftIssue.notPersisted }
         var candidate = try durableFishSnapshot()
         guard !candidate.receipts.contains(where: { $0.id == receipt.id }),
               !(candidate.retiredFishIDs ?? []).contains(receipt.id) else { throw FishDraftIssue.alreadyRecorded }
@@ -902,14 +920,37 @@ final class LedgerViewModel {
         candidate.receipts.append(receipt)
         candidate.receiptItems.append(contentsOf: items)
         candidate.itemShares.append(contentsOf: shares)
-        _ = try LedgerBackup.fishSnapshot(candidate)
+        return try commitFish(candidate)
+    }
 
+    func freezeFish() {
+        if readOnlyReason == nil || readOnlyReason == .unverifiedWrite { recoveringFish = true }
+    }
+
+    @MainActor
+    func reloadFishWrite() throws {
+        recoveringFish = false
+        guard readOnlyReason == .unverifiedWrite, let storage else { return }
+        storage.flush()
+        if let attemptedFishWrite, storage.persistedFishSnapshot() == attemptedFishWrite {
+            verifiedPrimary = attemptedFishWrite
+            lastVerifiedSnapshot = attemptedFishWrite
+            retiredFishIDs = attemptedFishWrite.retiredFishIDs
+            applySnapshot(attemptedFishWrite)
+        }
+        _ = try durableFishSnapshot()
+        attemptedFishWrite = nil
+    }
+
+    @MainActor
+    func commitFish(_ candidate: LedgerSnapshot) throws -> LedgerSnapshot {
+        guard let storage else { throw FishDraftIssue.notPersisted }
+        _ = try LedgerBackup.fishSnapshot(candidate)
+        attemptedFishWrite = candidate
         guard persist(candidate, to: storage) else { throw FishDraftIssue.notPersisted }
+        attemptedFishWrite = nil
         retiredFishIDs = candidate.retiredFishIDs
-        receipts = candidate.receipts
-        receiptItems = candidate.receiptItems
-        itemShares = candidate.itemShares
-        recalculateBalances()
+        applySnapshot(candidate)
         return candidate
     }
 
@@ -1231,8 +1272,11 @@ final class LedgerViewModel {
     /// This wholesale overwrite is irreversible — callers must confirm first.
     func replaceLedger(with snapshot: LedgerSnapshot, onSaved: () -> Void = {}) {
         guard readOnlyReason == nil else { return }
-        let incoming = Set(snapshot.receipts.map(\.id))
-        retireFishIDs(receipts.map(\.id).filter { !incoming.contains($0) })
+        if let beforeFishImport {
+            guard Thread.isMainThread, MainActor.assumeIsolated({ beforeFishImport() }) else { return }
+        }
+        let incoming = Set(snapshot.receipts.map(\.id) + snapshot.settlements.map(\.id))
+        retireFishIDs((receipts.map(\.id) + settlements.map(\.id)).filter { !incoming.contains($0) })
         applySnapshot(snapshot)
         if saveSnapshot(), storage != nil { onSaved() }
     }

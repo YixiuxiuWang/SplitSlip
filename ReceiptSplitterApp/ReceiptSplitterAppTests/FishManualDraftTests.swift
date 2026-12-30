@@ -5,21 +5,10 @@ import os
 @testable import ReceiptSplitterApp
 import ReceiptSplitterCore
 
-private let ticketID = "30000000-0000-4000-8000-000000000003"
-private let otherID = "40000000-0000-4000-8000-000000000004"
-private let header = #""id":"\#(ticketID)","source":"ledger","state":"ready","revision":1,"created":1800000000000"#
-private let example = #"""
-{\#(header),"receipt":{
- "merchantName":"午饭","dateISO8601":"2026-12-27","currency":"USD","category":"dining",
- "items":[{"name":"午饭","quantity":1,"amountMinor":1501,"sourceLine":"午饭","taxMinor":0,"crvMinor":0,"isTaxable":false}],
- "taxMinor":0,"tipMinor":0,"discountMinor":0,"totalMinor":1501,"unassignedAmountLines":[],
- "splitPlan":{"version":1,"payerPersonId":"10000000-0000-4000-8000-000000000001","items":[{"shares":[
- {"personId":"10000000-0000-4000-8000-000000000001","amountMinor":751},
- {"personId":"20000000-0000-4000-8000-000000000002","amountMinor":750}]}]}}}
-"""#
-
 private final class DraftStorage: LedgerStateStoring {
     var ignore = false
+    var writes = 0
+    var loseAfter: Int?
     var definitelyEmpty = false
     var primaryUnavailable = false
     var loseReadbackOnSave = false
@@ -30,7 +19,8 @@ private final class DraftStorage: LedgerStateStoring {
     func loadSnapshot() -> LedgerSnapshot? { value }
     func saveSnapshot(_ snapshot: LedgerSnapshot) {
         if !ignore { value = snapshot }
-        if loseReadbackOnSave { primaryUnavailable = true }
+        writes += 1
+        if loseReadbackOnSave || writes == loseAfter { primaryUnavailable = true }
     }
 }
 
@@ -44,34 +34,36 @@ private final class DemoPhoneLink: FishLedgerTransport {
     init(_ id: String = "paired-A") { pairingID = id }
 
     enum Reply {
-        case lost, unavailable, http(Int), held(String), json(String), ok
+        case lost, unavailable, http(Int), held(String), json(String), ok, short, probe(Int), malformed
     }
     var books: [Reply] = []
     var acknowledgements: [Reply] = []
+    var high = 0
+    var review = "none"
+    var tickets: [Data] = []
     var details: [Reply] = []
-    var list = "[{\(header)}]"
-    var detail = example
-    var malformedFirst = false
     var beforeResponse: (@MainActor (String) async -> Void)?
     private(set) var paths: [String] = []
     private(set) var uploads: [FishLedgerPacket] = []
     private(set) var acks: [FishLedgerPacket] = []
-    private(set) var fetched: [String] = []
     private(set) var inFlight = 0
     private(set) var peak = 0
 
-    nonisolated func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool) async throws -> FishLedgerResponse {
-        try await respond(path, body: body, order: order, drafts: drafts)
+    nonisolated func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool,
+                                   review: Bool) async throws -> FishLedgerResponse {
+        try await respond(path, body: body, order: order, drafts: drafts, review: review)
     }
 
-    private func respond(_ path: String, body: Data?, order: Int?, drafts: Bool) async throws -> FishLedgerResponse {
+    private func respond(_ path: String, body: Data?, order: Int?, drafts: Bool,
+                         review: Bool) async throws -> FishLedgerResponse {
         paths.append(path)
         inFlight += 1
         peak = max(peak, inFlight)
         defer { inFlight -= 1 }
         await beforeResponse?(path)
         if let body {
-            let packet = FishLedgerPacket(path: path, body: body, order: order, drafts: drafts)
+            let packet = FishLedgerPacket(path: path, body: body, order: order, drafts: drafts,
+                                          reviewID: review ? UUID() : nil)
             if path == "/v1/ledger" {
                 XCTAssertFalse(drafts)
                 XCTAssertGreaterThan(order ?? 0, 0)
@@ -91,24 +83,21 @@ private final class DemoPhoneLink: FishLedgerTransport {
             XCTAssertNil(order)
             XCTAssertTrue(drafts)
             let parts = path.split(separator: "/")
-            guard parts.count == 4, ["ack", "decline"].contains(String(parts[3])) else {
-                throw FishDraftIssue.invalid
-            }
+            XCTAssertEqual(parts.last, "ack")
             acks.append(packet)
-            let state = parts[3] == "ack" ? "saved" : "declined"
-            let next = acknowledgements.isEmpty ? Reply.ok : acknowledgements.removeFirst()
-            return try reply(next, fallback: #"{"id":"\#(parts[2])","state":"\#(state)"}"#)
+            let result = try JSONDecoder().decode(FishAck.self, from: body)
+            let echo = #"{"id":"\#(parts[2])","state":"acked","result":"\#(result.result!.rawValue)"}"#
+            return try reply(acknowledgements.isEmpty ? .ok : acknowledgements.removeFirst(), fallback: echo)
         }
         XCTAssertTrue(drafts)
-        XCTAssertNil(order)
-        if path == "/v1/inbox" { return json("{\"tickets\":\(list)}") }
-        fetched.append(path)
-        if path == "/v1/receipts/" + otherID {
-            if malformedFirst { return json("{}") }
-            return json(example.replacingOccurrences(of: ticketID, with: otherID))
+        XCTAssertFalse(review)
+        let entries = try tickets.map { try JSONDecoder().decode(FishEntry.self, from: $0) }
+        if path == "/v1/inbox" {
+            let list = String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
+            return json(#"{"high":\#(high),"review":"\#(self.review)","tickets":\#(list)}"#)
         }
-        XCTAssertEqual(path, "/v1/receipts/" + ticketID)
-        return try reply(details.isEmpty ? .ok : details.removeFirst(), fallback: detail)
+        let i = try XCTUnwrap(entries.firstIndex { path == "/v1/receipts/" + $0.id.uuidString.lowercased() })
+        return try reply(details.isEmpty ? .ok : details.removeFirst(), fallback: String(decoding: tickets[i], as: UTF8.self))
     }
 
     private func json(_ text: String, _ status: Int = 200) -> FishLedgerResponse {
@@ -117,6 +106,9 @@ private final class DemoPhoneLink: FishLedgerTransport {
 
     private func reply(_ reply: Reply, fallback: String) throws -> FishLedgerResponse {
         switch reply {
+        case .short: return json(#"{"error":"传输不完整，请重传原包"}"#, 400)
+        case .probe(let code): return FishLedgerResponse(status: code, data: Data(), stage: .window)
+        case .malformed: return json(#"{"current":false,"reason":"confirmation"}"#, 202)
         case .lost: throw URLError(.networkConnectionLost)
         case .http(let status): return json(#"{"error":"试验"}"#, status)
         case .json(let text): return json(text)
@@ -126,96 +118,591 @@ private final class DemoPhoneLink: FishLedgerTransport {
     }
 }
 
+
+private func id(_ number: Int) -> UUID {
+    UUID(uuidString: "00000000-0000-0000-0000-" + String(format: "%012d", number))!
+}
+
+private func path(_ number: Int) -> String { "/v1/receipts/" + id(number).uuidString.lowercased() }
+
 @MainActor
 private final class DraftFixture {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store: DraftStorage
-    let ledger: LedgerViewModel
     let link = DemoPhoneLink()
+    var ledger: LedgerViewModel
     var paired: DemoPhoneLink?
     lazy var session = reopen()
 
-    init(_ snapshot: LedgerSnapshot) {
-        let storage = DraftStorage(snapshot)
-        store = storage
-        ledger = LedgerViewModel(storage: storage)
+    init(_ book: LedgerSnapshot) {
+        let store = DraftStorage(book)
+        self.store = store
+        ledger = LedgerViewModel(storage: store)
         paired = link
     }
-
+    func queue() throws -> FishLedgerQueue { try FishLedgerQueue(directory: directory, pairingID: link.pairingID) }
+    func seed(_ n: Int) throws {
+        let q = try queue()
+        try q.reconcile(high: n - 1, review: "none")
+        try q.enqueue(ledger.durableFishSnapshot())
+        try q.received(XCTUnwrap(q.next), adoption: .init(digest: "start", records: ledger.receipts.count, exportedAt: .now))
+        link.high = n
+    }
     func reopen() -> FishManualSession {
         FishManualSession(directory: directory) { [weak self] in self?.paired }
     }
-
-    func next() async throws -> FishManualSession.Offer {
-        try await session.run(.refresh, on: ledger)
-        return try XCTUnwrap(session.offer)
+    func restart() {
+        store.primaryUnavailable = false
+        ledger = LedgerViewModel(storage: store)
+        session = reopen()
+        session.prepare(ledger)
     }
-
-    func head() throws -> FishLedgerPacket? {
-        try FishLedgerQueue(directory: directory, pairingID: link.pairingID).next
+    func run(_ action: FishManualSession.Action = .automatic) async throws {
+        try await session.run(action, on: ledger)
     }
-
-    func fail(_ action: FishManualSession.Action, _ issue: FishDraftIssue? = nil,
-              file: StaticString = #filePath, line: UInt = #line) async {
-        do {
-            try await session.run(action, on: ledger)
-            XCTFail("Operation should have stopped", file: file, line: line)
-        } catch {
-            if let issue { XCTAssertEqual(error as? FishDraftIssue, issue, file: file, line: line) }
-        }
+    func reject(_ reason: FishDraftIssue) async {
+        do { try await run(); XCTFail("Expected \(reason)") }
+        catch { XCTAssertEqual(error as? FishDraftIssue, reason) }
     }
+    func acks() throws -> [FishAck] { try link.acks.map { try JSONDecoder().decode(FishAck.self, from: $0.body) } }
 }
 
+@MainActor
 final class FishManualDraftTests: XCTestCase {
     private func book() -> LedgerSnapshot {
-        let a = Person(id: UUID(uuidString: "10000000-0000-4000-8000-000000000001")!, name: "我",
-                       themeColorHex: "#007AFF", isSelf: true, createdAt: Date(timeIntervalSince1970: 1))
-        let b = Person(id: UUID(uuidString: "20000000-0000-4000-8000-000000000002")!, name: "小林",
-                       themeColorHex: "#007AFF", isSelf: false, createdAt: Date(timeIntervalSince1970: 2))
-        return LedgerSnapshot(selfPerson: a, people: [b], balanceBasis: [:], settlements: [],
+        let me = Person(id: id(1), name: "我", themeColorHex: "#007AFF", isSelf: true, createdAt: .now)
+        let lin = Person(id: id(2), name: "小林", themeColorHex: "#007AFF", isSelf: false, createdAt: .now)
+        return LedgerSnapshot(selfPerson: me, people: [lin], balanceBasis: [:], settlements: [],
                               receipts: [], receiptItems: [], itemShares: [])
     }
 
-    private func decode(_ value: String = example) throws -> FishDraft {
-        try JSONDecoder().decode(FishDraft.self, from: Data(value.utf8))
-    }
-
-    @MainActor
-    private func fixture() -> DraftFixture {
-        let value = DraftFixture(book())
+    private func fixture(_ initial: LedgerSnapshot? = nil) -> DraftFixture {
+        let value = DraftFixture(initial ?? book())
         let directory = value.directory
-        addTeardownBlock {
-            if FileManager.default.fileExists(atPath: directory.path) {
-                try FileManager.default.removeItem(at: directory)
-            }
-        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return value
     }
 
-    @MainActor
-    func testOddCentsAndImmutableShares() throws {
-        let draft = try decode()
-        let graph = try draft.graph(in: book())
-        XCTAssertEqual(graph.shares.map(\.amountMinor), [751, 750])
-        XCTAssertTrue(graph.shares.allSatisfy(\.isManualOverride))
-        XCTAssertEqual(graph.receipt.desktopRevision, 1)
-        XCTAssertEqual(graph.receipt.category, .dining)
-        XCTAssertEqual(graph.receipt.id, draft.id)
-        for (a, b) in [("750", "751"), ("1501", "1502"), ("1501", "001501"), ("1501", "-1"),
-                       ("1501", "1234567891011"), ("1501", "\"1501\""), ("1501", "true"),
-                       ("2026-12-27", "2026-02-29"), ("ledger", "iphone"), ("午饭", "小费"),
-                       ("20000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000001")] {
-            XCTAssertThrowsError(try decode(example.replacingOccurrences(of: a, with: b)).graph(in: book()))
-        }
-        var old = book()
-        old.receipts = [graph.receipt]
-        XCTAssertThrowsError(try draft.graph(in: old))
-        var renamed = book()
-        renamed.people = []
-        XCTAssertThrowsError(try draft.graph(in: renamed))
+    private func line(_ name: String, _ amount: Int, _ shares: [Int]) -> String {
+        let parts = shares.enumerated().compactMap { index, value in
+            value > 0 ? #"{"personId":"\#(id(index + 1))","amountMinor":\#(value)}"# : nil
+        }.joined(separator: ",")
+        return #"""
+        {"merchantName":"\#(name)","dateISO8601":"2026-12-28","currency":"USD","category":"dining",
+         "items":[{"name":"\#(name)","quantity":1,"amountMinor":\#(amount),"taxMinor":0,"crvMinor":0,"isTaxable":false}],
+         "taxMinor":0,"tipMinor":0,"discountMinor":0,"totalMinor":\#(amount),"unassignedAmountLines":[],
+         "splitPlan":{"version":1,"payerPersonId":"\#(id(1))","items":[{"shares":[\#(parts)]}]}}
+        """#
     }
 
-    @MainActor
+    private func ticket(_ n: Int, _ kind: String, target: Int? = nil, revision: Int = 1,
+                        before: String = #"{"sameIds":[]}"#, after: String = "null", lin: Bool = true) -> Data {
+        let friend = lin ? #",{"id":"\#(id(2))","name":"小林","isSelf":false}"# : ""
+        return Data(#"""
+        {"id":"\#(id(n))","source":"ledger","state":"ready","revision":\#(revision),"created":1800000000000,
+        "kind":"\#(kind)","targetId":"\#(id(target ?? n))","people":[{"id":"\#(id(1))","name":"我","isSelf":true}\#(friend)],
+        "before":\#(before),"after":\#(after)}
+        """#.utf8)
+    }
+
+    private func add(_ k: Int = 12, _ name: String = "咖啡", _ cents: Int = 600,
+                     _ amounts: [Int] = [600]) -> Data {
+        ticket(k, "add", after: line(name, cents, amounts), lin: amounts.count > 1)
+    }
+
+    private func plan(_ bytes: Data, _ value: LedgerSnapshot) throws -> FishIntent {
+        try JSONDecoder().decode(FishDraft.self, from: bytes)
+            .plan(JSONDecoder().decode(FishEntry.self, from: bytes), in: value, detail: bytes)
+    }
+
+    private func graph(_ number: Int, _ value: LedgerSnapshot) throws -> String {
+        let group = try XCTUnwrap(FishGraph.read(id(number), in: LedgerBackup.fishSnapshot(value)))
+        return String(decoding: try JSONEncoder().encode(group), as: UTF8.self)
+    }
+
+    private func noodles(_ number: Int, _ amount: Int = 3600) throws -> LedgerSnapshot {
+        let seed = book()
+        return try plan(add(number, "面", amount, [amount / 2, amount / 2]), seed).candidate(in: seed)
+    }
+
+    func testShared1CrashAfterSecondWriteAndLostFirstAck() async throws {
+        let initial = try noodles(10)
+        let f = fixture(initial)
+        try f.seed(7)
+        let updated = line("面", 3200, [1600, 1600])
+        let edit = ticket(11, "edit", target: 10, before: try graph(10, initial),
+                          after: #"{"mode":"line","receipt":\#(updated)}"#)
+        f.link.tickets = [add(), edit]
+        f.store.loseAfter = 2
+        await f.reject(.notPersisted)
+        XCTAssertEqual(f.link.paths, ["/v1/inbox", path(12), path(11)])
+        XCTAssertTrue(try f.queue().unresolved)
+        XCTAssertNil(f.ledger.addPerson(name: "不能插队"))
+        f.restart()
+        XCTAssertEqual(f.session.recent.map(\.kind), [.edit, .add])
+        XCTAssertEqual(f.ledger.receipts.map(\.id), [id(10), id(12)])
+        XCTAssertEqual(f.ledger.receipts.map(\.rawTotalMinor), [3200, 600])
+        XCTAssertEqual(f.ledger.itemShares.filter { $0.personId == id(1) }.map(\.amountMinor).reduce(0,+), 2200)
+        XCTAssertEqual(f.ledger.receipts[0].desktopRevision, 1)
+        XCTAssertEqual(f.ledger.receipts[0].createdAt, initial.receipts[0].createdAt)
+        XCTAssertEqual(f.ledger.receiptItems[0].id, initial.receiptItems[0].id)
+        XCTAssertTrue(Set(initial.itemShares.map(\.id)).isSubset(of: Set(f.ledger.itemShares.map(\.id))))
+        f.link.acknowledgements = [.lost]
+        await f.reject(.unreachable)
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.map(\.order), [8])
+        XCTAssertEqual(f.link.acks.map(\.path), [path(12) + "/ack", path(12) + "/ack", path(11) + "/ack"])
+        XCTAssertEqual(f.link.acks[0], f.link.acks[1])
+        XCTAssertEqual(try f.acks(), Array(repeating: FishAck(revision: 1, ledgerOrder: 8, result: .applied), count: 3))
+        XCTAssertEqual(f.store.writes, 2)
+    }
+
+    func testShared2OverpaymentCrashAtIntentAndHeldBook() async throws {
+        var initial = book()
+        initial.balanceBasis[id(2)] = .init(usd: 3000, rmb: 0)
+        initial = try plan(add(18, "茶", 100, [100]), initial).candidate(in: initial)
+        let f = fixture(initial)
+        try f.seed(20)
+        XCTAssertTrue(f.ledger.deleteReceipt(id: id(18)))
+        let payment = #"{"fromPersonId":"\#(id(2))","toPersonId":"\#(id(1))","currency":"USD","amountMinor":5000,"day":"2026-12-28"}"#
+        f.link.tickets = [ticket(21, "settle", revision: 2, after: payment)]
+        f.store.ignore = true
+        await f.reject(.notPersisted)
+        XCTAssertTrue(try f.queue().unresolved)
+        XCTAssertTrue(f.ledger.settlements.isEmpty)
+        f.store.ignore = false
+        f.restart()
+        let saved = try XCTUnwrap(f.ledger.settlements.first)
+        XCTAssertEqual(saved.id, id(21))
+        XCTAssertEqual(saved.fromPersonId, id(2))
+        XCTAssertEqual(saved.toPersonId, id(1))
+        XCTAssertEqual(saved.amountMinor, 5000)
+        XCTAssertNil(saved.note)
+        XCTAssertEqual(f.ledger.balances[id(2)]?.usd, -2000)
+        f.link.books = [.held("confirmation"), .held("confirmation"), .ok]
+        await f.reject(.confirmation)
+        XCTAssertEqual(try f.acks(), [.init(revision: 2, ledgerOrder: 21, result: .applied)])
+        f.restart()
+        f.link.tickets = [add()]
+        await f.reject(.confirmation)
+        XCTAssertEqual(f.session.waiting, .weChat)
+        XCTAssertEqual(f.link.paths.last, "/v1/ledger")
+        XCTAssertFalse(f.link.paths.contains(path(12)))
+        f.link.tickets = []
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.map(\.order), [21,21,21])
+        XCTAssertTrue(f.link.uploads.allSatisfy { $0.body == f.link.uploads[0].body })
+        XCTAssertEqual(f.ledger.settlements, [saved])
+        XCTAssertTrue(f.ledger.deleteSettlement(id: saved.id))
+        await f.session.automatic?.value
+        XCTAssertTrue((f.ledger.currentSnapshot.retiredFishIDs ?? []).contains(id(21)))
+    }
+
+    func testShared3ConflictChangedAndRestartAfterAckCommit() async throws {
+        let initial = try noodles(40)
+        var local = initial
+        local.receipts[0].rawTotalMinor = 3900
+        local.receiptItems[0].amountMinor = 3900
+        local.itemShares[0].amountMinor = 1950
+        local.itemShares[1].amountMinor = 1950
+        let f = fixture(local)
+        try f.seed(29)
+        f.link.high = 30
+        f.link.tickets = [ticket(41, "delete", target: 40, before: try graph(40, initial))]
+        f.link.books = [.http(409), .held("confirmation"), .ok]
+        f.link.acknowledgements = [.lost, .ok]
+        await f.reject(.unreachable)
+        XCTAssertEqual(f.link.paths, ["/v1/inbox",path(41),"/v1/ledger","/v1/inbox","/v1/ledger",path(41)+"/ack"])
+        XCTAssertEqual(f.link.uploads.map(\.order), [30,31])
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(try f.acks(), Array(repeating: .init(revision: 1, ledgerOrder: 31, result: .changed), count: 2))
+        XCTAssertEqual(f.link.acks[0], f.link.acks[1])
+        XCTAssertEqual(f.ledger.receipts.first?.rawTotalMinor, 3900)
+    }
+
+    func testCrashAfterFetchAndBeforeSend() async throws {
+        let f = fixture()
+        try f.seed(1)
+        f.link.tickets = [add()]
+        f.link.details = [.lost]
+        await f.reject(.unreachable)
+        XCTAssertFalse(try f.queue().contains(id(12)))
+        f.restart()
+        f.link.books = [.unavailable]
+        await f.reject(.unreachable)
+        let packet = try XCTUnwrap(f.queue().next)
+        XCTAssertTrue(f.link.uploads.isEmpty)
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.first, packet)
+        XCTAssertEqual(f.store.writes, 1)
+        XCTAssertEqual(f.link.paths.filter { $0 == path(12) }.count, 2)
+    }
+
+    func testBadPacketsKeepUnboundResultsAndRebuildAfterEdit() async throws {
+        for code in [400, 413, 415, 422] {
+            let f = fixture()
+            try f.seed(4)
+            f.link.tickets = [add()]
+            f.link.books = [.http(code)]
+            await f.reject(.invalid)
+            XCTAssertNil(try f.queue().next)
+            XCTAssertEqual(try f.queue().failure, code)
+            f.restart()
+            await f.reject(.invalid)
+            XCTAssertEqual(f.link.uploads.count, 1)
+            XCTAssertTrue(f.link.acks.isEmpty)
+            XCTAssertNotNil(f.ledger.addPerson(name: "小王"))
+            await f.session.automatic?.value
+            XCTAssertEqual(f.link.uploads.map(\.order), [5, 6])
+            XCTAssertEqual(try f.acks(), [.init(revision: 1, ledgerOrder: 6, result: .applied)])
+        }
+    }
+
+    func testWindowFailuresAndContradictionsNeverAdvanceHead() async throws {
+        let f = fixture()
+        try f.seed(1)
+        f.link.tickets = [add()]
+        let bad = #"{"current":true,"reason":"older","records":1,"digest":"\#(String(repeating: "b", count: 64))"}"#
+        f.link.books = [.short, .lost, .probe(401), .probe(413), .http(503), .malformed, .json(bad),
+                        .http(401), .http(403), .http(404), .http(418), .ok]
+        let failures: [FishDraftIssue] = [.unreachable,.unreachable,.unreachable,.unreachable,.unreachable,
+            .invalidResponse,.invalidResponse,.pairing,.permission,.unsupported,.invalidResponse]
+        for reason in failures {
+            await f.reject(reason)
+            XCTAssertTrue(f.link.acks.isEmpty)
+            XCTAssertEqual(try f.queue().next, f.link.uploads.first)
+            if reason == .unreachable { XCTAssertEqual(f.session.waiting, .offline) }
+        }
+        try await f.run()
+        XCTAssertTrue(f.link.uploads.allSatisfy { $0 == f.link.uploads[0] })
+        XCTAssertEqual(f.link.acks.count, 1)
+        XCTAssertNotNil(f.session.lastAligned)
+    }
+
+    func testRejectedAckAndBadEchoDoNotLoseFollowingResults() async throws {
+        for code in [404,409,400,413,415,422] {
+            let f = fixture()
+            try f.seed(2)
+            f.link.tickets = [add(), add(13, "冰茶")]
+            f.link.acknowledgements = [.http(code), .json(#"{"id":"\#(id(13))","state":"acked","result":"changed"}"#)]
+            await f.reject(.invalidResponse)
+            XCTAssertTrue(try f.queue().disputed)
+            XCTAssertEqual(try f.queue().next?.id, id(13))
+            f.restart()
+            await f.reject(.changed)
+            XCTAssertNil(try f.queue().next)
+            XCTAssertEqual(f.link.acks[1], f.link.acks[2])
+            XCTAssertTrue(try f.queue().contains(id(12)))
+        }
+    }
+
+    func testOlderAndDeclinedRequireReviewWithoutLocalChanges() async throws {
+        for reason in ["older", "declined"] {
+            let f = fixture()
+            try f.seed(3)
+            f.link.tickets = [add()]
+            f.link.books = [.held(reason)]
+            await f.reject(reason == "older" ? .older : .declined)
+            XCTAssertEqual(f.session.waiting, .resend)
+            XCTAssertEqual(f.link.acks.count, reason == "older" ? 0 : 1)
+            f.restart()
+            f.link.high = 9
+            f.link.review = "declined"
+            try await f.run(.resume)
+            XCTAssertEqual(f.link.uploads.map(\.order), [4,10])
+            XCTAssertNotNil(f.link.uploads.last?.reviewID)
+            XCTAssertEqual(try f.acks().first?.ledgerOrder, reason == "older" ? 10 : 4)
+        }
+    }
+
+    func testCollisionWaitsOnInboxWithoutInventingProof() async throws {
+        let f = fixture()
+        try f.seed(3)
+        f.link.tickets = [add()]
+        f.link.books = [.http(409)]
+        f.link.beforeResponse = { [weak f] route in
+            if route == "/v1/ledger" { f?.link.review = "confirmation" }
+        }
+        await f.reject(.confirmation)
+        f.restart()
+        await f.reject(.confirmation)
+        XCTAssertEqual(f.link.paths.suffix(2), ["/v1/inbox","/v1/inbox"])
+        XCTAssertTrue(f.link.acks.isEmpty)
+        f.link.high = 6
+        f.link.review = "declined"
+        await f.reject(.declined)
+        XCTAssertTrue(f.link.acks.isEmpty)
+        f.link.beforeResponse = nil
+        try await f.run(.resume)
+        XCTAssertEqual(try f.acks().first?.ledgerOrder, 7)
+    }
+
+    func testReinstallAndImportBeforeLateDetail() async throws {
+        let f = fixture()
+        f.link.high = 5
+        f.link.tickets = [add()]
+        try await f.run(.startup)
+        XCTAssertEqual(f.link.paths, ["/v1/inbox","/v1/ledger"])
+        XCTAssertEqual(f.link.uploads.first?.order, 6)
+        XCTAssertNotNil(f.link.uploads.first?.reviewID)
+        let backup = try noodles(40)
+        f.link.beforeResponse = { [weak f] route in
+            if route == path(12) { f?.ledger.replaceLedger(with: backup) }
+        }
+        await f.reject(.conflict)
+        await f.session.automatic?.value
+        XCTAssertEqual(f.link.paths.last, "/v1/ledger")
+        XCTAssertNotNil(f.link.uploads.last?.reviewID)
+        XCTAssertEqual(f.ledger.receipts.map(\.id), [id(40)])
+        XCTAssertFalse(try f.queue().contains(id(12)))
+    }
+
+    func testFieldsPreservePhotoAndLockSkipsOnlyEditedTarget() async throws {
+        var original = try noodles(10)
+        original.receipts[0].source = .photo
+        original.receipts[0].rawTextLines = ["留在手机"]
+        original.receiptItems[0].sourceLineReference = "OCR"
+        let f = fixture(original)
+        try f.seed(10)
+        let before = try graph(10, original)
+        let fields = #"{"mode":"fields","day":"2026-12-29","payerPersonId":"\#(id(2))"}"#
+        f.link.tickets = [ticket(11, "edit", target: 10, before: before, after: fields), add()]
+        let stale = try XCTUnwrap(FishGraph.read(id(10), in: original))
+        let lease = FishEdit(id(10))
+        f.ledger.editingFish.add(lease)
+        try await f.run()
+        XCTAssertEqual(f.ledger.receipts.first, original.receipts.first)
+        XCTAssertEqual(f.ledger.receipts.count, 2)
+        f.ledger.editingFish.remove(lease)
+        try await f.run()
+        let revised = try XCTUnwrap(FishGraph.read(id(10), in: f.ledger.currentSnapshot))
+        XCTAssertEqual(revised.receipt.rawTextLines, ["留在手机"])
+        XCTAssertEqual(revised.receipt.payerPersonId, id(2))
+        XCTAssertEqual(revised.receiptItems, stale.receiptItems)
+        XCTAssertEqual(revised.itemShares, stale.itemShares)
+        XCTAssertFalse(f.ledger.updateReceipt(stale.receipt, items: stale.receiptItems,
+                                             shares: stale.itemShares, original: stale))
+        XCTAssertFalse(f.ledger.deleteReceipt(id: id(10), original: stale))
+        let upload = String(decoding: try XCTUnwrap(f.link.uploads.last?.body), as: UTF8.self)
+        XCTAssertFalse(upload.contains("留在手机"))
+        XCTAssertFalse(upload.contains("OCR"))
+        f.link.tickets = [ticket(13, "delete", target: 10, before: try graph(10, f.ledger.currentSnapshot))]
+        try await f.run()
+        XCTAssertNil(FishGraph.read(id(10), in: f.ledger.currentSnapshot))
+        XCTAssertTrue((f.ledger.currentSnapshot.retiredFishIDs ?? []).contains(id(10)))
+        XCTAssertEqual(f.session.recent.map(\.kind), [.delete, .edit, .add])
+    }
+
+    func testRosterAndDuplicateDriftInvalidSplitAndNonOwnerOnly() async throws {
+        var value = try noodles(40)
+        let f = fixture(value)
+        try f.seed(9)
+        value.itemShares[0].amountMinor -= 1
+        value.itemShares[1].amountMinor += 1
+        f.link.tickets = [ticket(41, "delete", target: 40, before: try graph(40, value)),
+                          add(42, "面", 3600, [1800,1800]), add(43, "水", 15, [4,10]),
+                          add(44, "茶", 20, [0,20]), add(45, "饭", 20, [3,17])]
+        try await f.run()
+        XCTAssertEqual(try f.acks().map(\.result), [.changed, .changed, .invalid, .applied, .applied])
+        XCTAssertEqual(f.ledger.itemShares.suffix(3).map(\.amountMinor), [20,3,17])
+        XCTAssertTrue(f.ledger.itemShares.allSatisfy(\.isManualOverride))
+        XCTAssertEqual(f.link.uploads.count, 1)
+        XCTAssertNotNil(f.ledger.addPerson(name: " 小林 "))
+        f.link.tickets = [add(46,"菜",20,[10,10])]
+        await f.session.automatic?.value
+        XCTAssertEqual(try f.acks().last?.result, .changed)
+    }
+
+    func testLostDetailVersionAndPairingCannotAuthorizeWrite() async throws {
+        let f = fixture()
+        try f.seed(8)
+        f.link.tickets = [add()]
+        f.link.details = [.http(404),.json("{}"),.json(String(decoding: add(13), as: UTF8.self))]
+        for _ in 0..<3 { try await f.run() }
+        XCTAssertTrue(f.link.acks.isEmpty)
+        XCTAssertTrue(f.ledger.receipts.isEmpty)
+        f.link.beforeResponse = { [weak f] route in
+            if route == path(12) { f?.link.revoke() }
+        }
+        await f.reject(.pairing)
+        XCTAssertTrue(f.ledger.receipts.isEmpty)
+        XCTAssertTrue(f.link.acks.isEmpty)
+    }
+
+    func testAutomaticChangesCoalesceAndKeepLastTwenty() async throws {
+        let f = fixture()
+        try f.seed(1)
+        f.link.tickets = (10...30).map { add($0,"茶\($0)") }
+        f.link.beforeResponse = { [weak f] route in
+            guard let f, route == path(10) else { return }
+            f.session.start(f.ledger)
+            _ = f.ledger.addPerson(name: "小夏")
+            await Task.yield()
+        }
+        f.session.start(f.ledger)
+        await f.session.automatic?.value
+        XCTAssertEqual(f.link.peak, 1)
+        XCTAssertEqual(f.link.uploads.count, 1)
+        XCTAssertEqual(f.session.recent.map(\.id), (11...30).reversed().map(id))
+        XCTAssertEqual(f.session.recent.first?.amountMinor, 600)
+        XCTAssertEqual(f.session.recent.first?.name, "茶30")
+        f.restart()
+        XCTAssertEqual(f.session.recent.count, 20)
+        XCTAssertNotNil(f.session.lastAligned)
+    }
+
+    func testNoPairingNoRequests() async throws {
+        let f = fixture()
+        f.paired = nil
+        f.session.prepare(f.ledger)
+        f.session.start(f.ledger)
+        XCTAssertNotNil(f.ledger.addPerson(name: "小白"))
+        await f.session.automatic?.value
+        XCTAssertEqual(f.session.waiting, .unpaired)
+        XCTAssertTrue(f.link.paths.isEmpty)
+    }
+
+    func testReadbackRecoveryInSameSessionPrecedesImportAndRecurringWork() async throws {
+        let f = fixture()
+        try f.seed(5)
+        f.link.tickets = [add()]
+        f.store.loseAfter = 1
+        await f.reject(.notPersisted)
+        f.store.primaryUnavailable = false
+        XCTAssertThrowsError(try f.ledger.durableFishSnapshot())
+        f.ledger.replaceLedger(with: try noodles(90))
+        XCTAssertEqual(f.ledger.generateDueRecurringBills(), 0)
+        XCTAssertTrue(f.ledger.receipts.isEmpty)
+        try await f.run()
+        XCTAssertEqual(f.ledger.receipts.map(\.id), [id(12)])
+        XCTAssertEqual(f.store.writes, 1)
+        XCTAssertEqual(try f.acks().first?.ledgerOrder, 6)
+    }
+
+    func testDeleteAfterDiskBeforeRecoveryAndChangedInsteadOfReplay() async throws {
+        for deleted in [false,true] {
+            let initial = try noodles(40)
+            let f = fixture(initial)
+            try f.seed(4)
+            let change = ticket(41,"delete",target: 40,before: try graph(40, initial))
+            let intent = try plan(change, initial)
+            try f.queue().begin(intent)
+            if deleted {
+                f.store.value = try intent.candidate(in: initial)
+            } else {
+                var changed = initial
+                changed.receipts[0].updatedAt = .distantPast
+                f.store.value = changed
+            }
+            f.restart()
+            try await f.run()
+            XCTAssertEqual(try f.acks().first?.result, deleted ? .applied : .changed)
+            XCTAssertEqual(f.ledger.receipts.isEmpty, deleted)
+            XCTAssertEqual(f.store.writes, 0)
+        }
+    }
+
+    func testHeldImportNeverOvertakesFrozenPacket() async throws {
+        let f = fixture()
+        try f.seed(10)
+        f.link.tickets = [add()]
+        f.link.books = [.held("confirmation"),.held("confirmation"),.ok,.ok]
+        await f.reject(.confirmation)
+        let frozen = try XCTUnwrap(f.queue().next)
+        f.ledger.replaceLedger(with: try noodles(40))
+        await f.session.automatic?.value
+        XCTAssertEqual(try f.queue().next, frozen)
+        XCTAssertEqual(f.link.uploads, [frozen, frozen])
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.uploads.map(\.order), [11,11,11,12])
+        XCTAssertNotNil(f.link.uploads.last?.reviewID)
+        XCTAssertEqual(f.link.acks.count, 1)
+    }
+
+    func testPartialRoundPublishesFirstAndNeverRewritesAfterLatePairSwitch() async throws {
+        let f = fixture()
+        try f.seed(5)
+        f.link.tickets = [add(),add(13,"茶")]
+        f.link.details = [.ok,.lost]
+        await f.reject(.unreachable)
+        XCTAssertTrue(f.link.acks.isEmpty)
+        f.restart()
+        try await f.run()
+        XCTAssertEqual(f.link.paths.suffix(2), ["/v1/ledger",path(12) + "/ack"])
+        f.link.beforeResponse = { [weak f] route in
+            guard route == path(13), let f else { return }
+            f.paired = DemoPhoneLink("new")
+            f.session.start(f.ledger)
+        }
+        await f.reject(.pairing)
+        await f.session.automatic?.value
+        XCTAssertEqual(f.ledger.receipts.map(\.id), [id(12)])
+        XCTAssertEqual(f.paired?.uploads.first?.order, 1)
+        XCTAssertTrue(f.session.recent.isEmpty)
+        XCTAssertFalse(try f.queue().contains(id(13)))
+    }
+
+    func testBadLineAndIncompleteBeforeNeverBecomeLocalDeletes() async throws {
+        let initial = try noodles(40)
+        let f = fixture(initial)
+        try f.seed(6)
+        let before = try graph(40, initial).replacingOccurrences(of: #""crvMinor":0"#, with: #""oldDeposit":0"#)
+        f.link.tickets = [ticket(41,"delete",target: 40,before: before),
+                          add(42,"税费"), add(43," 票"), add(44,"饭",30,[0,0]), add(45,"面",600,[-1])]
+        try await f.run()
+        XCTAssertEqual(f.ledger.currentSnapshot, initial)
+        XCTAssertEqual(try f.acks().map(\.result), Array(repeating: .invalid, count: 5))
+        XCTAssertEqual(f.link.uploads.count, 1)
+    }
+
+    func testLookupAfterDetailConflictWaitsAndRetries() async throws {
+        let f = fixture()
+        try f.seed(9)
+        f.link.tickets = [add()]
+        f.link.details = [.http(409)]
+        f.link.beforeResponse = { [weak f] route in
+            if route == path(12) { f?.link.review = "confirmation" }
+        }
+        await f.reject(.confirmation)
+        XCTAssertEqual(f.link.paths, ["/v1/inbox", path(12), "/v1/inbox"])
+        XCTAssertTrue(f.link.uploads.isEmpty)
+        f.link.beforeResponse = nil
+        f.link.review = "none"
+        try await f.run()
+        XCTAssertEqual(f.store.writes, 1)
+    }
+
+    func testLocalGapDoesNotReleaseIntentOrStartNetwork() async throws {
+        var partial = try noodles(40)
+        partial.receipts[0].desktopRevision = nil
+        partial.itemShares[0].amountMinor -= 1
+        let f = fixture(partial)
+        await f.reject(.invalid)
+        XCTAssertTrue(f.link.paths.isEmpty)
+        XCTAssertTrue(f.session.splitHint?.contains("0.01") == true)
+        XCTAssertTrue(f.session.splitHint?.contains("面") == true)
+        XCTAssertNil(try f.queue().next)
+    }
+
+    func testSettlementDuplicateAndRetiredTargetAreChanged() async throws {
+        let payment = #"{"fromPersonId":"\#(id(2))","toPersonId":"\#(id(1))","currency":"USD","amountMinor":5000,"day":"2026-12-28"}"#
+        let initial = book()
+        let paid = try plan(ticket(21,"settle",after: payment), initial).candidate(in: initial)
+        let f = fixture(paid)
+        try f.seed(5)
+        f.link.tickets = [ticket(22,"settle",after: payment)]
+        try await f.run()
+        XCTAssertTrue(f.ledger.deleteSettlement(id: id(21)))
+        f.link.tickets = [ticket(21,"settle",after: payment)]
+        await f.session.automatic?.value
+        XCTAssertEqual(try f.acks().map(\.result), [.changed, .changed])
+        XCTAssertTrue(f.ledger.settlements.isEmpty)
+    }
+
     func testDayAtDSTAndDateLine() throws {
         for name in ["America/Los_Angeles","Pacific/Kiritimati","Pacific/Honolulu","Asia/Shanghai"] {
             for day in ["2026-03-08","2026-11-01","2026-12-31","2028-02-29"] {
@@ -232,1260 +719,12 @@ final class FishManualDraftTests: XCTestCase {
         }
     }
 
-    // The required projection now includes categories and the complete economic snapshot.
-    @MainActor
-    func testOnlyFinancialProjectionLeavesPhone() async throws {
-        let f = fixture()
-        let graph = try decode().graph(in: book())
-        var receipt = graph.receipt
-        receipt.rawTextLines = ["SYNTHETIC_NOTE"]
-        receipt.rawOCRLayout = OCRLayout(lines: [])
-        var item = graph.item
-        item.sourceLineReference = "SYNTHETIC_NOTE"
-        f.ledger.recordReceipt(receipt, items: [item], shares: graph.shares)
-        try await f.session.run(.sync, on: f.ledger)
-        let body = try XCTUnwrap(f.link.uploads.first?.body)
-        XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("SYNTHETIC_NOTE"))
-        let projected = try LedgerBackup.decodeSnapshot(from: body)
-        XCTAssertNil(projected.receipts.first?.rawOCRLayout)
-        XCTAssertEqual(projected.receipts.first?.category, .dining)
-        XCTAssertEqual(projected.itemShares, graph.shares)
-        XCTAssertNotNil(f.store.value?.receipts.first?.rawOCRLayout)
-    }
-
-    @MainActor
-    func testWindowFailureAndTimeoutKeepTheCurrentPairAndExactHead() async throws {
-        for status in [401, 403, 404, 503, nil] as [Int?] {
-            let f = fixture()
-            let saved = try foregroundPair()
-            let peer = TrialWireStub(saved, [wire(status ?? 503)])
-            let client = FishReceiptClient(pairing: saved, readPairing: { peer.current }, send: { request in
-                let reply = try peer.reply(to: request)
-                if status == nil { throw URLError(.timedOut) }
-                return reply
-            })
-            let session = FishManualSession(directory: f.directory) { client }
-            let queue = try FishLedgerQueue(directory: f.directory, pairingID: client.pairingID)
-            let snapshot = try f.ledger.durableFishSnapshot()
-            try queue.recover(snapshot)
-            try queue.enqueue(snapshot, force: true)
-            let before = try XCTUnwrap(queue.next)
-            session.start(f.ledger)
-            await session.automatic?.value
-            XCTAssertTrue(session.paired)
-            XCTAssertEqual(session.issue, .unreachable)
-            XCTAssertEqual(peer.current, saved)
-            XCTAssertEqual(peer.history.compactMap { $0.url?.path }, ["/v1/pair/window"])
-            let reopened = try FishLedgerQueue(directory: f.directory, pairingID: client.pairingID)
-            XCTAssertEqual(reopened.next, before)
-        }
-    }
-
-    private func foregroundPair() throws -> FishPairing {
-        try FishPairing("https://192.168.1.10:3093#" + String(repeating: "a", count: 64)
-                        + "." + String(repeating: "b", count: 64))
-    }
-
-    private func wire(_ status: Int, _ json: String = "{}") -> FishLedgerResponse {
-        FishLedgerResponse(status: status, data: Data(json.utf8))
-    }
-
-    private var trialWindow: FishLedgerResponse {
-        wire(200, #"{"open":true}"#)
-    }
-
-    private var trialHealth: FishLedgerResponse {
-        wire(200, #"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
-    }
-
-    @MainActor
-    func testHealthAndBusinessRejectionsHaveDifferentMeanings() async throws {
-        for status in [401, 403] {
-            for business in [false, true] {
-                let f = fixture()
-                let saved = try foregroundPair()
-                let peer = TrialWireStub(saved, business
-                    ? [trialWindow, trialHealth, wire(status)] : [trialWindow, wire(status)])
-                let session = FishManualSession(directory: f.directory) { peer.client(saved) }
-                session.start(f.ledger)
-                await session.automatic?.value
-                XCTAssertEqual(session.issue, business || status == 401 ? .pairing : .unreachable)
-                XCTAssertEqual(session.paired, business || status != 401)
-                XCTAssertEqual(peer.current, saved)
-                XCTAssertEqual(peer.history.last?.url?.path, business ? "/v1/ledger" : "/health")
-            }
-        }
-    }
-
-    @MainActor
-    func testManualCheckReprobesAPausedHeadAndCanRegisterWithoutLeavingForeground() async throws {
-        for expired in [false, true] {
-            let f = fixture()
-            let saved = try foregroundPair()
-            let peer = TrialWireStub(saved, [
-                trialWindow, trialHealth, trialWindow, wire(401), wire(401), trialWindow
-            ] + (expired ? [wire(401), trialWindow, wire(200, #"{"expires":200}"#),
-                           trialWindow, wire(200, #"{"state":"waiting"}"#)] : [trialHealth]))
-            var pending: FishClaim?
-            var rounds = 0
-            let state = FishWeChatPairing.State(current: { peer.current }, save: { value in
-                XCTAssertTrue(value.isEmpty)
-                peer.replace(nil)
-            }, loadPending: { pending }, savePending: { pending = $0 }, now: { 100 })
-            let pairing = FishWeChatPairing(state: state, nextRound: { active in
-                guard peer.current == nil else { return nil }
-                rounds += 1
-                if rounds == 1 { return [saved.base.absoluteString: saved.pin] }
-                XCTAssertNotNil(active.shownCode)
-                XCTAssertEqual(active.shownCode, pending?.shownCode)
-                return nil
-            }, send: { try peer.reply(to: $0) })
-            let client = peer.client(saved)
-            let session = FishManualSession(directory: f.directory) { peer.current == nil ? nil : client }
-            await session.runPairing(pairing)
-            session.start(f.ledger)
-            await session.automatic?.value
-            XCTAssertFalse(session.paired)
-            XCTAssertEqual(session.issue, .pairing)
-            let queue = try FishLedgerQueue(directory: f.directory, pairingID: client.pairingID)
-            let before = try XCTUnwrap(queue.next)
-            session.start(f.ledger, renewed: true)
-            await session.automatic?.value
-            XCTAssertFalse(session.paired)
-            XCTAssertEqual(peer.history.count, 4)
-
-            pairing.requestCheck()
-            await session.runPairing(pairing)
-            XCTAssertEqual(peer.history.count, 5)
-            XCTAssertFalse(session.paired)
-            XCTAssertEqual(peer.current, saved)
-
-            pairing.requestCheck()
-            await session.runPairing(pairing)
-            XCTAssertEqual(peer.history.dropFirst(5).prefix(2).compactMap { $0.url?.path }, ["/v1/pair/window", "/health"])
-            XCTAssertEqual(session.paired, !expired)
-            XCTAssertEqual(peer.current == nil, expired)
-            XCTAssertEqual(pending != nil, expired)
-            XCTAssertEqual(rounds, expired ? 2 : 0)
-            XCTAssertEqual(peer.history.filter { $0.url?.path == "/v1/pair/register" }.count, expired ? 1 : 0)
-            XCTAssertFalse(peer.history.contains { $0.url?.path == "/v1/ledger" })
-            let reopened = try FishLedgerQueue(directory: f.directory, pairingID: client.pairingID)
-            XCTAssertEqual(reopened.next, before)
-        }
-    }
-
-    @MainActor
-    func testSyncedForegroundExpiryClearsSessionBeforeWaitingOrShowingANewCode() async throws {
-        enum Start: CaseIterable { case synced, preview, review }
-        for start in Start.allCases {
-            let f = fixture()
-            let saved = try foregroundPair()
-            let peer = TrialWireStub(saved, [
-                trialWindow, trialHealth, trialWindow, wire(401),
-                trialWindow, wire(200, #"{"expires":200}"#), trialWindow, wire(200, #"{"state":"waiting"}"#)
-            ])
-            let link = DemoPhoneLink(peer.client(saved).pairingID)
-            f.paired = link
-            let session = f.session
-            switch start {
-            case .synced:
-                try await session.run(.sync, on: f.ledger)
-                XCTAssertTrue(session.paired && session.canSync)
-                XCTAssertNil(session.issue)
-                XCTAssertEqual(session.phase, .synced)
-                XCTAssertNotNil(session.lastAdoption)
-            case .preview:
-                _ = try await f.next()
-                XCTAssertNotNil(session.offer)
-            case .review:
-                link.books = [.held("declined")]
-                await f.fail(.sync, .declined)
-                _ = f.ledger.addPerson(name: "小乔")
-                await session.automatic?.value
-                XCTAssertNotNil(session.review)
-            }
-            let before = try FishLedgerQueue(directory: f.directory, pairingID: link.pairingID)
-            let head = before.next
-            let order = session.review?.order
-            if start == .review { XCTAssertNotNil(head) }
-            let paths = link.paths
-            var pending: FishClaim?
-            var rounds = 0
-            let state = FishWeChatPairing.State(current: { peer.current }, save: { value in
-                XCTAssertTrue(value.isEmpty)
-                peer.replace(nil)
-                link.revoke()
-                f.paired = nil
-            }, loadPending: { pending }, savePending: { pending = $0 }, now: { 100 })
-            let pairing = FishWeChatPairing(state: state, nextRound: { active in
-                rounds += 1
-                XCTAssertNil(peer.current)
-                XCTAssertTrue(active.running)
-                XCTAssertFalse(session.paired)
-                XCTAssertFalse(session.canSync)
-                XCTAssertEqual(session.issue, .pairing)
-                XCTAssertEqual(session.phase, .unconfirmed)
-                XCTAssertNil(session.lastAdoption)
-                XCTAssertNil(session.offer)
-                XCTAssertNil(session.review)
-                XCTAssertNil(session.stopped)
-                XCTAssertFalse(session.checkedInbox)
-                if rounds == 1 {
-                    XCTAssertNil(active.shownCode)
-                    return start == .synced ? [saved.base.absoluteString: saved.pin] : nil
-                }
-                XCTAssertNotNil(active.shownCode)
-                XCTAssertEqual(active.shownCode, pending?.shownCode)
-                return nil
-            }, send: { try peer.reply(to: $0) })
-            // Leave and re-enter the same foreground loop without editing the book.
-            await session.runPairing(pairing)
-            XCTAssertEqual(rounds, 0)
-            XCTAssertFalse(pairing.running)
-            XCTAssertTrue(session.paired)
-            if start == .synced {
-                XCTAssertNil(session.issue)
-                XCTAssertEqual(session.phase, .synced)
-            }
-            await session.runPairing(pairing)
-            XCTAssertEqual(rounds, start == .synced ? 2 : 1)
-            XCTAssertEqual(peer.history.count, start == .synced ? 8 : 4)
-            XCTAssertEqual(pairing.pairedEpoch, 0)
-            XCTAssertEqual(link.paths, paths)
-            let reopened = try FishLedgerQueue(directory: f.directory, pairingID: link.pairingID)
-            XCTAssertEqual(reopened.next, head)
-            if let order { XCTAssertEqual(try reopened.reviewableOrder(), order) }
-        }
-    }
-
-    @MainActor
-    func testForegroundFailureOrOldExpiryDoesNotResetSyncedReplacement() async throws {
-        enum Fault: CaseIterable, Sendable { case window, timeout, forbidden, cancelled, replaced, failedSave, oldSession }
-        for fault in Fault.allCases {
-            let f = fixture()
-            let saved = try foregroundPair()
-            let replacement = try FishPairing(saved.base.absoluteString + "#" + saved.pin + "." + String(repeating: "c", count: 64))
-            let peer = TrialWireStub(saved, [fault == .window ? wire(401) : trialWindow,
-                                             wire(fault == .forbidden ? 403 : 401)])
-            let bound = fault == .oldSession || fault == .replaced ? replacement : saved
-            let link = DemoPhoneLink(peer.client(bound).pairingID)
-            f.paired = link
-            let session = f.session
-            try await session.run(.sync, on: f.ledger)
-            XCTAssertEqual(session.phase, .synced)
-            let state = FishWeChatPairing.State(current: { peer.current }, save: { _ in
-                if fault == .failedSave { throw FishDraftIssue.notPersisted }
-                peer.replace(nil)
-            }, loadPending: { nil }, savePending: { _ in XCTFail() }, now: { 100 })
-            let pairing = FishWeChatPairing(state: state, send: { request in
-                let reply = try peer.reply(to: request)
-                if request.url?.path == "/health" {
-                    switch fault {
-                    case .replaced: peer.replace(replacement)
-                    case .cancelled: withUnsafeCurrentTask { $0?.cancel() }
-                    case .timeout: throw URLError(.timedOut)
-                    default: break
-                    }
-                }
-                return reply
-            })
-            await Task { @MainActor in await session.runPairing(pairing) }.value
-            XCTAssertEqual(peer.current, fault == .oldSession ? nil : (fault == .replaced ? replacement : saved))
-            XCTAssertTrue(session.paired && session.canSync)
-            XCTAssertNil(session.issue)
-            XCTAssertEqual(session.phase, .synced)
-            XCTAssertNotNil(session.lastAdoption)
-            XCTAssertEqual(link.uploads.count, 1)
-        }
-    }
-
-    @MainActor
-    func testDraftStatusMapping() {
-        XCTAssertEqual(FishDraftIssue.fromHTTP(403), .pairing)
-        XCTAssertEqual(FishDraftIssue.fromHTTP(406), .unsupported)
-        XCTAssertEqual(FishDraftIssue.fromHTTP(409), .changed)
-        XCTAssertEqual(FishDraftIssue.fromHTTP(422), .invalid)
-        XCTAssertEqual(FishDraftIssue.fromHTTP(400), .invalid)
-        XCTAssertNil(FishDraftIssue.fromHTTP(200))
-    }
-
-    @MainActor
-    func testLegacyBalanceIsNormalizedWithoutWritingTheLedger() throws {
-        var initial = book()
-        let graph = try decode().graph(in: initial)
-        initial.receipts = [graph.receipt]
-        initial.receiptItems = [graph.item]
-        initial.itemShares = graph.shares
-        let id = initial.people[0].id
-        initial.balanceBasis = [id: CurrencyBalanceTotals(usd: 750, rmb: 0)]
-        let store = DraftStorage(initial)
-        let ledger = LedgerViewModel(storage: store)
-        XCTAssertEqual(try ledger.durableFishSnapshot().balanceBasis[id]?.usd, 0)
-        XCTAssertEqual(store.value?.balanceBasis[id]?.usd, 750)
-    }
-
-    @MainActor
-    func testFreshStoreAndUnreadableStoreDiffer() throws {
-        let store = DraftStorage(book())
-        let restored = LedgerViewModel(storage: store)
-        store.primaryUnavailable = true
-        XCTAssertNotNil(store.loadSnapshot())
-        XCTAssertThrowsError(try restored.durableFishSnapshot())
-        store.primaryUnavailable = false
-        store.value = nil
-        let ledger = LedgerViewModel(storage: store)
-        XCTAssertThrowsError(try ledger.durableFishSnapshot())
-        store.definitelyEmpty = true
-        XCTAssertThrowsError(try ledger.durableFishSnapshot())
-        let fresh = LedgerViewModel(storage: store)
-        XCTAssertTrue(try fresh.durableFishSnapshot().receipts.isEmpty)
-        XCTAssertNil(store.value)
-    }
-
-    @MainActor
-    func testMalformedLeadDoesNotHideGoodDraftOrForceSameUpload() async throws {
-        let f = fixture()
-        f.link.malformedFirst = true
-        f.link.list = "[{\(header.replacingOccurrences(of: ticketID, with: otherID))},{\(header)}]"
-        for _ in 0..<2 {
-            let candidate = try await f.next()
-            XCTAssertEqual(candidate.skipped, 1)
-            XCTAssertEqual(candidate.graph.receipt.merchantName, "午饭")
-            XCTAssertEqual(f.session.phase, .unconfirmed)
-        }
-        XCTAssertEqual(f.link.uploads.count, 1)
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-    }
-
-    @MainActor
-    func testLegacyDesktopNeverGetsAnExport() async throws {
-        let f = fixture()
-        f.link.books = [.unavailable] // trial capability probe rejected by transport
-        await f.fail(.refresh)
-        XCTAssertTrue(f.link.uploads.isEmpty)
-        XCTAssertTrue(f.link.fetched.isEmpty)
-        XCTAssertEqual(try f.head()?.order, 1)
-    }
-
-    @MainActor
-    func testSaveOnlyOnceAndRecoverAfterLostACK() async throws {
-        for lose in [false, true] {
-            let f = fixture()
-            let candidate = try await f.next()
-            XCTAssertTrue(f.ledger.receipts.isEmpty)
-            if lose {
-                f.link.acknowledgements = [.lost]
-                await f.fail(.save(candidate.id))
-                XCTAssertEqual(f.session.phase, .stored)
-                XCTAssertEqual(try f.head(), f.link.acks.first)
-                try await f.session.run(.sync, on: f.ledger)
-                XCTAssertEqual(f.link.acks.first, f.link.acks.last)
-            } else {
-                try await f.session.run(.save(candidate.id), on: f.ledger)
-            }
-            XCTAssertEqual(f.session.phase, .synced)
-            XCTAssertEqual(f.store.value?.receipts.count, 1)
-            XCTAssertEqual(f.store.value?.itemShares.map(\.amountMinor), [751, 750])
-            XCTAssertEqual(f.ledger.balances[candidate.graph.shares[1].personId]?.usd, 750)
-            XCTAssertEqual(f.link.acks.count, lose ? 2 : 1)
-            XCTAssertEqual(f.link.uploads.map(\.order), [1, 2])
-            let ack = try XCTUnwrap(f.link.acks.first)
-            XCTAssertEqual(ack.path, "/v1/receipts/" + ticketID + "/ack")
-            XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body),
-                           ["revision": 1, "ledgerOrder": 2])
-            XCTAssertEqual(f.link.paths[4], "/v1/ledger")
-            try await f.session.run(.refresh, on: f.ledger)
-            XCTAssertNil(f.session.offer)
-            XCTAssertEqual(f.ledger.receipts.count, 1)
-        }
-    }
-
-    @MainActor
-    func testChangedDraftOrBookBlocksSave() async throws {
-        for mutation in ["amount", "version", "book", "name", "time"] {
-            let f = fixture()
-            let candidate = try await f.next()
-            switch mutation {
-            case "amount": f.link.detail = example.replacingOccurrences(of: "1501", with: "1502")
-            case "version": f.link.detail = example.replacingOccurrences(of: "\"revision\":1", with: "\"revision\":2")
-            case "time": f.link.detail = example.replacingOccurrences(of: "1800000000000", with: "1800000000001")
-            case "name":
-                f.ledger.people[0].name = "小吴"
-                f.store.value = f.ledger.currentSnapshot
-            default: f.ledger.people.removeAll()
-            }
-            await f.fail(.save(candidate.id))
-            XCTAssertTrue(f.link.acks.isEmpty)
-            XCTAssertTrue(f.ledger.receipts.isEmpty)
-        }
-    }
-
-    @MainActor
-    func testUnpersistedPhoneNeverAcknowledges() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.store.ignore = true
-        await f.fail(.save(candidate.id), .notPersisted)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertEqual(f.store.value?.receipts.count, 0)
-        XCTAssertEqual(f.link.uploads.count, 1)
-        f.store.ignore = false
-        await f.fail(.sync, .notPersisted) // the abandoned intent is cleared once
-        _ = try await f.next()
-        XCTAssertTrue(f.link.acks.isEmpty)
-    }
-
-    @MainActor
-    func testPairingChangeStopsExportEvenWithoutCachedResponse() async throws {
-        for mode in 0...2 {
-            let f = fixture()
-            if mode == 0 {
-                f.link.books = [.lost]
-                await f.fail(.refresh)
-            } else {
-                let candidate = try await f.next()
-                if mode == 2 {
-                    f.link.books = [.lost]
-                    await f.fail(.save(candidate.id))
-                }
-            }
-            let attempts = f.link.paths
-            f.link.revoke()
-            await f.fail(.refresh, .pairing)
-            XCTAssertEqual(f.link.paths, attempts)
-            XCTAssertEqual(f.store.value?.receipts.count, mode == 2 ? 1 : 0)
-        }
-    }
-
-    @MainActor
-    func testPairingRejectedAtACKStopsPostSaveExport() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.acknowledgements = [.http(401)]
-        await f.fail(.save(candidate.id), .pairing)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-        XCTAssertEqual(try f.head(), f.link.acks.first)
-        f.link.revoke()
-        await f.fail(.refresh, .pairing)
-        XCTAssertEqual(f.link.uploads.count, 2)
-        XCTAssertEqual(f.link.acks.count, 1)
-    }
-
-    @MainActor
-    func testACK409StopsExportUntilFreshInbox() async throws {
-        for revoked in [true, false] {
-            let f = fixture()
-            let candidate = try await f.next()
-            f.link.acknowledgements = [.http(409)]
-            await f.fail(.save(candidate.id), .changed)
-            XCTAssertEqual(f.session.phase, .needsReview)
-            XCTAssertNotNil(try f.head())
-            if revoked {
-                f.link.revoke()
-                await f.fail(.refresh, .pairing)
-            } else {
-                try await f.session.run(.refresh, on: f.ledger)
-                XCTAssertNil(f.session.offer)
-                XCTAssertEqual(f.link.acks.first, f.link.acks.last)
-            }
-            XCTAssertEqual(f.link.uploads.count, 2)
-            XCTAssertEqual(f.link.acks.count, revoked ? 1 : 2)
-            XCTAssertEqual(f.store.value?.receipts.count, 1)
-        }
-    }
-
-    @MainActor
-    func testReopenedPreviewStillVerifiesLostResponse() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.books = [.lost, .http(409)]
-        await f.fail(.save(candidate.id))
-        let reopened = f.reopen()
-        do {
-            try await reopened.run(.sync, on: LedgerViewModel(storage: f.store))
-            XCTFail()
-        } catch FishDraftIssue.changed {}
-        XCTAssertEqual(reopened.phase, .needsReview)
-        XCTAssertEqual(f.link.uploads.count, 3)
-        XCTAssertEqual(f.link.uploads[1], f.link.uploads[2])
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-    }
-
-    @MainActor
-    func testRecoveryCannotMoveBetweenLedgersOrPairings() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        let other = fixture()
-        do {
-            try await f.session.run(.save(candidate.id), on: other.ledger)
-            XCTFail()
-        } catch FishDraftIssue.changed {}
-        let retry = try await f.next()
-        f.link.books = [.lost]
-        await f.fail(.save(retry.id))
-        let original = try f.head()
-        let replacement = DemoPhoneLink("paired-B")
-        f.paired = replacement
-        try await f.session.run(.sync, on: f.ledger)
-        XCTAssertEqual(replacement.uploads.map(\.order), [1])
-        XCTAssertTrue(replacement.acks.isEmpty)
-        XCTAssertEqual(try f.head(), original)
-        XCTAssertEqual(f.link.uploads.count, 2)
-        XCTAssertTrue(other.ledger.receipts.isEmpty)
-    }
-
-    // Explicit review permits a new preview only after the original order is adopted.
-    @MainActor
-    func testExplicitSetAsideAllowsNextDraftWithoutClaimingArchivedWasVerified() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        // Only a pending confirmation can later adopt this very same order.
-        f.link.books = [.held("confirmation"), .held("confirmation")]
-        await f.fail(.save(candidate.id), .confirmation)
-        f.link.list = "[{\(header.replacingOccurrences(of: ticketID, with: otherID))}]"
-        await f.fail(.refresh, .confirmation)
-        XCTAssertNil(f.session.offer)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        let next = try await f.next()
-        XCTAssertEqual(next.draft.id.uuidString, otherID)
-        XCTAssertEqual(f.session.phase, .unconfirmed)
-        XCTAssertEqual(f.link.uploads.count, 4)
-        XCTAssertTrue(f.link.uploads.dropFirst().allSatisfy { $0 == f.link.uploads[1] })
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-    }
-
-
-    @MainActor
-    func testPairingChangeAfterPreviewBlocksLocalWrite() async throws {
-        for duringRequest in [false, true] {
-            let f = fixture()
-            let candidate = try await f.next()
-            if duringRequest {
-                f.link.beforeResponse = { [weak link = f.link] _ in link?.revoke() }
-            } else {
-                f.paired = DemoPhoneLink("paired-B")
-            }
-            await f.fail(.save(candidate.id), .pairing)
-            XCTAssertTrue(f.link.acks.isEmpty)
-            XCTAssertEqual(f.link.uploads.count, 1)
-            XCTAssertTrue(f.ledger.receipts.isEmpty)
-            XCTAssertEqual(f.store.value?.receipts.count, 0)
-        }
-    }
-
-    @MainActor
-    func testOldDeclineCannotClearNewPairingOfferOrSendAcknowledgement() async throws {
-        let f = fixture()
-        let old = try await f.next()
-        let replacement = DemoPhoneLink("paired-B")
-        f.paired = replacement
-        let current = try await f.next()
-        let paths = replacement.paths
-        await f.fail(.decline(old.id), .changed)
-        XCTAssertTrue(f.session.paired)
-        XCTAssertEqual(f.session.offer?.id, current.id)
-        XCTAssertEqual(replacement.paths, paths)
-        XCTAssertTrue(f.link.acks.isEmpty && replacement.acks.isEmpty)
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-    }
-
-    @MainActor
-    func testLateDecisionResponseCannotUnpairReplacement() async throws {
-        for save in [false, true] {
-            let f = fixture()
-            let candidate = try await f.next()
-            let replacement = DemoPhoneLink("paired-B")
-            var states: [Bool] = []
-            let subscription = f.session.$paired.sink { states.append($0) }
-            f.link.beforeResponse = { [weak f] _ in
-                guard let f else { return }
-                f.paired = replacement
-                f.session.start(f.ledger, renewed: true)
-            }
-            await f.fail(save ? .save(candidate.id) : .decline(candidate.id), .pairing)
-            await f.session.automatic?.value
-            subscription.cancel()
-            XCTAssertFalse(states.contains(false))
-            XCTAssertTrue(f.session.paired)
-            XCTAssertTrue(f.link.acks.isEmpty && replacement.acks.isEmpty)
-            XCTAssertTrue(f.ledger.receipts.isEmpty)
-            XCTAssertEqual(replacement.uploads.map(\.order), [1])
-        }
-    }
-
-    @MainActor
-    func testTransientReadbackFailureRecoversByVerificationWithoutACK() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.store.loseReadbackOnSave = true
-        await f.fail(.save(candidate.id), .notPersisted)
-        await f.fail(.refresh, .notPersisted)
-        XCTAssertEqual(f.link.uploads.count, 1)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        f.store.primaryUnavailable = false
-        let reopened = f.reopen()
-        let reloaded = LedgerViewModel(storage: f.store)
-        try await reopened.run(.startup, on: reloaded)
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2])
-        XCTAssertEqual(reloaded.receipts.map(\.id), [candidate.draft.id])
-        XCTAssertNil(try f.head())
-    }
-
-    @MainActor
-    func testEmptyInboxDoesNotClearConflictUntilVerified() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.books = [.held("confirmation"), .held("confirmation")]
-        f.link.list = "[]"
-        await f.fail(.save(candidate.id), .confirmation)
-        await f.fail(.refresh, .confirmation)
-        XCTAssertEqual(f.link.paths.filter { $0 == "/v1/inbox" }.count, 1)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        try await f.session.run(.refresh, on: f.ledger)
-        try await f.session.run(.refresh, on: f.ledger)
-        XCTAssertNil(f.session.offer)
-        XCTAssertEqual(f.link.uploads.count, 4)
-        XCTAssertTrue(f.link.uploads.dropFirst().allSatisfy { $0 == f.link.uploads[1] })
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-    }
-
-    @MainActor
-    func testMissingVerificationIsStillPendingOnEmptyInbox() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.list = "[]"
-        f.link.books = [.json(#"{"current":true}"#), .json("{}")]
-        await f.fail(.save(candidate.id))
-        await f.fail(.refresh)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        XCTAssertEqual(f.link.uploads.count, 3)
-        XCTAssertEqual(f.ledger.receipts.count, 1)
-        XCTAssertTrue(f.link.acks.isEmpty)
-    }
-
-    @MainActor
-    func testLostACKAndSyncCannotReplayOriginalOffer() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.books = [.lost]
-        f.link.acknowledgements = [.lost]
-        await f.fail(.save(candidate.id))
-        await f.fail(.save(candidate.id), .changed)
-        XCTAssertEqual(f.link.fetched.count, 2)
-        await f.fail(.refresh)
-        XCTAssertEqual(f.link.acks.count, 1)
-        try await f.session.run(.refresh, on: f.ledger)
-        XCTAssertNil(f.session.offer)
-        XCTAssertEqual(f.link.acks.count, 2)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-        XCTAssertEqual(f.ledger.balances[candidate.graph.shares[1].personId]?.usd, 750)
-    }
-
-    @MainActor
-    func testLocalSaveDoesNotImplyServerVerification() async throws {
-        for reply in [DemoPhoneLink.Reply.lost, .held("older"), .held("declined"), .held("confirmation"),
-                      .http(400), .http(401), .http(403), .http(404), .http(409), .http(413),
-                      .http(415), .http(422), .http(500), .http(503), .http(202), .json("{}")] {
-            let f = fixture()
-            let candidate = try await f.next()
-            f.link.books = [reply]
-            await f.fail(.save(candidate.id))
-            XCTAssertNotEqual(f.session.phase, .synced)
-            XCTAssertEqual(f.store.value?.receipts.count, 1)
-            XCTAssertTrue(f.link.acks.isEmpty)
-            XCTAssertEqual(try f.head(), f.link.uploads.last)
-            if case .held(let reason) = reply, reason == "older" || reason == "declined" {
-                await f.fail(.sync, reason == "older" ? .older : .declined)
-                XCTAssertEqual(f.link.uploads.count, 2)
-                XCTAssertTrue(f.link.acks.isEmpty)
-                XCTAssertEqual(f.session.phase, .needsReview)
-            } else {
-                try await f.session.run(.sync, on: f.ledger)
-                XCTAssertEqual(f.link.uploads[1], f.link.uploads[2])
-                XCTAssertEqual(f.link.acks.count, 1)
-                XCTAssertEqual(f.session.phase, .synced)
-            }
-        }
-    }
-
-    @MainActor
-    func testRawReceiptChecksEveryLineAndPlanField() throws {
-        for (old, new) in [
-            ("\"version\":1", "\"version\":2"), ("\"quantity\":1", "\"quantity\":2"),
-            ("\"taxMinor\":0", "\"taxMinor\":1"), ("\"crvMinor\":0", "\"crvMinor\":1"),
-            ("\"tipMinor\":0", "\"tipMinor\":1"), ("\"discountMinor\":0", "\"discountMinor\":1"),
-            ("\"totalMinor\":1501", "\"totalMinor\":1502"), ("\"amountMinor\":1501", "\"amountMinor\":1500"),
-            ("\"isTaxable\":false", "\"isTaxable\":true"), ("\"name\":\"午饭\"", "\"name\":\"晚饭\""),
-            ("\"unassignedAmountLines\":[]", "\"unassignedAmountLines\":[\"漏记\"]"),
-            ("ready", "saved"), ("USD", "EUR"), ("dining", "unknown"), ("\"revision\":1", "\"revision\":0"),
-            ("\"payerPersonId\":\"1000", "\"payerPersonId\":\"8000"), ("\"personId\":\"1000", "\"personId\":\"8000"),
-            ("\"items\":[{", "\"items\":[{}, {"), ("\"shares\":[", "\"shares\":[] ,\"other\":[")
-        ] {
-            XCTAssertThrowsError(try decode(example.replacingOccurrences(of: old, with: new)).graph(in: book()), old)
-        }
-        let rmb = try decode(example.replacingOccurrences(of: "USD", with: "RMB")).graph(in: book())
-        XCTAssertEqual(rmb.receipt.currency, .rmb)
-    }
-
-    @MainActor
-    func testRemainderByCreationThenUUIDAndUnambiguousNames() throws {
-        var snapshot = book()
-        let other = snapshot.people[0]
-        snapshot.people[0] = Person(id: other.id, name: other.name, themeColorHex: "#000000",
-                                    isSelf: false, createdAt: snapshot.selfPerson.createdAt)
-        XCTAssertEqual(try decode().graph(in: snapshot).shares.first?.amountMinor, 751)
-        snapshot.people[0] = Person(id: other.id, name: other.name, themeColorHex: "#000000",
-                                    isSelf: false, createdAt: Date(timeIntervalSince1970: 0))
-        XCTAssertThrowsError(try decode().graph(in: snapshot))
-        let reversed = example.replacingOccurrences(of: "751", with: "700")
-            .replacingOccurrences(of: "750", with: "751").replacingOccurrences(of: "700", with: "750")
-        XCTAssertEqual(try decode(reversed).graph(in: snapshot).shares.first?.personId, other.id)
-        snapshot.people[0].name = "我"
-        XCTAssertThrowsError(try decode(reversed).graph(in: snapshot))
-        snapshot.people.append(other)
-        XCTAssertThrowsError(try decode(reversed).graph(in: snapshot))
-    }
-
-    @MainActor
-    func testNoPairingNoIOEvenAtStartupOrAfterEdit() async throws {
-        let f = fixture()
-        f.paired = nil
-        f.session.start(f.ledger)
-        await f.session.automatic?.value
-        _ = f.ledger.addPerson(name: "小任")
-        await f.session.automatic?.value
-        await f.fail(.refresh, .pairing)
-        XCTAssertTrue(f.link.paths.isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: f.directory.path))
-    }
-
-    @MainActor
-    func testLostDetailCanBeFetchedAgainButNeverClaimsAPhoto() async throws {
-        let f = fixture()
-        let photo = header.replacingOccurrences(of: ticketID, with: otherID)
-            .replacingOccurrences(of: "ledger", with: "wechat")
-        f.link.list = "[{\(photo)},{\(header)}]"
-        f.link.details = [.lost]
-        await f.fail(.refresh)
-        XCTAssertNil(f.session.offer)
-        let candidate = try await f.next()
-        XCTAssertEqual(candidate.draft.id.uuidString, ticketID)
-        XCTAssertEqual(f.link.fetched, Array(repeating: "/v1/receipts/" + ticketID, count: 2))
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-    }
-
-    @MainActor
-    func testOnlyOnePreviewAndNoStaleSheetCanDecide() async throws {
-        let f = fixture()
-        f.link.list = "[{\(header)},{\(header.replacingOccurrences(of: ticketID, with: otherID))}]"
-        let first = try await f.next()
-        XCTAssertEqual(f.link.fetched.count, 1)
-        let second = try await f.next()
-        XCTAssertNotEqual(first.id, second.id)
-        await f.fail(.save(first.id), .changed)
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-        XCTAssertTrue(f.link.acks.isEmpty)
-    }
-
-    @MainActor
-    func testDeclinePersistsBeforeSendAndRetriesAcrossRestart() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.acknowledgements = [.lost]
-        await f.fail(.decline(candidate.id))
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-        let packet = try XCTUnwrap(f.head())
-        XCTAssertEqual(packet.path, "/v1/receipts/" + ticketID + "/decline")
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: packet.body), ["revision": 1])
-        XCTAssertTrue(try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID).contains(candidate.draft.id))
-        let restarted = f.reopen()
-        try await restarted.run(.startup, on: f.ledger)
-        try await restarted.run(.refresh, on: f.ledger)
-        XCTAssertEqual(f.link.acks, [packet, packet])
-        XCTAssertNil(restarted.offer)
-        XCTAssertNil(try f.head())
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-    }
-
-    @MainActor
-    func testDeclineAlsoRevalidatesBeforeDurableDecision() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.details = [.http(404)]
-        await f.fail(.decline(candidate.id), .changed)
-        XCTAssertFalse(try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID).contains(candidate.draft.id))
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-    }
-
-    @MainActor
-    func testNeverCompleteReceiptForWrongTicketOrWrongState() async throws {
-        for disposition in [true, false] {
-            let f = fixture()
-            let candidate = try await f.next()
-            let expected = disposition ? "saved" : "declined"
-            let wrong = disposition ? "declined" : "saved"
-            f.link.acknowledgements = [
-                .json(#"{"id":"\#(otherID)","state":"\#(expected)"}"#),
-                .json(#"{"id":"\#(ticketID)","state":"\#(wrong)"}"#)
-            ]
-            await f.fail(disposition ? .save(candidate.id) : .decline(candidate.id))
-            let packet = try XCTUnwrap(f.head())
-            await f.fail(.sync)
-            XCTAssertEqual(try f.head(), packet)
-            XCTAssertNotEqual(f.session.phase, .synced)
-            try await f.session.run(.sync, on: f.ledger)
-            XCTAssertNil(try f.head())
-            XCTAssertEqual(f.link.acks, [packet, packet, packet])
-        }
-    }
-
-    @MainActor
-    func testDoubleTapAndEditWhileSendingStaySerial() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.beforeResponse = { [weak f] path in
-            guard let f, path == "/v1/ledger" else { return }
-            f.link.beforeResponse = nil
-            await f.fail(.save(candidate.id), .busy)
-            await f.fail(.decline(candidate.id), .busy)
-            _ = f.ledger.addPerson(name: "小秦")
-        }
-        try await f.session.run(.save(candidate.id), on: f.ledger)
-        await f.session.automatic?.value
-        XCTAssertEqual(f.link.peak, 1)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2, 3])
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.store.value?.receipts.count, 1)
-        XCTAssertEqual(f.link.paths.suffix(3).map { $0 }, ["/v1/ledger", "/v1/receipts/" + ticketID + "/ack", "/v1/ledger"])
-    }
-
-    @MainActor
-    func testStartupEditDeleteImportAndManualSyncUseOneQueue() async throws {
-        let f = fixture()
-        f.session.start(f.ledger)
-        await f.session.automatic?.value
-        let candidate = try await f.next()
-        try await f.session.run(.save(candidate.id), on: f.ledger)
-        let snapshot = try f.ledger.durableFishSnapshot()
-        var receipt = try XCTUnwrap(snapshot.receipts.first)
-        receipt.merchantName = "午餐"
-        XCTAssertTrue(f.ledger.updateReceipt(receipt, items: snapshot.receiptItems, shares: snapshot.itemShares))
-        await f.session.automatic?.value
-        XCTAssertTrue(f.ledger.deleteReceipt(id: receipt.id))
-        await f.session.automatic?.value
-        f.ledger.replaceLedger(with: snapshot)
-        await f.session.automatic?.value
-        try await f.session.run(.sync, on: f.ledger)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2, 3, 4, 5, 6])
-        let counts = try f.link.uploads.map { try LedgerBackup.decodeSnapshot(from: $0.body).receipts.count }
-        XCTAssertEqual(counts, [0, 1, 1, 0, 1, 1])
-        XCTAssertEqual(f.session.lastAdoption?.records, 1)
-        XCTAssertEqual(f.session.lastAdoption?.digest, String(repeating: "a", count: 64))
-        XCTAssertEqual(f.link.peak, 1)
-    }
-
-    @MainActor
-    func testPendingConfirmationHoldsLaterEditUntilManualCheck() async throws {
-        let f = fixture()
-        f.link.books = [.held("confirmation")]
-        await f.fail(.sync, .confirmation)
-        let original = try XCTUnwrap(f.head())
-        _ = f.ledger.addPerson(name: "小颜")
-        await f.session.automatic?.value
-        XCTAssertEqual(f.link.uploads, [original])
-        XCTAssertEqual(try f.head(), original)
-        try await f.session.run(.sync, on: f.ledger)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 1, 2])
-        XCTAssertEqual(f.link.uploads[1], original)
-        XCTAssertEqual(f.session.phase, .synced)
-    }
-
-    @MainActor
-    func testTerminalBooksStayStoppedThroughRelaunchSyncAndRefresh() async throws {
-        for (reason, issue) in [("older", FishDraftIssue.older), ("declined", FishDraftIssue.declined)] {
-            let f = fixture()
-            let candidate = try await f.next()
-            f.link.books = [.held(reason)]
-            await f.fail(.save(candidate.id), issue)
-            let original = try XCTUnwrap(f.link.uploads.last)
-            let paths = f.link.paths
-            XCTAssertNil(f.session.lastAdoption)
-            f.session = f.reopen()
-            try await f.session.run(.startup, on: f.ledger)
-            XCTAssertEqual(f.session.phase, .needsReview)
-            XCTAssertEqual(f.session.issue, issue)
-            try await f.session.run(.automatic, on: f.ledger)
-            await f.fail(.sync, issue)
-            await f.fail(.refresh, issue)
-            XCTAssertNil(f.session.offer)
-            XCTAssertNil(f.session.review)
-            XCTAssertEqual(f.link.paths, paths)
-            XCTAssertEqual(try f.head(), original)
-            let queue = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-            XCTAssertTrue(queue.contains(candidate.draft.id))
-            XCTAssertThrowsError(try queue.complete(original))
-            XCTAssertThrowsError(try queue.decline(id: UUID(), revision: 1))
-            let replacement = DemoPhoneLink("paired-B")
-            f.paired = replacement
-            try await f.session.run(.startup, on: f.ledger)
-            XCTAssertEqual(replacement.uploads.map(\.order), [1])
-            XCTAssertTrue(replacement.acks.isEmpty)
-            XCTAssertEqual(try f.head(), original)
-            XCTAssertTrue(f.link.acks.isEmpty)
-        }
-    }
-
-    @MainActor
-    func testDeclinedAfterConfirmationKeepsEditedAndDeletedBookAndOriginalAckForReview() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.books = [.held("confirmation"), .lost, .held("declined")]
-        await f.fail(.save(candidate.id), .confirmation)
-        let original = try XCTUnwrap(f.head())
-        let saved = try f.ledger.durableFishSnapshot()
-        var receipt = try XCTUnwrap(saved.receipts.first)
-        receipt.merchantName = "改过的午饭"
-        XCTAssertTrue(f.ledger.updateReceipt(receipt, items: saved.receiptItems, shares: saved.itemShares))
-        await f.session.automatic?.value
-        XCTAssertTrue(f.ledger.deleteReceipt(id: receipt.id))
-        await f.session.automatic?.value
-        XCTAssertNil(f.session.review)
-        let waiting = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertNil(waiting.stopped)
-        XCTAssertThrowsError(try waiting.resume(reviewing: 4))
-        XCTAssertEqual(waiting.next, original)
-        await f.fail(.resume(UUID()), .changed)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2])
-        await f.fail(.sync, .unreachable)
-        XCTAssertNil(f.session.review)
-        await f.fail(.sync, .declined)
-        XCTAssertEqual(Array(f.link.uploads.dropFirst()), [original, original, original])
-        XCTAssertTrue(f.link.acks.isEmpty)
-        let stale = try XCTUnwrap(f.session.review)
-        XCTAssertEqual(stale.order, 4)
-        _ = f.ledger.addPerson(name: "小颜")
-        await f.session.automatic?.value
-        await f.fail(.resume(stale.id), .changed)
-        XCTAssertEqual(try f.head(), original)
-        XCTAssertEqual(f.link.uploads.count, 4)
-        let reviewed = try XCTUnwrap(f.session.review)
-        XCTAssertEqual(reviewed.order, 5)
-        XCTAssertThrowsError(try waiting.resume(reviewing: reviewed.order))
-        f.link.books = [.held("confirmation")]
-        await f.fail(.resume(reviewed.id), .confirmation)
-        XCTAssertNil(f.session.review)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        let latest = try XCTUnwrap(f.head())
-        XCTAssertEqual(latest.order, 5)
-        XCTAssertTrue(try LedgerBackup.decodeSnapshot(from: latest.body).receipts.isEmpty)
-        let queue = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        let evidence = try XCTUnwrap(queue.reviewed.last)
-        XCTAssertEqual(evidence.reason, .declined)
-        XCTAssertEqual(evidence.replacementOrder, 5)
-        XCTAssertEqual(evidence.packets.first, original)
-        XCTAssertEqual(evidence.packets.map(\.order), [2, nil, 3, 4])
-        let ack = try XCTUnwrap(evidence.packets.first { $0.path.hasSuffix("/ack") })
-        XCTAssertEqual(ack.path, "/v1/receipts/" + ticketID + "/ack")
-        XCTAssertTrue(ack.drafts)
-        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: ack.body),
-                       ["ledgerOrder": 2, "revision": 1])
-        let reopened = f.reopen()
-        try await reopened.run(.startup, on: f.ledger)
-        XCTAssertEqual(Array(f.link.uploads.suffix(2)), [latest, latest])
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertEqual(reopened.phase, .synced)
-        try await reopened.run(.refresh, on: f.ledger)
-        XCTAssertNil(reopened.offer)
-        f.link.list = "[{\(header.replacingOccurrences(of: ticketID, with: otherID))}]"
-        try await reopened.run(.refresh, on: f.ledger)
-        XCTAssertEqual(reopened.offer?.draft.id.uuidString, otherID)
-        XCTAssertEqual(reopened.phase, .unconfirmed)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        let settled = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertTrue(settled.contains(receipt.id))
-        XCTAssertEqual(settled.reviewed, [evidence])
-        XCTAssertNil(settled.next)
-    }
-
-    @MainActor
-    func testRevertingToStoppedContentCannotUnblockItOrForgetPriorDecline() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        try await f.session.run(.decline(candidate.id), on: f.ledger)
-        let before = try f.ledger.durableFishSnapshot()
-        f.link.books = [.held("older")]
-        await f.fail(.sync, .older)
-        let original = try XCTUnwrap(f.head())
-        _ = f.ledger.addPerson(name: "小颜")
-        await f.session.automatic?.value
-        let review = try XCTUnwrap(f.session.review)
-        f.ledger.replaceLedger(with: before)
-        await f.session.automatic?.value
-        XCTAssertNil(f.session.review)
-        await f.fail(.resume(review.id), .changed)
-        XCTAssertEqual(try f.head(), original)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2])
-        _ = f.ledger.addPerson(name: "小林二")
-        await f.session.automatic?.value
-        let updated = try XCTUnwrap(f.session.review)
-        try await f.session.run(.resume(updated.id), on: f.ledger)
-        let queue = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertEqual(queue.reviewed.last?.reason, .older)
-        XCTAssertTrue(queue.contains(candidate.draft.id))
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2, 5])
-    }
-
-    @MainActor
-    func testLocalSplitHintDoesNotReplacePendingConfirmationOrRetry() async throws {
-        let f = fixture()
-        let graph = try decode().graph(in: book())
-        var receipt = graph.receipt
-        receipt.desktopRevision = nil
-        receipt.merchantName = receipt.id.uuidString
-        f.ledger.recordReceipt(receipt, items: [graph.item], shares: [])
-        await f.fail(.sync, .invalid)
-        XCTAssertFalse(try XCTUnwrap(f.session.splitHint).contains(receipt.id.uuidString))
-        XCTAssertTrue(f.link.paths.isEmpty)
-        XCTAssertNil(try f.head())
-        f.link.books = [.held("confirmation")]
-        XCTAssertTrue(f.ledger.updateReceipt(receipt, items: [graph.item], shares: graph.shares))
-        await f.session.automatic?.value
-        XCTAssertNil(f.session.splitHint)
-        XCTAssertEqual(f.session.issue, .confirmation)
-        let head = try XCTUnwrap(f.head())
-        XCTAssertTrue(f.ledger.updateReceipt(receipt, items: [graph.item], shares: []))
-        await f.session.automatic?.value
-        XCTAssertNotNil(f.session.splitHint)
-        XCTAssertEqual(f.session.issue, .confirmation)
-        XCTAssertEqual(try f.head(), head)
-        XCTAssertEqual(f.link.uploads, [head])
-    }
-
-    @MainActor
-    func testLocalSplitHintKeepsStoppedHeadUntilRepairAndReview() async throws {
-        let f = fixture()
-        f.link.books = [.held("older")]
-        await f.fail(.sync, .older)
-        let head = try XCTUnwrap(f.head())
-        let graph = try decode().graph(in: book())
-        var receipt = graph.receipt
-        receipt.desktopRevision = nil
-        receipt.merchantName = "试算食堂"
-        var items = [graph.item]
-        items[0].name = "面条"
-        f.ledger.recordReceipt(receipt, items: items, shares: [])
-        await f.session.automatic?.value
-        let hint = try XCTUnwrap(f.session.splitHint)
-        XCTAssertTrue(hint.contains("试算食堂"))
-        XCTAssertTrue(hint.contains("面条"))
-        XCTAssertTrue(hint.contains("15.01"))
-        XCTAssertFalse(hint.contains(receipt.id.uuidString))
-        XCTAssertEqual(f.session.stopped, .older)
-        XCTAssertNil(f.session.review)
-        XCTAssertFalse(f.session.canSync)
-        XCTAssertEqual(try f.head(), head)
-        XCTAssertTrue(f.ledger.itemShares.isEmpty)
-        XCTAssertTrue(f.ledger.updateReceipt(receipt, items: items, shares: graph.shares))
-        await f.session.automatic?.value
-        XCTAssertNil(f.session.splitHint)
-        XCTAssertEqual(f.session.stopped, .older)
-        XCTAssertNotNil(f.session.review)
-        XCTAssertEqual(f.link.uploads, [head])
-    }
-
-    @MainActor
-    func testOrdinaryChangeDoesNotDisableManualSync() async throws {
-        let f = fixture()
-        await f.fail(.resume(UUID()), .changed)
-        XCTAssertNil(f.session.stopped)
-        XCTAssertTrue(f.session.canSync)
-        try await f.session.run(.sync, on: f.ledger)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1])
-    }
-
-    @MainActor
-    func testRestoringDeclinedContentBehindAConfirmationStopsOnlyAfterOriginalRecheck() async throws {
-        let f = fixture()
-        let initial = try f.ledger.durableFishSnapshot()
-        f.link.books = [.held("declined"), .held("confirmation")]
-        await f.fail(.sync, .declined)
-        _ = f.ledger.addPerson(name: "小颜")
-        await f.session.automatic?.value
-        let reviewed = try XCTUnwrap(f.session.review)
-        await f.fail(.resume(reviewed.id), .confirmation)
-        let pending = try XCTUnwrap(f.head())
-        f.ledger.replaceLedger(with: initial)
-        await f.session.automatic?.value
-        XCTAssertEqual(try f.head(), pending)
-        let waiting = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertFalse(try waiting.isRestored(pending))
-        XCTAssertNil(waiting.stopped)
-        XCTAssertNil(f.session.review)
-        XCTAssertNil(f.session.stopped)
-        XCTAssertTrue(f.session.canSync, "202 must still allow retrying the same order")
-        await f.fail(.sync, .changed)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2, 2])
-        XCTAssertEqual(Array(f.link.uploads.suffix(2)), [pending, pending])
-        XCTAssertEqual(try f.head()?.order, 3)
-        let reverted = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertEqual(reverted.stopped, .restored)
-        XCTAssertEqual(f.session.stopped, .restored)
-        XCTAssertFalse(f.session.canSync)
-        XCTAssertNil(f.session.review)
-        XCTAssertNil(f.session.lastAdoption)
-        f.session = f.reopen()
-        try await f.session.run(.startup, on: f.ledger)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        XCTAssertEqual(f.session.stopped, .restored)
-        XCTAssertFalse(f.session.canSync)
-        XCTAssertNil(f.session.review)
-        await f.fail(.refresh, .changed)
-        await f.fail(.sync, .changed)
-        XCTAssertEqual(f.link.uploads.count, 3)
-        _ = f.ledger.addPerson(name: "小乔")
-        await f.session.automatic?.value
-        let revised = try XCTUnwrap(f.session.review)
-        XCTAssertFalse(f.session.canSync)
-        XCTAssertEqual(revised.order, 4)
-        try await f.session.run(.resume(revised.id), on: f.ledger)
-        XCTAssertNil(f.session.stopped)
-        XCTAssertTrue(f.session.canSync)
-        XCTAssertEqual(f.link.uploads.map(\.order), [1, 2, 2, 4])
-        let queue = try FishLedgerQueue(directory: f.directory, pairingID: f.link.pairingID)
-        XCTAssertEqual(queue.reviewed.map(\.reason), [.declined, .restored])
-    }
-
-    @MainActor
-    func testBadAdoptionEvidenceNeverAdvancesHead() async throws {
-        let f = fixture()
-        let digest = String(repeating: "a", count: 64)
-        for bad in [
-            #"{"current":true,"digest":"bad","records":0}"#,
-            #"{"current":true,"digest":"\#(digest)","records":1}"#,
-            #"{"current":true,"digest":"\#(digest)","records":0,"reason":"older"}"#,
-            #"{"current":false,"digest":"bad","records":0,"reason":"declined"}"#,
-            #"{"current":false,"digest":"\#(digest)","records":1,"reason":"older"}"#,
-            #"{"current":false,"digest":"\#(digest)","records":0,"reason":"restored"}"#,
-            #"{"current":false,"digest":"\#(digest)","records":0}"#
-        ] {
-            f.link.books = [.json(bad)]
-            await f.fail(.sync)
-            XCTAssertNil(f.session.lastAdoption)
-            XCTAssertEqual(try f.head(), f.link.uploads.first)
-        }
-        XCTAssertTrue(f.link.uploads.allSatisfy { $0 == f.link.uploads.first })
-        XCTAssertEqual(f.link.uploads.count, 7)
-        XCTAssertNil(f.session.review)
-    }
-
-    @MainActor
-    func testReadbackUnavailableDuringUploadPausesBeforeACK() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.beforeResponse = { [weak f] path in
-            if path == "/v1/ledger" { f?.store.primaryUnavailable = true }
-        }
-        await f.fail(.save(candidate.id), .notPersisted)
-        XCTAssertEqual(f.session.phase, .needsReview)
-        XCTAssertTrue(f.link.acks.isEmpty)
-        XCTAssertEqual(try f.head()?.path, "/v1/receipts/" + ticketID + "/ack")
-        f.store.primaryUnavailable = false
-        try await f.session.run(.sync, on: f.ledger)
-        XCTAssertEqual(f.link.acks.count, 1)
-        XCTAssertEqual(f.link.uploads.count, 2)
-    }
-
-    @MainActor
-    func testRestartWithOnlyACKNeverInfersCurrentFromSaved() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.acknowledgements = [.lost]
-        await f.fail(.save(candidate.id))
-        let reopened = f.reopen()
-        try await reopened.run(.startup, on: f.ledger)
-        XCTAssertEqual(reopened.phase, .stored)
-        XCTAssertNil(reopened.lastAdoption)
-        XCTAssertEqual(f.link.acks.count, 2)
-        XCTAssertEqual(f.link.acks.first, f.link.acks.last)
-        try await reopened.run(.sync, on: f.ledger)
-        XCTAssertEqual(reopened.phase, .synced)
-        XCTAssertEqual(reopened.lastAdoption?.records, 1)
-    }
-
-    @MainActor
-    func testNonBook202DoesNotRequestBookReplacement() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        f.link.acknowledgements = [.http(202)]
-        await f.fail(.decline(candidate.id), .invalidResponse)
-        XCTAssertEqual(try f.head(), f.link.acks.first)
-        XCTAssertEqual(f.session.decision, .declined)
-        XCTAssertEqual(f.session.phase, .needsReview)
-    }
-
-    @MainActor
-    func testUnreadyDuplicateOrSwappedListingsCannotLockAnotherTicket() async throws {
-        let f = fixture()
-        f.link.list = "[{\(header.replacingOccurrences(of: "ready", with: "waiting"))}]"
-        try await f.session.run(.refresh, on: f.ledger)
-        XCTAssertNil(f.session.offer)
-        f.link.list = "[{\(header)},{\(header)}]"
-        await f.fail(.refresh, .noUsableEntry)
-        XCTAssertTrue(f.link.fetched.isEmpty)
-        f.link.list = "[{\(header)}]"
-        for (a, b) in [(ticketID, otherID), ("ledger", "iphone"), ("ready", "saved"),
-                       ("\"revision\":1", "\"revision\":2"), ("1800000000000", "1800000000001")] {
-            f.link.detail = example.replacingOccurrences(of: a, with: b)
-            await f.fail(.refresh, .noUsableEntry)
-            XCTAssertNil(f.session.offer)
-        }
-        XCTAssertTrue(f.ledger.receipts.isEmpty)
-        XCTAssertTrue(f.link.acks.isEmpty)
-    }
-
-    @MainActor
-    func testUnusedNamesCannotMakeThePreviewAmbiguous() throws {
-        var snapshot = book()
-        snapshot.people.append(Person(id: UUID(), name: " 小林 ", themeColorHex: "#007AFF",
-                                      isSelf: false, createdAt: Date(timeIntervalSince1970: 3)))
-        XCTAssertThrowsError(try decode().graph(in: snapshot))
-        let adjustment = example.replacingOccurrences(of: #""sourceLine":"午饭""#,
-                                                       with: #""sourceLine":"taxMinor""#)
-        XCTAssertThrowsError(try decode(adjustment).graph(in: book()))
-    }
-
-    @MainActor
-    func testDeletedTicketIsNotOfferedAgainAfterRelaunch() async throws {
-        let f = fixture()
-        let candidate = try await f.next()
-        try await f.session.run(.save(candidate.id), on: f.ledger)
-        XCTAssertTrue(f.ledger.deleteReceipt(id: candidate.draft.id))
-        await f.session.automatic?.value
-        let reopened = f.reopen()
-        let ledger = LedgerViewModel(storage: f.store)
-        let fetches = f.link.fetched
-        try await reopened.run(.refresh, on: ledger)
-        XCTAssertNil(reopened.offer)
-        XCTAssertEqual(f.link.fetched, fetches)
-        XCTAssertTrue(ledger.receipts.isEmpty)
-        XCTAssertEqual(f.link.acks.count, 1)
-    }
 }
 
 extension FishManualDraftTests {
     private func adjustmentBook() throws -> LedgerSnapshot {
         var snapshot = book()
-        let graph = try decode().graph(in: snapshot)
+        let graph = try XCTUnwrap(plan(add(3,"午饭",1501,[751,750]), snapshot).after)
         var receipt = graph.receipt
         receipt.desktopRevision = nil
         receipt.taxMinor = 21
@@ -1496,7 +735,7 @@ extension FishManualDraftTests {
         snapshot.receiptItems = [
             ReceiptItem(id: UUID(), receiptId: receipt.id, name: "附加", quantity: 1,
                         amountMinor: 21, sourceLineReference: "taxMinor"),
-            graph.item,
+            graph.receiptItems[0],
             ReceiptItem(id: UUID(), receiptId: receipt.id, name: "优惠 / Coupon", quantity: 1,
                         amountMinor: 11, sourceLineReference: nil),
             ReceiptItem(id: UUID(), receiptId: receipt.id, name: "小费/费用", quantity: 1,

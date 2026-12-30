@@ -170,7 +170,13 @@ struct FishLedgerResponse: Sendable {
 protocol FishLedgerTransport: Sendable {
     var pairingID: String { get }
     func isCurrent() -> Bool
-    func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool) async throws -> FishLedgerResponse
+    func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool, review: Bool) async throws -> FishLedgerResponse
+}
+
+extension FishLedgerTransport {
+    func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool) async throws -> FishLedgerResponse {
+        try await ledgerRequest(path, body: body, order: order, drafts: drafts, review: false)
+    }
 }
 
 final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
@@ -344,23 +350,23 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
         guard path.hasPrefix("/v1/receipts/"), parts.count >= 4,
               UUID(uuidString: String(parts[3])) != nil else { throw FishReceiptError.invalidDraft }
         if parts.count == 4, body == nil { return }
-        guard parts.count == 5, let body, body.count <= 512,
-              let fields = try? JSONDecoder().decode([String: Int].self, from: body),
-              let revision = fields["revision"], (1...Self.maxOrder).contains(revision) else {
-            throw FishReceiptError.invalidDraft
-        }
-        if parts[4] == "decline", drafts, fields.count == 1 { return }
-        guard parts[4] == "ack", fields.count == 2, let order = fields["ledgerOrder"],
-              (1...Self.maxOrder).contains(order) else { throw FishReceiptError.invalidDraft }
+        guard parts.count == 5, parts[4] == "ack", let body, body.count <= 512,
+              let fields = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              Set(fields.keys) == (drafts ? ["revision", "ledgerOrder", "result"] : ["revision", "ledgerOrder"]),
+              let ack = try? JSONDecoder().decode(FishAck.self, from: body), (ack.result != nil) == drafts,
+              (1...Self.maxOrder).contains(ack.revision), (1...Self.maxOrder).contains(ack.ledgerOrder)
+        else { throw FishReceiptError.invalidDraft }
     }
 
-    func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool) async throws -> FishLedgerResponse {
-        var headers = drafts ? ["X-Ledger-Drafts": "1"] : [:]
+    func ledgerRequest(_ path: String, body: Data?, order: Int?, drafts: Bool, review: Bool) async throws -> FishLedgerResponse {
+        var headers: [String: String] = [:]
         if path == "/v1/ledger" {
-            guard body != nil, let order, (1...Self.maxOrder).contains(order) else { throw FishReceiptError.invalidDraft }
+            guard !drafts, let body, body.count <= 32 * 1024 * 1024, let order, (1...Self.maxOrder).contains(order) else { throw FishReceiptError.invalidDraft }
             headers["X-Ledger-Order"] = String(order)
+            if review { headers["X-Ledger-Review"] = "1" }
         } else {
-            guard order == nil else { throw FishReceiptError.invalidDraft }
+            if drafts { headers["X-Ledger-Drafts"] = "2" }
+            guard !review, order == nil else { throw FishReceiptError.invalidDraft }
             try validateReceiptPath(path, body: body, drafts: drafts)
         }
         let response = try await authenticated(path, body: body, headers: headers, forwardWindowErrors: true)

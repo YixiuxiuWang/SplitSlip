@@ -691,6 +691,15 @@ struct ReceiptDetailView: View {
     let receiptId: UUID
     let viewModel: LedgerViewModel
 
+    @State private var editLease: FishEdit?
+    @State private var original: FishGraph?
+    private func protectReceipt() {
+        original = FishGraph.read(receiptId, in: viewModel.currentSnapshot)
+        let lease = FishEdit(receiptId)
+        editLease = lease
+        viewModel.editingFish.add(lease)
+    }
+
     @State private var showEditSplit = false
     @State private var showEditReceipt = false
     @State private var showDeleteConfirmation = false
@@ -727,6 +736,7 @@ struct ReceiptDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    protectReceipt()
                     showEditReceipt = true
                 } label: {
                     Image(systemName: "square.and.pencil")
@@ -735,6 +745,7 @@ struct ReceiptDetailView: View {
                 .accessibilityLabel("编辑账单内容")
 
                 Button {
+                    protectReceipt()
                     showEditSplit = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -743,6 +754,7 @@ struct ReceiptDetailView: View {
                 .accessibilityLabel("编辑分账")
 
                 Button(role: .destructive) {
+                    protectReceipt()
                     showDeleteConfirmation = true
                 } label: {
                     Image(systemName: "trash")
@@ -750,6 +762,9 @@ struct ReceiptDetailView: View {
                 .disabled(receipt == nil)
                 .accessibilityLabel("删除账单")
             }
+        }
+        .onChange(of: showEditReceipt || showEditSplit || showDeleteConfirmation) { _, open in
+            if !open { editLease = nil }
         }
         .navigationDestination(isPresented: $showEditReceipt) {
             if let receipt {
@@ -764,6 +779,7 @@ struct ReceiptDetailView: View {
                 ) {
                     showEditReceipt = false
                 }
+                .environment(\.fishOriginal, original)
             }
         }
         .navigationDestination(isPresented: $showEditSplit) {
@@ -779,11 +795,12 @@ struct ReceiptDetailView: View {
                 ) {
                     showEditSplit = false
                 }
+                .environment(\.fishOriginal, original)
             }
         }
         .confirmationDialog("删除这张账单？", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
             Button("删除账单", role: .destructive) {
-                if viewModel.deleteReceipt(id: receiptId) {
+                if let original, viewModel.deleteReceipt(id: receiptId, original: original) {
                     dismiss()
                 }
             }

@@ -3,26 +3,64 @@ import Foundation
 import ReceiptSplitterCore
 
 enum FishDraftIssue: Error, Equatable {
-    case unsupported, changed, invalid, notPersisted, alreadyRecorded, conflict, pairing, noUsableEntry
+    case unsupported, permission, changed, invalid, notPersisted, alreadyRecorded, conflict, pairing
     case busy, confirmation, older, declined, unreachable, invalidResponse
+}
 
-    static func fromHTTP(_ code: Int) -> FishDraftIssue? {
-        switch code {
-        case 200: return nil
-        case 202: return .confirmation
-        case 401, 403: return .pairing
-        case 404, 409: return .changed
-        case 406: return .unsupported
-        case 400, 413, 415, 422: return .invalid
-        case 500...599: return .unreachable
-        default: return .invalidResponse
-        }
+struct FishGraph: Codable, Equatable, Sendable {
+    var receipt: Receipt
+    var receiptItems: [ReceiptItem]
+    var itemShares: [ItemShare]
+
+    var members: Set<UUID> { Set(itemShares.map(\.personId)).union([receipt.payerPersonId]) }
+
+    static func read(_ id: UUID, in book: LedgerSnapshot) -> Self? {
+        guard let receipt = book.receipts.first(where: { $0.id == id }) else { return nil }
+        let rows = book.receiptItems.filter { $0.receiptId == id }
+        let ids = Set(rows.map(\.id))
+        return Self(receipt: receipt, receiptItems: rows, itemShares: book.itemShares
+            .filter { ids.contains($0.receiptItemId) }.sorted { $0.id.uuidString < $1.id.uuidString })
     }
 }
 
-/// The original ledger ticket. Do not decode as ParsedReceipt: that decoder
-/// tolerates missing accounting fields and has no authoritative split plan.
-struct FishDraft: Decodable, Equatable, Sendable, Identifiable {
+struct FishEntry: Codable, Equatable, Sendable {
+    let id: UUID
+    let source: String
+    let state: String
+    let revision: Int
+    let created: Int
+}
+
+struct FishDraft: Decodable {
+    enum Kind: String, Codable, Sendable { case add, edit, delete, settle }
+    struct Member: Decodable, Equatable {
+        let id: UUID
+        let name: String
+        let isSelf: Bool
+    }
+    // ReceiptItem intentionally tolerates missing legacy fields in backups.
+    // A remote before-image must explicitly prove tax, deposit and weight.
+    private struct StrictRows: Decodable {
+        struct Row: Decodable {
+            let taxMinor: Int
+            let crvMinor: Int
+            let weight: PackSize?
+        }
+        let receiptItems: [Row]
+    }
+    struct Duplicates: Decodable { let sameIds: [UUID] }
+    struct Payment: Decodable {
+        let fromPersonId, toPersonId: UUID
+        let currency: Currency
+        let amountMinor: Int
+        let day: String
+    }
+    struct Edit: Decodable {
+        let mode: String
+        let day: String?
+        let payerPersonId: UUID?
+        let receipt: RawReceipt?
+    }
     struct Share: Decodable, Equatable, Sendable {
         let personId: UUID
         let amountMinor: Int
@@ -59,12 +97,33 @@ struct FishDraft: Decodable, Equatable, Sendable, Identifiable {
         let splitPlan: SplitPlan
     }
 
-    let id: UUID
-    let source: String
-    let state: String
-    let revision: Int
-    let created: Int
-    let receipt: RawReceipt
+
+    let kind: Kind
+    let targetId: UUID
+    let people: [Member]
+    let before: FishGraph?
+    let same: [UUID]?
+    let after: RawReceipt?
+    let edit: Edit?
+    let payment: Payment?
+
+    enum Keys: String, CodingKey { case kind, targetId, people, before, after }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        targetId = try c.decode(UUID.self, forKey: .targetId)
+        people = try c.decode([Member].self, forKey: .people)
+        let existing = kind == .edit || kind == .delete
+        if existing { _ = try c.decode(StrictRows.self, forKey: .before) }
+        before = existing ? try c.decode(FishGraph.self, forKey: .before) : nil
+        same = existing ? nil : try c.decode(Duplicates.self, forKey: .before).sameIds
+        after = kind == .add ? try c.decode(RawReceipt.self, forKey: .after) : nil
+        edit = kind == .edit ? try c.decode(Edit.self, forKey: .after) : nil
+        payment = kind == .settle ? try c.decode(Payment.self, forKey: .after) : nil
+        if kind == .delete {
+            guard try c.decodeNil(forKey: .after) else { throw FishDraftIssue.invalid }
+        }
+    }
 
     // Both the phone's local calendar and the desktop's UTC day must denote the
     // day the owner approved. Never silently slide a receipt across midnight.
@@ -90,23 +149,17 @@ struct FishDraft: Decodable, Equatable, Sendable, Identifiable {
         throw FishDraftIssue.invalid
     }
 
-    struct Graph: Sendable {
-        let receipt: Receipt
-        let item: ReceiptItem
-        let shares: [ItemShare]
-        let names: [UUID: String]
+    private static func validName(_ label: String) -> Bool {
+        !label.isEmpty && label.utf16.count <= 24 &&
+        label == label.trimmingCharacters(in: .whitespacesAndNewlines) &&
+        label.rangeOfCharacter(from: .controlCharacters) == nil &&
+        !["税费", "小费", "小费/费用", "优惠 / Coupon", "taxMinor", "tipMinor", "discountMinor"].contains(label)
     }
 
-    func graph(in snapshot: LedgerSnapshot, zone: TimeZone = .current, now: Date = .now) throws -> Graph {
+    private func graph(_ receipt: RawReceipt, replacing old: FishGraph?, revision: Int, now: Date) throws -> FishGraph {
         let label = receipt.merchantName
         let splitPlan = receipt.splitPlan
-        guard source == "ledger", state == "ready",
-              (1...LedgerBackup.maxFishInteger).contains(revision),
-              (0...LedgerBackup.maxFishInteger).contains(created),
-              !label.isEmpty, label.utf16.count <= 24,
-              label == label.trimmingCharacters(in: .whitespacesAndNewlines),
-              label.rangeOfCharacter(from: .controlCharacters) == nil,
-              !["税费", "小费", "小费/费用", "优惠 / Coupon", "taxMinor", "tipMinor", "discountMinor"].contains(label),
+        guard Self.validName(label),
               let category = ReceiptCategory(rawValue: receipt.category),
               receipt.items.count == 1, let line = receipt.items.first,
               line.name == label, line.quantity == 1, !line.isTaxable,
@@ -117,124 +170,161 @@ struct FishDraft: Decodable, Equatable, Sendable, Identifiable {
               (1...999_999_999).contains(receipt.totalMinor), line.amountMinor == receipt.totalMinor,
               splitPlan.version == 1, splitPlan.items.count == 1,
               let shares = splitPlan.items.first?.shares, (1...10).contains(shares.count),
-              shares.count <= line.amountMinor else { throw FishDraftIssue.invalid }
-
-        guard !snapshot.receipts.contains(where: { $0.id == id }),
-              !(snapshot.retiredFishIDs ?? []).contains(id) else { throw FishDraftIssue.alreadyRecorded }
-
-        let participants = Set(shares.map(\.personId))
-        let people = [snapshot.selfPerson] + snapshot.people
-        guard participants.count == shares.count, participants.contains(snapshot.selfPerson.id),
-              snapshot.selfPerson.isSelf, !snapshot.people.contains(where: \.isSelf),
-              Set(people.map(\.id)).count == people.count else { throw FishDraftIssue.invalid }
-        let used = participants.union([splitPlan.payerPersonId])
-        func displayName(_ person: Person) -> String {
-            person.isSelf ? "我" : person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+              Set(shares.map(\.personId)).count == shares.count,
+              shares.allSatisfy({ (1...line.amountMinor).contains($0.amountMinor) }),
+              shares.reduce(0, { $0 + $1.amountMinor }) == line.amountMinor else { throw FishDraftIssue.invalid }
+        let day = try Self.day(receipt.dateISO8601, zone: .current)
+        var saved = old?.receipt ?? Receipt(id: targetId, merchantName: label, date: day,
+            currency: receipt.currency, payerPersonId: splitPlan.payerPersonId, source: .manual,
+            rawTotalMinor: receipt.totalMinor, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+            rawOCRLayout: nil, createdAt: now, updatedAt: now, category: category, desktopRevision: revision)
+        var item = old?.receiptItems.first ?? ReceiptItem(id: UUID(), receiptId: targetId, name: label,
+            quantity: 1, amountMinor: line.amountMinor, sourceLineReference: nil)
+        if let old {
+            let parts = old.itemShares
+            guard saved.source == .manual, saved.category != nil, saved.customTip == nil,
+                  Self.validName(saved.merchantName), saved.merchantName == item.name,
+                  old.receiptItems.count == 1, item.quantity == 1, item.weight == nil,
+                  item.crvMinor == 0, item.taxMinor == 0, saved.taxMinor == 0, saved.tipMinor == 0,
+                  saved.discountMinor == 0, (1...999_999_999).contains(saved.rawTotalMinor),
+                  (1...10).contains(parts.count), parts.allSatisfy({ $0.amountMinor > 0 }),
+                  Set(parts.map(\.personId)).count == parts.count else { throw FishDraftIssue.invalid }
+            saved.merchantName = label
+            saved.currency = receipt.currency
+            saved.category = category
+            saved.rawTotalMinor = line.amountMinor
+            saved.payerPersonId = splitPlan.payerPersonId
+            if !Self.sameDay(saved.date, day) { saved.date = day }
+            saved.updatedAt = now
+            item.name = label
+            item.amountMinor = line.amountMinor
         }
-        let roster = people.reduce(into: [String: Int]()) { counts, person in
-            counts[displayName(person).precomposedStringWithCompatibilityMapping.lowercased(), default: 0] += 1
+        let assigned = shares.map { part in
+            ItemShare(id: old?.itemShares.first(where: { $0.personId == part.personId })?.id ?? UUID(),
+                      receiptItemId: item.id, personId: part.personId, amountMinor: part.amountMinor, isManualOverride: true)
         }
-        var names: [UUID: String] = [:]
-        for person in people where used.contains(person.id) {
-            let name = displayName(person)
-            let display = name.precomposedStringWithCompatibilityMapping.lowercased()
-            guard !name.isEmpty, name.rangeOfCharacter(from: .controlCharacters) == nil, roster[display] == 1
-            else { throw FishDraftIssue.invalid }
-            names[person.id] = name
-        }
-        guard Set(names.keys) == used else { throw FishDraftIssue.changed }
+        return FishGraph(receipt: saved, receiptItems: [item], itemShares: assigned)
+    }
 
-        let item = ReceiptItem(id: UUID(), receiptId: id, name: label, quantity: 1,
-                               amountMinor: line.amountMinor, sourceLineReference: nil)
-        // The phone allocates the remainder itself by creation date and UUID.
-        var expected = SplitAllocator.equalSplit(itemId: item.id, amountMinor: line.amountMinor,
-                                                 people: people.filter { participants.contains($0.id) })
-        guard expected.count == shares.count,
-              expected.allSatisfy({ part in
-                  shares.contains { $0.personId == part.personId && $0.amountMinor == part.amountMinor }
-              }),
-              expected.reduce(0, { $0 + $1.amountMinor }) == receipt.totalMinor
-        else { throw FishDraftIssue.invalid }
-        for index in expected.indices { expected[index].isManualOverride = true }
-        let saved = Receipt(id: id, merchantName: label, date: try Self.day(receipt.dateISO8601, zone: zone),
-                            currency: receipt.currency, payerPersonId: splitPlan.payerPersonId, source: .manual,
-                            rawTotalMinor: receipt.totalMinor, taxMinor: 0, tipMinor: 0, discountMinor: 0,
-                            rawOCRLayout: nil, createdAt: now, updatedAt: now, category: category,
-                            desktopRevision: revision)
-        return Graph(receipt: saved, item: item, shares: expected, names: names)
+    static func sameDay(_ a: Date, _ b: Date) -> Bool {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        return utc.isDate(a, inSameDayAs: b)
+    }
+
+    func plan(_ entry: FishEntry, in book: LedgerSnapshot, detail: Data, now: Date = .now) throws -> FishIntent {
+        func fold(_ s: String) -> String {
+            s.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCompatibilityMapping.lowercased()
+        }
+        let owner = book.selfPerson.id
+        let old = FishGraph.read(targetId, in: book)
+        var next: FishGraph?
+        var paid: Settlement?
+        var duplicates: [UUID] = []
+        var used: Set<UUID> = [owner]
+        if var expected = before {
+            guard expected.receipt.id == targetId else { throw FishDraftIssue.invalid }
+            guard let original = old,
+                  let current = FishGraph.read(targetId, in: try LedgerBackup.fishSnapshot(book)),
+                  Self.sameDay(expected.receipt.date, current.receipt.date) else { throw FishDraftIssue.changed }
+            expected.receipt.date = current.receipt.date
+            guard expected == current else { throw FishDraftIssue.changed }
+            used.formUnion(current.members)
+            if let edit {
+                if edit.mode == "fields", let day = edit.day, let payer = edit.payerPersonId, edit.receipt == nil {
+                    var revised = original
+                    let date = try Self.day(day, zone: .current)
+                    if !Self.sameDay(date, original.receipt.date) { revised.receipt.date = date }
+                    revised.receipt.payerPersonId = payer
+                    revised.receipt.updatedAt = now
+                    next = revised
+                } else if edit.mode == "line", let line = edit.receipt, edit.day == nil, edit.payerPersonId == nil {
+                    next = try graph(line, replacing: original, revision: entry.revision, now: now)
+                } else { throw FishDraftIssue.invalid }
+            }
+        } else {
+            guard entry.id == targetId else { throw FishDraftIssue.invalid }
+            guard old == nil, !book.settlements.contains(where: { $0.id == targetId }),
+                  !(book.retiredFishIDs ?? []).contains(targetId) else { throw FishDraftIssue.changed }
+            if let after {
+                let added = try graph(after, replacing: nil, revision: entry.revision, now: now)
+                duplicates = book.receipts.filter {
+                    $0.currency == after.currency && $0.rawTotalMinor == after.totalMinor &&
+                    fold($0.merchantName) == fold(after.merchantName) && Self.sameDay($0.date, added.receipt.date)
+                }.map(\.id)
+                next = added
+            } else if let p = payment {
+                guard p.fromPersonId != p.toPersonId, p.fromPersonId == owner || p.toPersonId == owner,
+                      (1...LedgerBackup.maxFishInteger).contains(p.amountMinor) else { throw FishDraftIssue.invalid }
+                used.formUnion([p.fromPersonId, p.toPersonId])
+                let date = try Self.day(p.day, zone: .current)
+                paid = Settlement(id: targetId, fromPersonId: p.fromPersonId, toPersonId: p.toPersonId,
+                    currency: p.currency, amountMinor: p.amountMinor, date: date, note: nil, createdAt: now)
+                duplicates = book.settlements.filter {
+                    $0.fromPersonId == p.fromPersonId && $0.toPersonId == p.toPersonId &&
+                    $0.amountMinor == p.amountMinor && $0.currency == p.currency && Self.sameDay($0.date, date)
+                }.map(\.id)
+            }
+            guard duplicates.sorted(by: { $0.uuidString < $1.uuidString }) == same else { throw FishDraftIssue.changed }
+        }
+        if let next { used.formUnion(next.members) }
+        let roster = [book.selfPerson] + book.people
+        let names = Dictionary(grouping: roster) { fold($0.isSelf ? "我" : $0.name) }
+        let expected = roster.filter { used.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
+        guard used.count == expected.count,
+              expected.map({ Member(id: $0.id, name: $0.name, isSelf: $0.isSelf) }) == people,
+              expected.allSatisfy({ names[fold($0.isSelf ? "我" : $0.name)]?.count == 1 && !fold($0.name).isEmpty })
+        else { throw FishDraftIssue.changed }
+        let label = (next ?? old)?.receipt
+        let name = label?.merchantName ?? expected.first(where: { !$0.isSelf })?.name ?? "还款"
+        guard let amount = label?.rawTotalMinor ?? paid?.amountMinor,
+              let currency = label?.currency ?? paid?.currency else { throw FishDraftIssue.invalid }
+        let summary = FishArrival(id: entry.id, kind: kind, name: name, amountMinor: amount,
+                                  currency: currency, receivedAt: now)
+        return FishIntent(id: entry.id, revision: entry.revision, detail: detail, before: old,
+                          after: next, settlement: paid, summary: summary)
     }
 }
 
-/// One owner for launch, durable edits, manual sync and decisions. A sheet
-/// never owns the sender. Only the pairing-specific queue survives relaunch.
 @MainActor
 final class FishManualSession: ObservableObject {
-    enum Phase: Equatable, Sendable { case unconfirmed, stored, needsReview, synced }
-    enum Decision: Equatable, Sendable { case saved, declined }
+    enum Phase: Equatable { case unconfirmed, stored, needsReview, synced }
+    enum Waiting: Equatable { case unpaired, weChat, resend, offline }
     enum Action: Sendable {
-        case startup, automatic, sync, refresh
-        case resume(UUID)
-        case save(UUID), decline(UUID)
+        case startup, automatic, resume
         case savePhoto(FishPhotoReview, receipt: Receipt, items: [ReceiptItem], shares: [ItemShare])
     }
 
-    struct Review: Identifiable, Sendable {
-        let id = UUID()
-        let order: Int
-    }
-
-    struct Offer: Identifiable, Sendable {
-        let id = UUID() // single-use UI token, independent of the durable ticket ID
-        let pairingID: String
-        let base: LedgerSnapshot
-        let draft: FishDraft
-        let graph: FishDraft.Graph
-        let skipped: Int
-    }
-
-    struct Adoption: Sendable {
-        let digest: String
-        let records: Int
-        let exportedAt: Date
-    }
-
-    private struct Entry: Decodable {
-        let id: UUID
-        let source: String
-        let state: String
-        let revision: Int
-        let created: Int
+    private struct DetailHeader: Decodable {
+        let kind: FishDraft.Kind
+        let targetId: UUID
     }
 
     private struct Inbox: Decodable {
-        // A malformed listing must not hide the next usable ticket.
         struct Row: Decodable {
-            let entry: Entry?
-            init(from decoder: Decoder) throws { entry = try? Entry(from: decoder) }
+            let entry: FishEntry?
+            init(from decoder: Decoder) throws { entry = try? FishEntry(from: decoder) }
         }
         let tickets: [Row]
+        let high: Int
+        let review: String
     }
 
-    @Published private(set) var offer: Offer?
-    @Published private(set) var review: Review?
-    @Published private(set) var stopped: FishLedgerQueue.Termination?
-    var canSync: Bool { paired && offer == nil && stopped == nil }
+    @Published private(set) var recent: [FishArrival] = []
+    @Published private(set) var lastAligned: Date?
+    @Published private(set) var waiting: Waiting? = .unpaired
     @Published private(set) var busy = false
     @Published private(set) var paired = false
     @Published private(set) var phase: Phase = .unconfirmed
     @Published private(set) var issue: FishDraftIssue?
     @Published private(set) var splitHint: String?
-    @Published private(set) var decision: Decision?
-    @Published private(set) var lastAdoption: Adoption?
-    @Published private(set) var checkedInbox = false
-
+    @Published private(set) var lastAdoption: FishLedgerQueue.Adoption?
     private let directory: URL?
     private let configured: @MainActor () -> (any FishLedgerTransport)?
     private weak var boundLedger: LedgerViewModel?
     private var pairingID: String?
-    private var paused = false
     private var dirty = false
-    private var launchPending = false
+    private var pendingPickup = false
     private(set) var automatic: Task<Void, Never>?
 
     init(directory: URL? = nil,
@@ -249,27 +339,53 @@ final class FishManualSession: ObservableObject {
             return
         }
         boundLedger = ledger
+        ledger.beforeFishImport = { [weak self] in
+            guard let self else { return false }
+            guard let client = self.configured() else { return true }
+            guard client.isCurrent() else { return false }
+            return (try? FishLedgerQueue(directory: self.directory, pairingID: client.pairingID).requestReview()) != nil
+        }
         ledger.onFishChange = { [weak self, weak ledger] in
-            guard let self, let ledger, self.boundLedger === ledger else { return }
+            guard let self, let ledger else { return }
             self.schedule(ledger)
         }
     }
 
-    // Record is the initial tab and receives the actual RootTabView ledger.
-    // Its callback stays attached through tab changes, edits and imports.
-    func start(_ ledger: LedgerViewModel, renewed: Bool = false) {
+    // Called synchronously before any scene or recurring job can write.
+    func prepare(_ ledger: LedgerViewModel) {
+        do {
+            try bind(ledger)
+            guard let client = configured(), client.isCurrent() else { return }
+            resetPairing(client.pairingID)
+            _ = try recover(ledger, client)
+        } catch { ledger.freezeFish() }
+    }
+
+    private func recover(_ ledger: LedgerViewModel, _ client: any FishLedgerTransport) throws -> FishLedgerQueue {
+        do {
+            let q = try FishLedgerQueue(directory: directory, pairingID: client.pairingID)
+            try ledger.reloadFishWrite()
+            try q.recover(ledger)
+            recent = q.recent
+            lastAdoption = q.lastAdoption
+            lastAligned = q.lastAligned
+            return q
+        } catch {
+            ledger.freezeFish()
+            throw error
+        }
+    }
+
+    func start(_ ledger: LedgerViewModel) {
         guard (try? bind(ledger)) != nil else { return }
         let client = configured()
         let current = client?.isCurrent() == true ? client?.pairingID : nil
-        guard renewed || current != pairingID || !paired else { return }
         if current != pairingID { resetPairing(current) }
         guard current != nil else { issue = .pairing; return }
-        launchPending = true
         schedule(ledger)
     }
 
-    // An unchanged credential has no pairedEpoch change. A paused queue still
-    // needs an actual health check, independent of any ledger transmission.
+    // A renewed health check can leave the credential and pairedEpoch unchanged.
     func runPairing(_ pairing: FishWeChatPairing) async {
         // Only the foreground loop's owner observes expiry, before its next wait.
         if !pairing.running, !Task.isCancelled {
@@ -283,7 +399,7 @@ final class FishManualSession: ObservableObject {
               pairingID == verified, let client = configured(),
               client.pairingID == verified, client.isCurrent() else { return }
         paired = true
-        if issue == .pairing { issue = nil }
+        if issue == .pairing { issue = nil; waiting = nil }
     }
 
     func needsPickup(_ photo: FishPhotoReview) -> Bool {
@@ -293,14 +409,10 @@ final class FishManualSession: ObservableObject {
     private func resetPairing(_ id: String?) {
         pairingID = id
         paired = id != nil
-        offer = nil
-        review = nil
-        stopped = nil
-        decision = nil
+        recent = []
         lastAdoption = nil
-        checkedInbox = false
-        paused = false
-        splitHint = nil
+        lastAligned = nil
+        waiting = id == nil ? .unpaired : nil
         issue = nil
         phase = .unconfirmed
     }
@@ -313,10 +425,8 @@ final class FishManualSession: ObservableObject {
             defer { self.automatic = nil }
             guard let ledger else { return }
             while self.dirty && !self.busy {
-                let launch = self.launchPending
-                self.launchPending = false
                 self.dirty = false
-                try? await self.run(launch ? .startup : .automatic, on: ledger)
+                try? await self.run(.automatic, on: ledger)
             }
         }
     }
@@ -352,124 +462,63 @@ final class FishManualSession: ObservableObject {
             busy = false
             if dirty { schedule(ledger) }
         }
-        let preview = offer
         guard let client = configured(), client.isCurrent() else {
             resetPairing(nil)
             issue = .pairing
-            phase = .needsReview
             throw FishDraftIssue.pairing
         }
         if pairingID != client.pairingID { resetPairing(client.pairingID) }
-        // A stale tap belongs to the old screen. Leave the current offer,
-        // pairing and queue alone, even when the two peers list the same ID.
-        switch action {
-        case .savePhoto(let photo, _, _, _):
-            guard !needsPickup(photo) else { throw FishDraftIssue.pairing }
-        case .save(let token), .decline(let token):
-            guard preview?.id == token else { throw FishDraftIssue.changed }
-            guard preview?.pairingID == client.pairingID else { throw FishDraftIssue.pairing }
-        default: break
-        }
-        offer = nil
-        checkedInbox = false
+        if case let .savePhoto(photo, _, _, _) = action, needsPickup(photo) { throw FishDraftIssue.pairing }
         splitHint = nil
         do {
-            let queue = try FishLedgerQueue(directory: directory, pairingID: client.pairingID)
-            let snapshot: LedgerSnapshot
-            do {
-                snapshot = try ledger.durableFishSnapshot()
-            } catch let gap as LedgerBackup.SplitGap {
-                switch action {
-                case .startup, .automatic, .sync, .refresh, .resume:
-                    splitHint = Self.describeSplit(gap, in: ledger.currentSnapshot)
-                case .save, .decline, .savePhoto: break
-                }
-                // Recovery has not run. A stopped head still wins, even on relaunch.
-                if let stop = queue.stopped {
-                    stopped = stop
-                    paused = true
-                    lastAdoption = nil
-                    review = nil
-                    throw stop.issue
-                }
-                if paused, let issue, issue == .confirmation || issue == .unreachable { throw issue }
-                throw FishDraftIssue.invalid
-            }
-            try queue.recover(snapshot)
-            if let stop = queue.stopped {
-                // Recheck the current book even on a confirmation tap. A later
-                // edit invalidates the token while the dialog is still open.
-                try queue.enqueue(snapshot, force: false)
-                try showReview(stop, queue: queue)
-                switch action {
-                case .automatic, .startup: return
-                case .resume(let token):
-                    guard let review, review.id == token else { throw FishDraftIssue.changed }
-                    try checkPairing(client)
-                    try queue.resume(reviewing: review.order)
-                    stopped = nil
-                    self.review = nil
-                default: throw stop.issue
-                }
-            } else {
-                stopped = nil
-                review = nil
-                switch action {
-                case .resume: throw FishDraftIssue.changed
-                case .automatic, .startup:
-                    // An unknown outcome or 202 keeps the original head.
-                    if paused {
-                        try queue.enqueue(snapshot, force: false)
-                        return
-                    }
-                default: break
-                }
-            }
+            let queue = try recover(ledger, client)
+            let snapshot = try ledger.durableFishSnapshot()
+            try checkPairing(client)
             issue = nil
-            decision = nil
-            phase = .unconfirmed
-            switch action {
-            case .save, .decline:
-                guard let preview else { throw FishDraftIssue.changed }
-                let save: Bool
-                if case .save = action { save = true } else { save = false }
-                try await decide(preview, save: save, ledger: ledger, queue: queue, client: client)
-            case .savePhoto(let photo, let receipt, let items, let shares):
+            waiting = nil
+            paired = true
+            if case let .savePhoto(photo, receipt, items, shares) = action {
                 try await decidePhoto(photo, receipt: receipt, items: items, shares: shares,
                                       snapshot: snapshot, ledger: ledger, queue: queue, client: client)
-                // The local save and its ordered packets are durable. Leave the
-                // network work to the same sender that survives leaving this view.
                 schedule(ledger)
-            case .sync, .startup, .automatic, .refresh, .resume:
-                switch action {
-                case .resume: break // The reviewed bytes are already at the head.
-                case .startup, .sync: try queue.enqueue(snapshot, force: true)
-                default: try queue.enqueue(snapshot, force: false)
-                }
-                try await drain(queue, ledger: ledger, expected: snapshot, client: client)
-                if case .refresh = action {
-                    let next = try await receive(snapshot, queue: queue, client: client)
-                    guard try ledger.durableFishSnapshot() == snapshot else { throw FishDraftIssue.changed }
-                    offer = next
-                    checkedInbox = true
-                    if next != nil { phase = .unconfirmed }
-                }
+                return
+            }
+            if case .resume = action {
+                guard queue.stopped != nil else { throw FishDraftIssue.changed }
+                try queue.requestReview(resume: true)
+            }
+            pendingPickup = false
+            try await cycle(queue, ledger: ledger, client: client)
+            try checkPairing(client)
+            try queue.checkDisk()
+            if queue.disputed { waiting = .weChat; throw FishDraftIssue.changed }
+            phase = pendingPickup || dirty || lastAdoption == nil ? .stored : .synced
+            if phase == .synced {
+                try queue.markAligned()
+                lastAligned = queue.lastAligned
             }
         } catch {
             let reason: FishDraftIssue
             switch error {
             case let value as FishDraftIssue: reason = value
-            case is LedgerBackup.SplitGap: reason = .invalid
+            case let gap as LedgerBackup.SplitGap:
+                splitHint = Self.describeSplit(gap, in: ledger.currentSnapshot)
+                reason = .invalid
             case FishReceiptError.unauthorized, FishReceiptError.invalidPairing: reason = .pairing
             case is DecodingError: reason = .invalidResponse
             case is URLError, is CancellationError, FishReceiptError.unavailable: reason = .unreachable
             default: reason = .notPersisted
             }
-            // start(_:renewed:) may already have bound the replacement while we awaited a reply.
             guard pairingID == client.pairingID else { throw reason }
             issue = reason
-            if reason == .pairing, !client.isCurrent() { paired = false }
-            phase = decision == .saved && reason == .unreachable ? .stored : .needsReview
+            switch reason {
+            case .older, .declined: waiting = .resend
+            case .confirmation: waiting = .weChat
+            case .pairing, .permission: paired = false; waiting = .unpaired
+            case .unreachable: waiting = .offline
+            default: break
+            }
+            phase = reason == .unreachable ? .unconfirmed : .needsReview
             throw reason
         }
     }
@@ -479,99 +528,122 @@ final class FishManualSession: ObservableObject {
         guard pairingID == client.pairingID, client.isCurrent() else { throw FishDraftIssue.pairing }
     }
 
-    private func request(_ path: String, body: Data? = nil, order: Int? = nil, drafts: Bool = true,
-                         client: any FishLedgerTransport) async throws -> Data {
+    private func request(_ path: String, packet: FishLedgerPacket? = nil, drafts: Bool = true,
+                         client: any FishLedgerTransport) async throws -> FishLedgerResponse {
         try checkPairing(client)
-        // A window probe has no credentials. Business authorization can be
-        // refused even after health accepted this pairing.
-        let response = try await client.ledgerRequest(path, body: body, order: order, drafts: drafts)
+        let response = try await client.ledgerRequest(path, body: packet?.body, order: packet?.order,
+            drafts: packet?.drafts ?? drafts, review: packet?.reviewID != nil)
         try checkPairing(client)
-        switch response.stage {
-        case .window:
-            throw FishDraftIssue.unreachable
-        case .health:
-            guard response.status == 401 else { throw FishDraftIssue.unreachable }
-            paired = false
-            throw FishDraftIssue.pairing
-        case .business: break
-        }
-        if response.status == 202 {
-            struct Hold: Decodable { let current: Bool; let reason: String }
-            guard path == "/v1/ledger", let hold = try? JSONDecoder().decode(Hold.self, from: response.data),
-                  !hold.current, hold.reason == "confirmation" else { throw FishDraftIssue.invalidResponse }
-        }
-        if let issue = FishDraftIssue.fromHTTP(response.status) { throw issue }
-        return response.data
+        guard response.stage != .window else { throw FishDraftIssue.unreachable }
+        if response.status == 401 { throw FishDraftIssue.pairing }
+        if response.status == 403 { throw FishDraftIssue.permission }
+        guard response.stage == .business, !(500...599).contains(response.status) else { throw FishDraftIssue.unreachable }
+        if response.status == 406 { throw FishDraftIssue.unsupported }
+        return response
     }
 
-    private func fetch(_ id: UUID, client: any FishLedgerTransport) async throws -> FishDraft {
-        let bytes = try await request("/v1/receipts/" + id.uuidString.lowercased(), client: client)
-        return try JSONDecoder().decode(FishDraft.self, from: bytes)
+    private func inbox(_ client: any FishLedgerTransport) async throws -> Inbox {
+        let reply = try await request("/v1/inbox", client: client)
+        guard reply.status == 200 else { throw FishDraftIssue.unsupported }
+        let list = try JSONDecoder().decode(Inbox.self, from: reply.data)
+        guard (0...LedgerBackup.maxFishInteger).contains(list.high),
+              ["none", "declined", "confirmation"].contains(list.review) else { throw FishDraftIssue.invalidResponse }
+        return list
     }
 
-    private func receive(_ snapshot: LedgerSnapshot, queue: FishLedgerQueue,
-                         client: any FishLedgerTransport) async throws -> Offer? {
-        let bytes = try await request("/v1/inbox", client: client)
-        let inbox = try JSONDecoder().decode(Inbox.self, from: bytes)
-        let entries = inbox.tickets.compactMap(\.entry)
-        let counts = Dictionary(grouping: entries, by: \.id)
-        var skipped = inbox.tickets.count - entries.count
-        for entry in entries where entry.source == "ledger" && entry.state == "ready" {
-            if queue.contains(entry.id) { continue }
-            guard counts[entry.id]?.count == 1,
-                  (1...LedgerBackup.maxFishInteger).contains(entry.revision),
-                  (0...LedgerBackup.maxFishInteger).contains(entry.created) else {
-                skipped += 1
-                continue
+    private func cycle(_ q: FishLedgerQueue, ledger: LedgerViewModel, client: any FishLedgerTransport) async throws {
+        // Drain a frozen or previously unconfirmed book before reading new work.
+        let originalOrder = q.order
+        if q.next != nil { try await drain(q, ledger, client) }
+        try checkPairing(client)
+        if q.order != originalOrder { return } // A collision already published a fresh book.
+        if let stop = q.stopped { throw stop == .older ? FishDraftIssue.older : FishDraftIssue.declined }
+        if q.needsLookup {
+            let list = try await inbox(client)
+            try checkPairing(client)
+            try q.reconcile(high: list.high, review: list.review)
+            if q.needsLookup { throw FishDraftIssue.confirmation }
+            if q.stopped != nil { throw FishDraftIssue.declined }
+        }
+        if q.needsBook || q.failure != nil {
+            try q.enqueue(ledger.durableFishSnapshot())
+            try await drain(q, ledger, client)
+            try checkPairing(client)
+            // First publication and restored books precede pickup in the next round.
+            return
+        }
+        let list = try await inbox(client)
+        try checkPairing(client)
+        try q.checkDisk()
+        if list.review == "confirmation" { throw FishDraftIssue.confirmation }
+        if list.review == "declined" {
+            try q.reconcile(high: list.high, review: list.review)
+            throw FishDraftIssue.declined
+        }
+        let rows = list.tickets.compactMap(\.entry)
+        let counts = Dictionary(grouping: rows, by: \.id)
+        var skipped = rows.count != list.tickets.count
+        for entry in rows where entry.source == "ledger" && entry.state == "ready" {
+            if q.contains(entry.id) { continue }
+            guard counts[entry.id]?.count == 1, (1...LedgerBackup.maxFishInteger).contains(entry.revision),
+                  (0...LedgerBackup.maxFishInteger).contains(entry.created) else { skipped = true; continue }
+            let reply = try await request("/v1/receipts/" + entry.id.uuidString.lowercased(), client: client)
+            try checkPairing(client)
+            try q.checkDisk()
+            if reply.status == 409 {
+                let status = try await inbox(client)
+                try checkPairing(client)
+                if status.review == "confirmation" { throw FishDraftIssue.confirmation }
+                if status.review == "declined" {
+                    try q.reconcile(high: status.high, review: status.review)
+                    throw FishDraftIssue.declined
+                }
+                skipped = true
+                break
             }
-            let draft: FishDraft
+            if reply.status == 404 { skipped = true; break }
+            guard reply.status == 200 else { throw FishDraftIssue.invalidResponse }
+            guard (try? JSONDecoder().decode(FishEntry.self, from: reply.data)) == entry,
+                  let header = try? JSONDecoder().decode(DetailHeader.self, from: reply.data) else { skipped = true; break }
+            if ledger.editingFish.allObjects.contains(where: { $0.id == header.targetId }) { skipped = true; continue }
+            let book = try ledger.durableFishSnapshot()
+            let plan: FishIntent
             do {
-                draft = try await fetch(entry.id, client: client)
-            } catch is DecodingError {
-                skipped += 1
+                let draft = try JSONDecoder().decode(FishDraft.self, from: reply.data)
+                plan = try draft.plan(entry, in: book, detail: reply.data)
+            } catch {
+                let result: FishResult = error as? FishDraftIssue == .changed ? .changed : .invalid
+                try q.record(entry.id, revision: entry.revision, result: result)
                 continue
             }
-            guard draft.id == entry.id, draft.revision == entry.revision, draft.created == entry.created,
-                  draft.source == entry.source, draft.state == entry.state,
-                  let graph = try? draft.graph(in: snapshot) else {
-                skipped += 1
-                continue
-            }
-            return Offer(pairingID: client.pairingID, base: snapshot, draft: draft, graph: graph, skipped: skipped)
+            try commit(plan, in: book, ledger: ledger, queue: q)
         }
-        if skipped > 0 { throw FishDraftIssue.noUsableEntry }
-        return nil
+        try q.enqueue(ledger.durableFishSnapshot())
+        try await drain(q, ledger, client)
+        pendingPickup = skipped
     }
 
-    private func decide(_ offer: Offer, save: Bool, ledger: LedgerViewModel, queue: FishLedgerQueue,
-                        client: any FishLedgerTransport) async throws {
-        let draft = offer.draft
-        guard !paused, queue.next == nil, !queue.contains(draft.id),
-              try await fetch(draft.id, client: client) == offer.draft,
-              try ledger.durableFishSnapshot() == offer.base else { throw FishDraftIssue.changed }
-        let graph = try draft.graph(in: offer.base)
-        guard graph.receipt.date == offer.graph.receipt.date else { throw FishDraftIssue.changed }
-
-        // No suspension between the final check, intent and verified local write.
-        try checkPairing(client)
-        let expected: LedgerSnapshot
-        if save {
-            expected = try commit(id: draft.id, revision: draft.revision, receipt: graph.receipt,
-                                  items: [graph.item], shares: graph.shares, ledger: ledger, queue: queue)
-        } else {
-            expected = offer.base
-            try queue.decline(id: draft.id, revision: draft.revision)
-            decision = .declined
+    private func commit(_ plan: FishIntent, in book: LedgerSnapshot, ledger: LedgerViewModel,
+                        queue: FishLedgerQueue) throws {
+        let candidate = try plan.candidate(in: book)
+        do {
+            try queue.begin(plan)
+            _ = try ledger.commitFish(candidate)
+            try queue.recover(ledger)
+            recent = queue.recent
+        } catch {
+            ledger.freezeFish()
+            throw error
         }
-        try await drain(queue, ledger: ledger, expected: expected, client: client)
     }
 
     private func decidePhoto(_ photo: FishPhotoReview, receipt: Receipt, items: [ReceiptItem], shares: [ItemShare],
                              snapshot: LedgerSnapshot, ledger: LedgerViewModel, queue: FishLedgerQueue,
                              client: any FishLedgerTransport) async throws {
         let ticket = photo.ticket
-        guard !queue.contains(ticket.id) else { throw FishDraftIssue.alreadyRecorded }
-        guard !paused, queue.next == nil else { throw FishDraftIssue.conflict }
+        guard !queue.contains(ticket.id), !(snapshot.retiredFishIDs ?? []).contains(ticket.id),
+              !snapshot.receipts.contains(where: { $0.id == ticket.id }) else { throw FishDraftIssue.alreadyRecorded }
+        guard queue.stopped == nil, queue.next == nil else { throw FishDraftIssue.conflict }
         guard ticket.isReadyPhoto, let original = ticket.receipt,
               receipt.id == ticket.id, receipt.desktopRevision == ticket.revision,
               receipt.source == .photo || receipt.source == .upload,
@@ -589,7 +661,9 @@ final class FishManualSession: ObservableObject {
         guard members.contains(receipt.payerPersonId), shares.allSatisfy({ members.contains($0.personId) }),
               Set(shares.map(\.receiptItemId)) == Set(items.map(\.id)) else { throw FishDraftIssue.invalid }
         let path = "/v1/receipts/" + ticket.id.uuidString.lowercased()
-        let bytes = try await request(path, drafts: false, client: client)
+        let reply = try await request(path, drafts: false, client: client)
+        guard reply.status == 200 else { throw FishDraftIssue.changed }
+        let bytes = reply.data
         guard try JSONDecoder().decode(FishTicket.self, from: bytes) == photo.ticket,
               try ledger.durableFishSnapshot() == snapshot else { throw FishDraftIssue.changed }
         // The matrix parsed the slip's date at midnight UTC. Use the same
@@ -597,114 +671,88 @@ final class FishManualSession: ObservableObject {
         var checked = receipt
         checked.date = try FishDraft.day(original.dateISO8601, zone: .current)
         try checkPairing(client)
-        _ = try commit(id: ticket.id, revision: ticket.revision, receipt: checked,
-                       items: items, shares: shares, ledger: ledger, queue: queue)
+        let graph = FishGraph(receipt: checked, receiptItems: items, itemShares: shares)
+        let plan = FishIntent(id: ticket.id, revision: ticket.revision, detail: nil, before: nil,
+                              after: graph, settlement: nil, summary: nil)
+        try commit(plan, in: snapshot, ledger: ledger, queue: queue)
     }
 
-    private func commit(id: UUID, revision: Int, receipt: Receipt, items: [ReceiptItem], shares: [ItemShare],
-                        ledger: LedgerViewModel, queue: FishLedgerQueue) throws -> LedgerSnapshot {
-        try queue.begin(id: id, revision: revision, receipt: receipt, items: items, shares: shares)
-        let stored = try ledger.commitFish(receipt: receipt, items: items, shares: shares)
-        decision = .saved
-        phase = .stored
-        try queue.recover(stored)
-        return stored
-    }
-
-    private func drain(_ queue: FishLedgerQueue, ledger: LedgerViewModel, expected: LedgerSnapshot,
-                       client: any FishLedgerTransport) async throws {
-        var confirmedSave = false
-        var current = expected
-        while let packet = queue.next {
-            if try queue.isRestored(packet) {
-                try queue.stop(packet, because: .restored)
-                try showReview(.restored, queue: queue)
-                throw FishDraftIssue.changed
-            }
-            // A cancellation, lost response, rejection or incomplete proof keeps
-            // this exact head in place, including its original order and timestamp.
-            paused = true
-            let bytes = try await request(packet.path, body: packet.body, order: packet.order,
-                                          drafts: packet.drafts, client: client)
-            let adopted: Adoption?
-            if packet.path == "/v1/ledger" {
-                adopted = try adoption(bytes, for: packet, queue: queue)
-            } else {
-                try checkReceipt(bytes, for: packet)
-                confirmedSave = confirmedSave || packet.path.hasSuffix("/ack")
-                adopted = nil
-            }
-            try checkPairing(client)
-            try queue.complete(packet)
-            if let adopted { lastAdoption = adopted }
-            // A local edit may have landed while awaiting the peer. Never send
-            // the next packet from an unreadable book or report a stale success.
-            current = try ledger.durableFishSnapshot()
-            if current != expected { dirty = true }
-        }
-        // next also returns nil on a stale/unreadable queue. recover checks
-        // the on-disk generation even when there is nothing to append.
-        try queue.recover(current)
+    private func drain(_ q: FishLedgerQueue, _ ledger: LedgerViewModel, _ client: any FishLedgerTransport,
+                       retry: Bool = true) async throws {
         try checkPairing(client)
-        paused = false
-        if dirty {
-            phase = decision == .declined ? .needsReview : .stored
-        } else if lastAdoption != nil {
-            phase = .synced
-        } else if confirmedSave {
-            // After a restart an ACK proves receipt, not current adoption.
-            phase = .stored
+        try q.checkDisk()
+        if let packet = q.next, packet.order != nil {
+            let response = try await request(packet.path, packet: packet, client: client)
+            try checkPairing(client)
+            try q.checkDisk()
+            _ = try ledger.durableFishSnapshot()
+            let code = response.status
+            if code == 409, !q.confirmation {
+                try q.reject(packet, code: code)
+                let list = try await inbox(client)
+                try checkPairing(client)
+                try q.reconcile(high: list.high, review: list.review)
+                if q.needsLookup { throw FishDraftIssue.confirmation }
+                if q.stopped != nil { throw FishDraftIssue.declined }
+                guard retry else { throw FishDraftIssue.invalidResponse }
+                try q.enqueue(ledger.durableFishSnapshot())
+                try await drain(q, ledger, client, retry: false)
+                return
+            }
+            if [400, 413, 415, 422].contains(code), !q.confirmation {
+                let message = try? JSONDecoder().decode([String: String].self, from: response.data)
+                if code == 400, message?["error"] == "传输不完整，请重传原包" { throw FishDraftIssue.unreachable }
+                try q.reject(packet, code: code)
+                throw FishDraftIssue.invalid
+            }
+            if code == 404 { throw FishDraftIssue.unsupported }
+            try accept(response, packet, q)
         }
+        while let packet = q.ack {
+            let response = try await request(packet.path, packet: packet, client: client)
+            try checkPairing(client)
+            _ = try ledger.durableFishSnapshot()
+            if [400, 404, 409, 413, 415, 422].contains(response.status) {
+                try q.complete(packet, dispute: response.status)
+                continue
+            }
+            struct Reply: Decodable { let id: UUID; let state: String; let result: FishResult? }
+            guard response.status == 200 else { throw FishDraftIssue.invalidResponse }
+            let echo = try JSONDecoder().decode(Reply.self, from: response.data)
+            let sent = try JSONDecoder().decode(FishAck.self, from: packet.body)
+            guard echo.id == packet.id, echo.state == (packet.drafts ? "acked" : "saved"),
+                  echo.result == sent.result else { throw FishDraftIssue.invalidResponse }
+            try q.complete(packet)
+        }
+        if q.confirmation { throw FishDraftIssue.confirmation }
+        if q.stopped != nil { throw FishDraftIssue.declined }
     }
 
-    private func showReview(_ stop: FishLedgerQueue.Termination, queue: FishLedgerQueue) throws {
-        stopped = stop
-        paused = true
-        lastAdoption = nil
-        phase = .needsReview
-        issue = stop.issue
-        if let order = try queue.reviewableOrder() {
-            if review?.order != order { review = Review(order: order) }
-        } else {
-            review = nil
-        }
-    }
-
-    private func adoption(_ bytes: Data, for packet: FishLedgerPacket, queue: FishLedgerQueue) throws -> Adoption {
+    private func accept(_ response: FishLedgerResponse, _ packet: FishLedgerPacket, _ q: FishLedgerQueue) throws {
         struct Reply: Decodable {
             let current: Bool
             let reason: String?
             let digest: String
             let records: Int
         }
-        let reply = try JSONDecoder().decode(Reply.self, from: bytes)
+        guard [200, 202].contains(response.status) else { throw FishDraftIssue.invalidResponse }
+        let reply = try JSONDecoder().decode(Reply.self, from: response.data)
         let book = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: packet.body)
         guard reply.digest.utf8.count == 64, reply.digest.utf8.allSatisfy({
             (48...57).contains($0) || (97...102).contains($0)
         }), reply.records == book.snapshot.receipts.count + book.snapshot.settlements.count else {
             throw FishDraftIssue.invalidResponse
         }
-        // request() returns data only on 200. Contradictory or incomplete
-        // evidence cannot authorize moving past an unconfirmed head.
-        if !reply.current, let reason = reply.reason,
-           let stop = FishLedgerQueue.Termination(rawValue: reason), stop != .restored {
-            try queue.stop(packet, because: stop)
-            try showReview(stop, queue: queue)
-            throw stop.issue
+        switch (response.status, reply.current, reply.reason) {
+        case (200, true, nil):
+            try q.received(packet, adoption: .init(digest: reply.digest, records: reply.records, exportedAt: book.exportedAt))
+            lastAdoption = q.lastAdoption
+        case (202, false, "confirmation"): try q.received(packet, adoption: nil)
+        case (200, false, "declined"): try q.received(packet, adoption: nil, declined: true)
+        case (200, false, "older"):
+            try q.reject(packet, code: 200, older: true)
+            throw FishDraftIssue.older
+        default: throw FishDraftIssue.invalidResponse
         }
-        guard reply.current, reply.reason == nil else { throw FishDraftIssue.invalidResponse }
-        // The digest describes the peer's normalized book, not the wire bytes.
-        return Adoption(digest: reply.digest, records: reply.records, exportedAt: book.exportedAt)
-    }
-
-    private func checkReceipt(_ bytes: Data, for packet: FishLedgerPacket) throws {
-        struct Reply: Decodable { let id: UUID; let state: String }
-        let parts = packet.path.split(separator: "/")
-        let reply = try JSONDecoder().decode(Reply.self, from: bytes)
-        guard parts.count == 4, parts[0] == "v1", parts[1] == "receipts",
-              let id = UUID(uuidString: String(parts[2])), reply.id == id,
-              (packet.path.hasSuffix("/ack") && reply.state == "saved") ||
-              (packet.path.hasSuffix("/decline") && reply.state == "declined")
-        else { throw FishDraftIssue.invalidResponse }
     }
 }

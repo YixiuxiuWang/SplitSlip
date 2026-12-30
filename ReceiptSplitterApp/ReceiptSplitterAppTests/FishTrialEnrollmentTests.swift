@@ -165,6 +165,23 @@ final class FishTrialEnrollmentTests: XCTestCase {
         XCTAssertEqual(peer.history.last?.url?.absoluteString, first + "/v1/pair/exchange")
     }
 
+    func testSessionSeesOnlyAuthenticatedPairingExpiry() async throws {
+        let credential = try FishPairing(first + "#" + pin + "." + EnrollmentPeer.token)
+        let peer = TrialWireStub(credential, [closed, response(401)])
+        let pairing = FishWeChatPairing(state: state(peer), nextRound: { _ in nil },
+                                        send: { try peer.reply(to: $0) })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = FishManualSession(directory: directory) { peer.current.map { peer.client($0) } }
+        let ledger = LedgerViewModel()
+        session.prepare(ledger)
+        XCTAssertTrue(session.paired)
+        await session.runPairing(pairing)
+        XCTAssertFalse(session.paired)
+        XCTAssertEqual(session.waiting, .unpaired)
+        XCTAssertEqual(session.issue, .pairing)
+    }
+
     func testNewForegroundWaitsForCancelledOwnerToCleanUp() async throws {
         let original = try FishPairing(first + "#" + pin + "." + EnrollmentPeer.token)
         let peer = TrialWireStub(original, [response(503), closed, ready])
@@ -257,9 +274,10 @@ final class FishTrialEnrollmentTests: XCTestCase {
         }
     }
 
-    func testPendingClaimWinsAcrossRoundsAndExpiresAtItsDeadline() async throws {
+    func testPendingClaimSurvivesFastPhoneClockAndReopen() async throws {
         let peer = TrialWireStub(nil, [open, registered, closed, waiting, closed, waiting,
-                                       open, response(200, #"{"expires":300}"#), closed, waiting])
+                                       closed, waiting])
+        now = Int64.max
         let pairing = flow(peer)
         let candidates = [first: pin, second: otherPin]
         _ = try await pairing.attempt(candidates)
@@ -273,12 +291,13 @@ final class FishTrialEnrollmentTests: XCTestCase {
         XCTAssertEqual(peer.history.filter { $0.url?.path == "/v1/pair/register" }.count, 1)
         XCTAssertEqual(peer.history.filter { $0.url?.path == "/v1/pair/exchange" }.count, 2)
         XCTAssertTrue(peer.history.allSatisfy { $0.url?.absoluteString.hasPrefix(claim.origin + "/") == true })
-        now = 200
+        now = Int64.max
         let next = candidates.filter { $0.key != claim.origin }
-        _ = try await pairing.attempt(next)
-        XCTAssertEqual(pending?.origin, next.keys.first)
-        XCTAssertEqual(peer.history.filter { $0.url?.path == "/v1/pair/register" }.count, 2)
-        XCTAssertEqual(pairing.shownCode, pending?.shownCode)
+        let reopened = flow(peer)
+        _ = try await reopened.attempt(next)
+        XCTAssertEqual(pending?.origin, claim.origin)
+        XCTAssertEqual(peer.history.filter { $0.url?.path == "/v1/pair/register" }.count, 1)
+        XCTAssertEqual(reopened.shownCode, claim.shownCode)
     }
 
     func testOnlyExplicitExchangeExpiryReleasesThePendingCode() async throws {

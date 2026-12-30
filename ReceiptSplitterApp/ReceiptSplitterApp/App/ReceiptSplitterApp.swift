@@ -42,18 +42,22 @@ struct BlankTrialHost: App {
 
 @MainActor
 struct ReceiptSplitterApp: App {
-    @StateObject private var fishSession = FishManualSession()
+    @StateObject private var fishSession: FishManualSession
+    private let ledger: LedgerViewModel
     private let modelContainer: ModelContainer
 
     init() {
-        self.modelContainer = Self.makeModelContainer()
+        let container = Self.makeModelContainer()
+        let session = FishManualSession()
+        modelContainer = container
+        ledger = LedgerViewModel(storage: SwiftDataLedgerStateStore(modelContext: container.mainContext))
+        _fishSession = StateObject(wrappedValue: session)
+        session.prepare(ledger)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(
-                ledgerStateStore: SwiftDataLedgerStateStore(modelContext: modelContainer.mainContext)
-            )
+            RootTabView(ledger: ledger)
             .environmentObject(fishSession)
         }
         .modelContainer(modelContainer)

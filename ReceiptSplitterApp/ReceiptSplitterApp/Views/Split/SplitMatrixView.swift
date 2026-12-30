@@ -2,6 +2,17 @@ import SwiftUI
 import UIKit
 import ReceiptSplitterCore
 
+private struct FishOriginalKey: EnvironmentKey {
+    static let defaultValue: FishGraph? = nil
+}
+
+extension EnvironmentValues {
+    var fishOriginal: FishGraph? {
+        get { self[FishOriginalKey.self] }
+        set { self[FishOriginalKey.self] = newValue }
+    }
+}
+
 /// Split editor. Interaction model:
 /// - Tap a cell to toggle one person for one item. The whole cell is the target,
 ///   金额那颗胶囊也算在内——点按只有"勾选/取消"一个意思，不会误开金额编辑。
@@ -19,6 +30,7 @@ struct SplitMatrixView: View {
     let ledgerViewModel: LedgerViewModel
     let onReceiptSaved: () -> Void
     @Environment(RecordViewModel.self) private var recording: RecordViewModel?
+    @Environment(\.fishOriginal) private var original
     @EnvironmentObject private var fishSession: FishManualSession
     @State private var savingPhoto = false
     @State private var photoError: String?
@@ -681,7 +693,7 @@ struct SplitMatrixView: View {
         if viewModel.isEditingExistingReceipt {
             var updatedReceipt = receipt
             updatedReceipt.updatedAt = .now
-            guard ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares) else {
+            guard let original, ledgerViewModel.updateReceipt(updatedReceipt, items: viewModel.items, shares: viewModel.shares, original: original) else {
                 photoError = memberIssue ?? "没能确认修改，请重新打开账本核对。"
                 return
             }

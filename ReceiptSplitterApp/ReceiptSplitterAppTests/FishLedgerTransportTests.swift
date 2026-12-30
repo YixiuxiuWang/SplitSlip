@@ -51,7 +51,7 @@ final class FishLedgerTransportTests: XCTestCase {
         FishLedgerResponse(status: status, data: Data(json.utf8))
     }
 
-    private var window: FishLedgerResponse { reply(#"{"legacy":false}"#) }
+    private var window: FishLedgerResponse { reply(#"{"open":false}"#) }
     private var health: FishLedgerResponse {
         reply(#"{"service":"splitslip","version":1,"capabilities":["ledger-order-v1","ledger-drafts-v1"]}"#)
     }
@@ -100,7 +100,7 @@ final class FishLedgerTransportTests: XCTestCase {
 
     func testRegistrationRequiresOpenWindowAndExchangeChecksAgain() async throws {
         let candidate = try pairing()
-        let open = reply(#"{"legacy":true}"#)
+        let open = reply(#"{"open":true}"#)
         let stub = TrialWireStub(nil, [window, open, reply(#"{"expires":123}"#), reply(#"{"legacy":true}"#)])
         let client = stub.client(candidate)
         let fields = ["tag": "314", "claim": String(repeating: "a", count: 64)]
@@ -182,20 +182,40 @@ final class FishLedgerTransportTests: XCTestCase {
         }
     }
 
-    func testDraftGETAndDeclineOptInOnlyOnBusinessRequest() async throws {
+    func testDraftGETAndAckOptInOnlyOnBusinessRequest() async throws {
         let active = try pairing()
         let stub = TrialWireStub(active, [window, health, reply(#"{"tickets":[]}"#),
-                                          window, health, reply(#"{"state":"declined"}"#)])
+                                          window, health, reply(#"{"state":"acked"}"#)])
         let client = stub.client(active)
         _ = try await client.ledgerRequest("/v1/inbox", body: nil, order: nil, drafts: true)
-        let body = Data(#"{"revision":2}"#.utf8)
-        _ = try await client.ledgerRequest("/v1/receipts/\(id.uuidString)/decline", body: body, order: nil, drafts: true)
-        let drafts = stub.history.filter { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == "1" }
+        let body = Data(#"{"revision":2,"ledgerOrder":3,"result":"applied"}"#.utf8)
+        _ = try await client.ledgerRequest("/v1/receipts/\(id.uuidString.lowercased())/ack", body: body, order: nil, drafts: true)
+        let drafts = stub.history.filter { $0.value(forHTTPHeaderField: "X-Ledger-Drafts") == "2" }
         XCTAssertEqual(drafts.map(\.httpMethod), ["GET", "POST"])
         XCTAssertNil(drafts.first?.httpBody)
         XCTAssertNil(drafts.first?.value(forHTTPHeaderField: "Content-Type"))
         XCTAssertEqual(drafts.last?.httpBody, body)
         XCTAssertNil(drafts.last?.value(forHTTPHeaderField: "X-Ledger-Order"))
+    }
+
+    func testReviewOnlyOnLedgerAndNoDeclineOrDraftHeaderOnLedger() async throws {
+        let active = try pairing()
+        let stub = TrialWireStub(active, [window, health, reply("{}")])
+        let client = stub.client(active)
+        let data = Data("{}".utf8)
+        _ = try await client.ledgerRequest("/v1/ledger", body: data, order: 8, drafts: false, review: true)
+        XCTAssertEqual(stub.history.compactMap { $0.value(forHTTPHeaderField: "X-Ledger-Review") }, ["1"])
+        XCTAssertNil(stub.history.last?.value(forHTTPHeaderField: "X-Ledger-Drafts"))
+        await reject { _ = try await client.ledgerRequest("/v1/ledger", body: data, order: 1, drafts: true) }
+        await reject { _ = try await client.ledgerRequest("/v1/inbox", body: nil, order: nil, drafts: true, review: true) }
+        for (path, body) in [("decline", #"{"revision":1}"#), ("ack", #"{"revision":1,"ledgerOrder":3}"#),
+                             ("ack", #"{"revision":1,"ledgerOrder":3,"result":"unknown"}"#)] {
+            await reject {
+                _ = try await client.ledgerRequest("/v1/receipts/\(id.uuidString)/\(path)",
+                    body: Data(body.utf8), order: nil, drafts: true)
+            }
+        }
+        XCTAssertEqual(stub.history.count, 3)
     }
 
     func testPairingChangeAtEachRoundTripRejectsOldResponse() async throws {
@@ -303,24 +323,19 @@ final class FishLedgerTransportTests: XCTestCase {
         XCTAssertFalse(approved.client(moved).isCurrent())
     }
 
-    func testHTTPFailuresKeepTheirStatusBodyAndDraftIssueAtEachStage() async throws {
+    func testHTTPFailuresKeepTheirStatusAndBodyAtEachStage() async throws {
         let active = try pairing()
         let paths = ["/v1/pair/window", "/health", "/v1/ledger"]
         let stages: [FishLedgerResponse.Stage] = [.window, .health, .business]
-        let cases: [(Int, FishDraftIssue)] = [
-            (401, .pairing), (403, .pairing), (404, .changed), (406, .unsupported),
-            (409, .changed), (422, .invalid), (503, .unreachable)
-        ]
-        for (status, issue) in cases {
+        for status in [400, 401, 403, 404, 406, 409, 413, 415, 422, 503] {
             let failure = reply(#"{"error":"synthetic"}"#, status: status)
             for stage in paths.indices {
                 let stub = TrialWireStub(active, Array([window, health].prefix(stage)) + [failure])
                 let client = stub.client(active)
-                let result = try await client.ledgerRequest("/v1/ledger", body: Data("{}".utf8), order: 1, drafts: true)
+                let result = try await client.ledgerRequest("/v1/ledger", body: Data("{}".utf8), order: 1, drafts: false)
                 XCTAssertEqual(result.status, status)
                 XCTAssertEqual(result.data, failure.data)
                 XCTAssertEqual(result.stage, stages[stage])
-                XCTAssertEqual(FishDraftIssue.fromHTTP(result.status), issue)
                 XCTAssertEqual(stub.history.compactMap { $0.url?.path }, Array(paths.prefix(stage + 1)))
                 XCTAssertNil(stub.history.first?.value(forHTTPHeaderField: "Authorization"))
                 for probe in stub.history.prefix(2) {
@@ -340,7 +355,7 @@ final class FishLedgerTransportTests: XCTestCase {
         for replies in [[hold], [window, hold]] {
             let stub = TrialWireStub(active, replies)
             await reject {
-                _ = try await stub.client(active).ledgerRequest("/v1/ledger", body: Data("{}".utf8), order: 1, drafts: true)
+                _ = try await stub.client(active).ledgerRequest("/v1/ledger", body: Data("{}".utf8), order: 1, drafts: false)
             }
             XCTAssertEqual(stub.history.count, replies.count)
             XCTAssertTrue(stub.history.allSatisfy { $0.httpBody == nil })

@@ -104,14 +104,14 @@ struct RecordView: View {
                     if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
                         discardDesktopButton
                     }
-                    Button("核对鱼的手记") { showFishDrafts = true }
+                    Button("跟鱼同步") { showFishDrafts = true }
                         .disabled(viewModel.isProcessing || (viewModel.parsedReceipt != nil && viewModel.desktopPhoto == nil))
                         .sheet(isPresented: $showFishDrafts) {
                             FishManualPreview(ledger: ledgerViewModel)
                                 .environmentObject(fishSession)
                         }
                     if fishSession.paired && fishSession.phase == .needsReview {
-                        Text("同步还需核对，请打开「核对鱼的手记」查看。").font(.footnote)
+                        Text("同步还需核对，请打开「跟鱼同步」查看。").font(.footnote)
                     }
                     if needsNewPickup {
                         Text("配对已变，请重新收取电脑小票。").font(.footnote)
@@ -174,10 +174,6 @@ struct RecordView: View {
                         onReceiptSaved: handleReceiptSaved
                     )
                 }
-            }
-            .onAppear { fishSession.start(ledgerViewModel) }
-            .onChange(of: pairingEpoch) { _, _ in
-                fishSession.start(ledgerViewModel, renewed: true)
             }
             .task(id: autoPickup ? pairingEpoch : -1) {
                 guard autoPickup, !showManualEntry, !showCamera, !showFishDrafts, !showReview,

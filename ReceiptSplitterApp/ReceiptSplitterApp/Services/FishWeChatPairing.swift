@@ -109,8 +109,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
         services.removeAll(); endpoints.removeAll()
     }
     private func pending() throws -> FishClaim? {
-        guard let saved = try state.loadPending(), saved.expires > state.now() else { return nil }
-        return saved
+        try state.loadPending()
     }
 
     private func anonymous(_ request: FishClaim) throws -> FishReceiptClient {
@@ -125,7 +124,7 @@ final class FishWeChatPairing: NSObject, ObservableObject, @preconcurrency NetSe
             var request = FishClaim.make(origin: origin, pin: pin)
             let fields = ["tag": String(request.code.prefix(3)), "claim": request.claim]
             guard let reply = try? await anonymous(request).pair("register", fields),
-                  let until = reply.expires, until > state.now() else { continue }
+                  let until = reply.expires, until > 0 else { continue }
             try Task.checkCancellation()
             guard try state.current() == nil, try pending() == nil else { return nil }
             request.expires = until
