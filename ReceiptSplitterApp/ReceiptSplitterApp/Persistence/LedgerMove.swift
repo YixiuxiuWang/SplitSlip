@@ -337,18 +337,24 @@ struct MovePlan: Sendable {
                 plan.deleted.append(receipt)
                 continue
             } else {
-                let sameDay = base.receipts.filter { utc.isDate($0.date, inSameDayAs: receipt.date) &&
-                    $0.currency == receipt.currency && $0.merchantName == receipt.merchantName }
+                let sameDay = base.receipts.filter { utc.isDate($0.date, inSameDayAs: receipt.date) }
                 if let bill = billID(original, in: old.recurringBills),
                    sameDay.contains(where: { billID($0, in: base.recurringBills) == bill }) {
                     plan.existing.append(receipt)
                     continue
                 }
-                if sameDay.contains(where: { $0.rawTotalMinor == receipt.rawTotalMinor }) {
+                if sameDay.contains(where: { $0.rawTotalMinor == receipt.rawTotalMinor &&
+                    $0.currency == receipt.currency && $0.merchantName == receipt.merchantName }) {
                     plan.possible.append(receipt)
                     if !include.contains(id) { continue }
                 }
                 plan.added.append(receipt)
+            }
+            if let bill = billID(original, in: old.recurringBills) {
+                // A filled occurrence consumes its pending placeholder on this device too.
+                book.pendingRecurringAmountEntries.removeAll {
+                    $0.billId == bill && utc.isDate($0.occurrence, inSameDayAs: receipt.date)
+                }
             }
             book.receipts.append(receipt)
             book.receiptItems.append(contentsOf: rows)
@@ -380,13 +386,13 @@ struct MovePlan: Sendable {
             book.pantryProfiles.append(profile)
             history.profileSources[profile.id.uuidString] = package.profileSources[profile.id.uuidString]
         }
-        let available = Set(book.receiptItems.map(\.id))
-        for record in old.pantryStockRecords where (available.contains(record.receiptItemId) || base.receipts.isEmpty)
+        let localItems = Set(base.receiptItems.map(\.id))
+        for record in old.pantryStockRecords where (imported.contains(record.receiptItemId) || !localItems.contains(record.receiptItemId))
             && !book.pantryStockRecords.contains(where: { $0.id == record.id || $0.receiptItemId == record.receiptItemId }) {
             book.pantryStockRecords.append(record)
         }
         var excluded = Set(base.excludedPantryReceiptItemIDs ?? [])
-        for id in old.excludedPantryReceiptItemIDs ?? [] where (imported.contains(id) || base.receipts.isEmpty) && excluded.insert(id).inserted {
+        for id in old.excludedPantryReceiptItemIDs ?? [] where (imported.contains(id) || !localItems.contains(id)) && excluded.insert(id).inserted {
             if book.excludedPantryReceiptItemIDs == nil { book.excludedPantryReceiptItemIDs = [] }
             book.excludedPantryReceiptItemIDs?.append(id)
         }
@@ -404,7 +410,15 @@ struct MovePlan: Sendable {
         if history.extras != previous { history.projectionID = UUID() }
         if history != MoveHistory() { book.moveHistory = history }
         if book != base { book.retiredFishIDs = base.retiredFishIDs ?? [] }
-        try LedgerBackup.validateMove(book)
+        do {
+            try LedgerBackup.validateMove(book)
+            // Prove that the combined blob can be opened by the strict primary store
+            // before replacing its previous value. This work stays off the UI thread.
+            guard try LedgerSnapshot.decodeStored(JSONEncoder().encode(book)) == book
+            else { throw LedgerBackupError.unrecognizedFormat }
+        } catch {
+            throw MoveProblem("合起来的账有重复编号或金额对不上，请核对后再搬。")
+        }
         let before = balances(old)
         let after = balances(book)
         for person in old.people {

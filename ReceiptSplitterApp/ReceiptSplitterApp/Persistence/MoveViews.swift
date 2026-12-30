@@ -61,7 +61,7 @@ struct MoveFlow: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             if let plan, !completed {
-                Button {
+                MoveCommitButton(plan: plan) {
                     do {
                         try ledger.commitMove(plan)
                         if let currency = UserDefaults.standard.string(forKey: MoveExtras.currencyKey).flatMap(Currency.init(rawValue:)),
@@ -69,13 +69,7 @@ struct MoveFlow: View {
                         completed = true
                         cleanup(close: false)
                     } catch { self.error = error.localizedDescription }
-                } label: {
-                    Text(plan.result == plan.base ? "已经搬过了，完成" : "搬进来").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero).disabled(working)
-                .padding(Space.lg)
-                .background(.regularMaterial)
+                }.disabled(working)
             }
         }
         .toolbar {
@@ -148,6 +142,21 @@ struct MoveFlow: View {
     }
 }
 
+struct MoveCommitButton: View {
+    let plan: MovePlan
+    let commit: () -> Void
+
+    var body: some View {
+        Button(action: commit) {
+            Text(plan.result == plan.base ? "已经搬过了，完成" : "搬进来").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent).controlSize(.large)
+        .tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+        .padding(Space.lg)
+        .background(.regularMaterial)
+    }
+}
+
 struct MoveInstructions: View {
     let choose: () -> Void
     var body: some View {
@@ -207,9 +216,11 @@ struct MovePreview: View {
             summary("两边不一样，保留本机的", plan.conflicts)
             summary("本机删过，不再搬", plan.deleted)
             summary("已有这些账", plan.existing)
-            Text("朋友之间的余额").font(.headline)
-            Text("正数是对方欠我，负数是我欠对方。已有的账也算在搬完的余额里。")
-                .font(.footnote).foregroundStyle(AppTheme.muted)
+            if !plan.comparisons.isEmpty {
+                Text("朋友之间的余额").font(.headline)
+                Text("正数是对方欠我，负数是我欠对方。已有的账也算在搬完的余额里。")
+                    .font(.footnote).foregroundStyle(AppTheme.muted)
+            }
             ForEach(plan.comparisons) { row in
                 VStack(alignment: .leading, spacing: Space.sm) {
                     Text(row.person.name + (row.match.map { " · 已有 \($0.name)" } ?? " · 新朋友")).font(.headline)

@@ -342,12 +342,21 @@ final class UISnapshotHarnessTests: XCTestCase {
                 }.appScreenBackground()
             ))
         }
+        func preview(_ name: String, _ plan: MovePlan) -> Screen {
+            Screen(name: "move-" + name, content: AnyView(
+                ScrollView {
+                    MovePreview(plan: plan, include: .constant([])).padding(Space.xl)
+                }
+                .appScreenBackground()
+                .safeAreaInset(edge: .bottom) { MoveCommitButton(plan: plan) {} }
+            ))
+        }
         return [
             screen("guide", MoveInstructions {}),
-            screen("first", MovePreview(plan: first, include: .constant([]))),
-            screen("again", MovePreview(plan: again, include: .constant([]))),
-            screen("possible", MovePreview(plan: possible, include: .constant([]))),
-            screen("different", MovePreview(plan: different, include: .constant([]))),
+            preview("first", first),
+            preview("again", again),
+            preview("possible", possible),
+            preview("different", different),
             screen("finished", MoveFinished(ledger: moved, plan: first) {}),
             screen("inbox", MoveInbox(ledger: moved))
         ]
