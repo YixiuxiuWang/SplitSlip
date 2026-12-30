@@ -200,7 +200,14 @@ final class UISnapshotHarnessTests: XCTestCase {
         style: UIUserInterfaceStyle,
         contentSize: UIContentSizeCategory
     ) -> (image: UIImage?, usedFallback: Bool) {
-        let host = UIHostingController(rootView: view.appRootEnvironment())
+        // Two objects that RootTabView hands down. Nothing is paired and no request leaves the harness.
+        let unpaired = FishWeChatPairing.State(current: { nil }, save: { _ in }, loadPending: { nil }, savePending: { _ in }, now: { 0 })
+        let root = view
+            .appRootEnvironment()
+            .environmentObject(FishManualSession(
+                directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), configured: { nil }))
+            .environmentObject(FishWeChatPairing(state: unpaired, send: { _ in throw URLError(.notConnectedToInternet) }))
+        let host = UIHostingController(rootView: root)
         // 必须挂到宿主 App 真实的 UIWindowScene 上：脱离 scene 的窗口
         // `drawHierarchy` 只会画出一片空白。
         let scene = UIApplication.shared.connectedScenes
