@@ -824,20 +824,21 @@ struct ReceiptDetailView: View {
     }
 
     private func amountRow(title: String, amountMinor: Int, currency: Currency, emphasized: Bool = false) -> some View {
-        HStack {
+        AdaptiveHStack(spacing: Space.sm, alignment: .center) {
             Text(title)
                 .font(emphasized ? .headline.weight(.bold) : .headline)
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(Money(minorUnits: amountMinor, currency: currency).displayString)
                 .font(.headline.weight(.semibold))
                 .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
         }
         .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func itemRow(_ item: ReceiptItem) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
+        AdaptiveHStack(spacing: Space.md) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 Text(UserDefaultsReceiptItemTranslationCache().translation(
                     forNormalizedName: ReceiptItemTranslationService.normalizedKey(item.name))?.name ?? item.name)
                     .font(.headline)
@@ -846,17 +847,18 @@ struct ReceiptDetailView: View {
                     Text(originalText)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(AppTheme.quiet)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(participantsText(for: item))
                     .font(.caption)
                     .foregroundStyle(AppTheme.muted)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(Money(minorUnits: item.amountMinor, currency: receipt?.currency ?? .usd).displayString)
                 .font(.headline.weight(.semibold))
                 .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
         }
         .appCard(cornerRadius: Radius.compact, padding: 16)
     }
