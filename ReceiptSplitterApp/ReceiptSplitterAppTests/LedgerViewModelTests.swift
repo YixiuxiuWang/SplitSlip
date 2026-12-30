@@ -826,6 +826,9 @@ final class LedgerViewModelTests: XCTestCase {
 private final class InMemoryLedgerStateStore: LedgerStateStoring {
     var savedSnapshot: LedgerSnapshot?
 
+    /// The store refuses to begin an empty book unless it knows that it is new.
+    func fishCanStartEmpty() -> Bool { savedSnapshot == nil }
+
     func loadSnapshot() -> LedgerSnapshot? {
         savedSnapshot
     }
