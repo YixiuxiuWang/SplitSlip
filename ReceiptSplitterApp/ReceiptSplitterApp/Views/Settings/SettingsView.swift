@@ -642,7 +642,8 @@ struct LedgerDataRow: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            Image(systemName: icon).foregroundStyle(AppTheme.primary)
+            Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                .foregroundStyle(AppTheme.primary)
                 .frame(width: 26).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(title).font(.headline).foregroundStyle(AppTheme.ink)

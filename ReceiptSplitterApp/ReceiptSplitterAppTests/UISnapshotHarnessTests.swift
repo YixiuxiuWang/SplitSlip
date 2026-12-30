@@ -484,7 +484,9 @@ final class UISnapshotHarnessTests: XCTestCase {
             page("history-split", HistoryDetailView(ledger: ledger, step: split)),
             page("history-migration", HistoryDetailView(ledger: ledger, step: batch), height: 1200),
             page("history-confirm", HistoryConfirmView(ledger: ledger, plan: preview, completed: {})),
-            page("history-empty", LedgerHistoryView(ledger: LedgerViewModel()))
+            page("history-empty", LedgerHistoryView(ledger: LedgerViewModel())),
+            page("receipt-history", ReceiptDetailView(receipt: g.receipt, viewModel: ledger), height: 1200),
+            page("receipt-timeline", LedgerHistoryView(ledger: ledger, receiptID: g.receipt.id))
         ]
     }
 
