@@ -288,7 +288,7 @@ final class RecordViewModelTests: XCTestCase {
         let hex = String(repeating: "a", count: 64)
         let fragment = "#" + hex + "." + hex
         XCTAssertEqual(try FishPairing("https://192.168.1.10:3093" + fragment).base.absoluteString, "https://192.168.1.10:3093")
-        for origin in ["https://192.168.1.10:3093", "https://192.168.1.10:39728",
+        for origin in ["https://192.168.1.10:3092", "https://192.168.1.10:39728",
                        "http://192.168.1.10:3093", "https://example.org:3093", "https://192.168.1.10:3093/path"] {
             XCTAssertThrowsError(try FishPairing(origin + fragment))
         }
