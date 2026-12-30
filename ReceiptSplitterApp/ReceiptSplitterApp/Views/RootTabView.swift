@@ -116,6 +116,7 @@ struct RootTabView: View {
                 ledgerViewModel.generateDueRecurringBills()
             } else {
                 ledgerViewModel.flushPendingSave()
+                if newPhase == .background { fishSession.received = 0 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

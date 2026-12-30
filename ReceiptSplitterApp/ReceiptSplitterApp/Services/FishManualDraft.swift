@@ -563,9 +563,11 @@ final class FishManualSession: ObservableObject {
         if response.status == 403 { throw FishDraftIssue.permission }
         guard response.stage == .business, !(500...599).contains(response.status) else { throw FishDraftIssue.unreachable }
         if response.status == 406 { throw FishDraftIssue.unsupported }
+        struct Refusal: Decodable { let error: String? }
         if packet != nil, response.status == 400,
-           let message = try? JSONDecoder().decode([String: String].self, from: response.data),
-           message["error"] == "传输不完整，请重传原包" { throw FishDraftIssue.unreachable }
+           (try? JSONDecoder().decode(Refusal.self, from: response.data))?.error == "传输不完整，请重传原包" {
+            throw FishDraftIssue.unreachable
+        }
         return response
     }
 

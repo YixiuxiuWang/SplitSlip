@@ -13,7 +13,8 @@ enum FishCopy {
     static func sync(_ waiting: FishManualSession.Waiting?, _ issue: FishDraftIssue?,
                      aligned: String? = nil, split: String? = nil, failure: Int? = nil, current: Bool = true) -> String {
         if issue == .busy { return "正在对账…" }
-        let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收" + (aligned.map { "\n上次对齐：" + $0 } ?? "")
+        let last = aligned.map { "\n上次对齐：" + $0 } ?? ""
+        let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收" + last
         switch waiting {
         case .unpaired: return issue == .permission ? "请在微信里让鱼检查这台手机的记账权限" : pair
         case .weChat: return issue == .changed ? "有笔账没对上，请在微信里找鱼核对" : "请在微信里回复鱼的核对消息"
@@ -30,8 +31,9 @@ enum FishCopy {
             case .notPersisted: return "请先核对账本，未入账的小票请重新拍照或发送"
             case nil:
                 guard let aligned else { return "还没对过账，连上电脑就会自己对" }
-                return current ? "都对齐了，" + aligned : retry
-            default: return retry
+                return current ? "都对齐了，" + aligned : "有新改动，一会儿会自己对齐" + last
+            case .unreachable: return retry
+            default: return "还没对齐，会自己再试" + last
             }
         }
     }

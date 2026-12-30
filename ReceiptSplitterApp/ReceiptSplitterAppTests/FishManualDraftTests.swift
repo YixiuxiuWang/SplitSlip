@@ -190,8 +190,8 @@ final class FishManualDraftTests: XCTestCase {
         let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收"
         XCTAssertEqual(FishCopy.sync(.offline, .unreachable), retry)
         XCTAssertEqual(FishCopy.sync(.offline, .unreachable, aligned: last), retry + "\n上次对齐：" + last)
-        XCTAssertEqual(FishCopy.sync(nil, nil, aligned: last, current: false), retry + "\n上次对齐：" + last)
-        XCTAssertEqual(FishCopy.sync(nil, .invalidResponse, aligned: last), retry + "\n上次对齐：" + last)
+        XCTAssertEqual(FishCopy.sync(nil, nil, aligned: last, current: false), "有新改动，一会儿会自己对齐\n上次对齐：" + last)
+        XCTAssertEqual(FishCopy.sync(nil, .invalidResponse, aligned: last), "还没对齐，会自己再试\n上次对齐：" + last)
         XCTAssertEqual(FishCopy.sync(nil, nil), "还没对过账，连上电脑就会自己对")
         XCTAssertEqual(FishCopy.sync(nil, .busy, aligned: last), "正在对账…")
         let waits: [FishManualSession.Waiting?] = [nil, .unpaired, .weChat, .resend, .offline]
