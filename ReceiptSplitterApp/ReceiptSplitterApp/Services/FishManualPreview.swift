@@ -26,7 +26,7 @@ enum FishCopy {
             case .invalid:
                 if let split { return split + "请到账本补齐分摊" }
                 if failure == 413 { return "账本太大，请先导出备份，再检查有没有重复的账" }
-                if failure == 415 { return "账本格式不支持，请更新 SplitSlip 鱼" }
+                if failure == 415 { return "账本格式不支持，请更新小鱼记账" }
                 return "请到账本核对金额和分摊，改好后会自动同步"
             case .notPersisted: return "请先核对账本，未入账的小票请重新拍照或发送"
             case nil:

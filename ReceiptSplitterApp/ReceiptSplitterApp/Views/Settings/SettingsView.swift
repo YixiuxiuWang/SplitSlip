@@ -28,7 +28,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // 英雄面板自带水平内缩，抵掉外层的 24pt。
                     HeroPanel {
-                        HeroPanelTitle(title: "SplitSlip 鱼", subtitle: "设置与成员管理")
+                        HeroPanelTitle(title: "小鱼记账", subtitle: "设置与成员管理")
                     }
                     .padding(.horizontal, -24)
                     .cardEntrance(0)

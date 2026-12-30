@@ -184,7 +184,7 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertEqual(FishCopy.sync(nil, .unsupported), "请在微信里让鱼检查记账功能")
         XCTAssertEqual(FishCopy.sync(nil, .invalid, split: "面没分完。"), "面没分完。请到账本补齐分摊")
         XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 413), "账本太大，请先导出备份，再检查有没有重复的账")
-        XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 415), "账本格式不支持，请更新 SplitSlip 鱼")
+        XCTAssertEqual(FishCopy.sync(nil, .invalid, failure: 415), "账本格式不支持，请更新小鱼记账")
         XCTAssertEqual(FishCopy.sync(nil, .invalid), "请到账本核对金额和分摊，改好后会自动同步")
         XCTAssertEqual(FishCopy.sync(nil, .notPersisted), "请先核对账本，未入账的小票请重新拍照或发送")
         let retry = "没连上电脑。手机和电脑在同一个 Wi-Fi 时会自己收"
