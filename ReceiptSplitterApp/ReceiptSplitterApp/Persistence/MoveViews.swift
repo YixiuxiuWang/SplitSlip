@@ -26,6 +26,7 @@ struct MoveFlow: View {
     let settings: SettingsViewModel
     var file: MoveFile?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.showLedgerAfterMove) private var showLedger
     @State private var source: MoveFile?
     @State private var bytes: Data?
     @State private var package: MovePackage?
@@ -42,7 +43,10 @@ struct MoveFlow: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xl) {
                 if let plan, completed {
-                    MoveFinished(ledger: ledger, plan: plan) {
+                    MoveFinished(ledger: ledger, plan: plan, open: {
+                        dismiss()
+                        showLedger()
+                    }) {
                         guard let committedStep else { error = HistoryProblem.damaged.rawValue; return }
                         do { undoPlan = try ledger.historyPlan(committedStep, wholeBook: false) }
                         catch { self.error = error.localizedDescription }
@@ -77,6 +81,7 @@ struct MoveFlow: View {
                 }.disabled(working)
             }
         }
+        .glassTabBarClearance(file == nil)
         .toolbar {
             if file != nil {
                 ToolbarItem(placement: .cancellationAction) {
@@ -156,9 +161,9 @@ struct MoveCommitButton: View {
             Text(plan.result == plan.base ? "已经搬过了，完成" : "搬进来").frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent).controlSize(.large)
-        .tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+        .tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent)
         .padding(Space.lg)
-        .background(.regularMaterial)
+        .background(AppTheme.background.ignoresSafeArea(edges: .bottom))
     }
 }
 
@@ -166,13 +171,14 @@ struct MoveInstructions: View {
     let choose: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxl) {
-            Label("把旧账带到小鱼", systemImage: "shippingbox.fill").font(.title2.bold())
+            FishFigure(pose: .box, width: 120).frame(maxWidth: .infinity)
+            Text("把旧账带到小鱼").font(.title.bold())
             step("1. 打开旧 App 的设置", "点「导出账本」。", "square.and.arrow.up")
             step("2. 在分享里选小鱼记账", "也可以先存到「文件」，再用下面的按钮打开。", "folder")
             step("3. 核对后再搬", "同名的朋友会合在一起，可能重复的账由你选。", "person.2")
             Button(action: choose) { Label("选文件", systemImage: "doc").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+                .tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent)
         }
         .appCard(padding: Space.xl)
     }
@@ -202,15 +208,19 @@ struct MovePreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
             VStack(alignment: .leading, spacing: Space.sm) {
-                Text(plan.count == 0 ? "没有新账要搬" : "要搬 \(plan.count) 笔").font(.title.bold())
+                Text(plan.count == 0 ? "没有新账要搬" : "要搬 \(plan.count) 笔").font(.largeTitle.bold())
                 let dates = (plan.added + plan.updated).map(\.date)
                 if let first = dates.min(), let last = dates.max() {
                     Text("\(moveDate(first)) 至 \(moveDate(last))").font(.subheadline)
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            balances
+            if !plan.updated.isEmpty || !plan.existing.isEmpty || !plan.possible.isEmpty || !plan.conflicts.isEmpty || !plan.deleted.isEmpty {
                 Text("新增 \(plan.added.count) 笔 · 更新 \(plan.updated.count) 笔 · 已有 \(plan.existing.count) 笔")
                     .font(.footnote).foregroundStyle(AppTheme.muted)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).appCard(padding: Space.lg)
             if !plan.possible.isEmpty {
                 Text("可能重复，勾选才搬").font(.headline)
                 ForEach(plan.possible) { receipt in
@@ -222,49 +232,113 @@ struct MovePreview: View {
             summary("两边不一样，保留本机的", plan.conflicts)
             summary("本机删过，不再搬", plan.deleted)
             summary("已有这些账", plan.existing)
-            if !plan.comparisons.isEmpty {
-                Text("朋友之间的余额").font(.headline)
-                Text("正数是对方欠我，负数是我欠对方。已有的账也算在搬完的余额里。")
-                    .font(.footnote).foregroundStyle(AppTheme.muted)
-            }
-            ForEach(plan.comparisons) { row in
-                VStack(alignment: .leading, spacing: Space.sm) {
-                    Text(row.person.name + (row.match.map { " · 已有 \($0.name)" } ?? " · 新朋友")).font(.headline)
-                    if typeSize.isAccessibilitySize {
-                        ForEach(Currency.allCases, id: \.rawValue) { c in
-                            let before = row.before.amount(for: c)
-                            let after = row.after.amount(for: c)
-                            VStack(alignment: .leading, spacing: Space.xs) {
-                                Text("\(c.rawValue) · 旧 App")
-                                Text(Money(minorUnits: before, currency: c).displayString)
-                                Text("搬完后")
-                                Text(Money(minorUnits: after, currency: c).displayString)
+            if plan.comparisons.isEmpty { notices }
+        }
+    }
+
+    private var notices: some View {
+        ForEach(Array(plan.notices.enumerated()), id: \.offset) { _, notice in
+            Label(notice, systemImage: "info.circle")
+                .font(.subheadline).foregroundStyle(AppTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var balances: some View {
+        let different = plan.comparisons.filter { $0.before != $0.after }
+        let matched = plan.comparisons.filter { $0.before == $0.after }
+        let nonzero = matched.filter { $0.after != .zero }
+        let zero = matched.filter { $0.after == .zero }
+        if !plan.comparisons.isEmpty {
+            VStack(alignment: .leading, spacing: Space.md) {
+                if different.isEmpty {
+                    Label("\(matched.count) 位朋友的余额都和旧 App 一样", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(AppTheme.primary).font(.headline)
+                    notices
+                } else {
+                    Label("\(different.count) 位朋友的余额和旧 App 不一样", systemImage: "exclamationmark.circle.fill")
+                        .foregroundStyle(AppTheme.negative).font(.headline)
+                    notices
+                    ForEach(different) { row in
+                        VStack(alignment: .leading, spacing: Space.sm) {
+                            name(row)
+                            ForEach(Currency.allCases, id: \.rawValue) { currency in
+                                let before = row.before.amount(for: currency)
+                                let after = row.after.amount(for: currency)
+                                if before != after {
+                                    AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+                                        VStack(alignment: .leading) {
+                                            Text("旧 App · \(currency.rawValue)").font(.caption)
+                                            amount(before, currency)
+                                        }
+                                        Image(systemName: typeSize.isAccessibilitySize ? "arrow.down" : "arrow.right")
+                                            .accessibilityLabel("改为")
+                                        VStack(alignment: .leading) {
+                                            Text("搬完后").font(.caption)
+                                            amount(after, currency).bold()
+                                        }
+                                    }
+                                    .foregroundStyle(AppTheme.negative)
+                                } else if after != 0 {
+                                    amount(after, currency)
+                                }
                             }
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(before == after ? AppTheme.ink : AppTheme.negative)
+                            Divider()
                         }
-                    } else {
-                        Grid(alignment: .trailing, horizontalSpacing: Space.md, verticalSpacing: Space.xs) {
-                            GridRow { Text("币种"); Text("旧 App"); Text("搬完后") }.foregroundStyle(AppTheme.muted)
-                            ForEach(Currency.allCases, id: \.rawValue) { c in
-                                let differs = row.before.amount(for: c) != row.after.amount(for: c)
-                                GridRow {
-                                    Text(c.rawValue)
-                                    Text(Money(minorUnits: row.before.amount(for: c), currency: c).displayString)
-                                    Text(Money(minorUnits: row.after.amount(for: c), currency: c).displayString)
-                                }.foregroundStyle(differs ? AppTheme.negative : AppTheme.ink)
+                    }
+                    if !matched.isEmpty {
+                        Text("\(matched.count) 位朋友的余额和旧 App 一样").font(.headline)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    Grid(alignment: .trailing, horizontalSpacing: Space.md, verticalSpacing: Space.md) {
+                        ForEach(nonzero) { row in
+                            GridRow {
+                                name(row).frame(maxWidth: .infinity, alignment: .leading)
+                                ForEach(Currency.allCases, id: \.rawValue) { currency in
+                                    let value = row.after.amount(for: currency)
+                                    if value != 0 { amount(value, currency).fixedSize() }
+                                    else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+                                }
                             }
-                        }.font(.subheadline.monospacedDigit())
+                            .accessibilityElement(children: .combine)
+                        }
                     }
-                    if row.before != row.after {
-                        Label("余额不一样", systemImage: "exclamationmark.triangle").foregroundStyle(AppTheme.negative)
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        ForEach(nonzero) { row in
+                            name(row)
+                            ForEach(Currency.allCases, id: \.rawValue) { currency in
+                                let value = row.after.amount(for: currency)
+                                if value != 0 { amount(value, currency) }
+                            }
+                        }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).appCard(padding: Space.lg)
-            }
-            ForEach(Array(plan.notices.enumerated()), id: \.offset) { _, notice in
-                Text(notice).font(.footnote).foregroundStyle(AppTheme.muted)
+                }
+                if !zero.isEmpty {
+                    DisclosureGroup(nonzero.isEmpty && different.isEmpty ? "\(zero.count) 位余额都是 0" : "另外 \(zero.count) 位都是 0") {
+                        ForEach(zero) { row in name(row).frame(maxWidth: .infinity, alignment: .leading) }
+                    }.font(.subheadline)
+                }
+                if !nonzero.isEmpty || !different.isEmpty {
+                    Text("正数是对方欠我，负数是我欠对方。" + (plan.base.people.isEmpty ? "" : "搬完后的余额包含本机已有的账。"))
+                        .font(.footnote).foregroundStyle(AppTheme.muted)
+                }
             }
         }
+    }
+
+    private func name(_ row: MovePlan.Comparison) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(row.person.name).font(.body.weight(.medium))
+            if !plan.base.people.isEmpty {
+                Text(row.match.map { "已有 \($0.name)" } ?? "新朋友").font(.caption).foregroundStyle(AppTheme.muted)
+            }
+        }
+    }
+
+    private func amount(_ minor: Int, _ currency: Currency) -> some View {
+        Text(Money(minorUnits: minor, currency: currency).displayString)
+            .font(.subheadline.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
     }
 
     private func label(_ receipt: Receipt) -> String {
@@ -283,16 +357,22 @@ struct MovePreview: View {
 struct MoveFinished: View {
     let ledger: LedgerViewModel
     let plan: MovePlan
+    var open: () -> Void = {}
     let undo: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
-            Label("搬好了 \(plan.count) 笔", systemImage: "checkmark.circle.fill")
-                .font(.title.bold()).foregroundStyle(AppTheme.primary)
-            if plan.base != plan.result {
-                Button("撤掉这次搬家", role: .destructive, action: undo).foregroundStyle(AppTheme.negative)
-            }
+            FishFigure(pose: .done, width: 120).frame(maxWidth: .infinity)
+            Text(plan.base == plan.result ? "已经搬过了" : "搬好了 \(plan.count) 笔")
+                .font(.title.bold()).frame(maxWidth: .infinity)
+            Button(action: open) { Text("看账本").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent)
             MoveInbox(ledger: ledger)
+            if plan.base != plan.result {
+                Button("撤掉这次搬家", action: undo)
+                    .foregroundStyle(AppTheme.negative).frame(maxWidth: .infinity, minHeight: 44)
+            }
         }
     }
 }
@@ -328,7 +408,7 @@ struct MoveInbox: View {
                                 : AnyLayout(HStackLayout(spacing: Space.lg))
                             actions {
                                 Button(image == nil ? "手动记" : "现在记") { selected = photo }.buttonStyle(.borderedProminent)
-                                    .tint(AppTheme.heroTop).foregroundStyle(AppTheme.onHero)
+                                    .tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent)
                                 Button("不用记了") { discard = photo }.foregroundStyle(AppTheme.muted)
                             }
                         }

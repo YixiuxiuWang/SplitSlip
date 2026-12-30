@@ -204,6 +204,8 @@ final class UISnapshotHarnessTests: XCTestCase {
         // Two objects that RootTabView hands down. Nothing is paired and no request leaves the harness.
         let unpaired = FishWeChatPairing.State(current: { nil }, save: { _ in }, loadPending: { nil }, savePending: { _ in }, now: { 0 })
         let root = view
+            // Match the scene's explicit content scheme, independent of the status bar.
+            .environment(\.colorScheme, style == .dark ? .dark : .light)
             .appRootEnvironment()
             .environmentObject(FishManualSession(
                 directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), configured: { nil }))
@@ -355,6 +357,13 @@ final class UISnapshotHarnessTests: XCTestCase {
         let old = MoveFixture.book(full: false)
         let package = MovePackage(old: old, photos: MoveFixture.photos())
         let first = try! MovePlan.make(package, into: empty)
+        var larger = empty
+        larger.people = ["小林", "阿泽", "小雨", "云帆"].map { MoveFixture.person($0) }
+        for index in 0..<106 { MoveFixture.add(index, to: &larger) }
+        larger.people += ["河畔", "晴空", "松子", "飞鱼", "小水", "云朵"].map { MoveFixture.person($0) }
+        let largerPlan = try! MovePlan.make(MovePackage(old: larger, photos: MoveFixture.photos()), into: empty)
+        var warnings = largerPlan
+        warnings.notices = ["有两位朋友同名，已分开保留。", "每月账单的时区有变化。", "河畔果园有一笔小票还没分完。"]
         let again = try! MovePlan.make(package, into: first.result)
         var nearby = empty
         MoveFixture.add(0, to: &nearby, delta: 2)
@@ -386,6 +395,8 @@ final class UISnapshotHarnessTests: XCTestCase {
         return [
             screen("guide", MoveInstructions {}),
             preview("first", first),
+            preview("large", largerPlan),
+            preview("notices", warnings),
             preview("again", again),
             preview("possible", possible),
             preview("different", different),
@@ -396,7 +407,7 @@ final class UISnapshotHarnessTests: XCTestCase {
 
     func testMoveScreens() {
         let screens = Self.moveScreens()
-        XCTAssertEqual(Set(screens.map(\.name)), Set("move-guide,move-first,move-again,move-possible,move-different,move-finished,move-inbox".components(separatedBy: ",")))
+        XCTAssertEqual(Set(screens.map(\.name)), Set("move-guide,move-first,move-large,move-notices,move-again,move-possible,move-different,move-finished,move-inbox".components(separatedBy: ",")))
         for screen in screens {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 autoreleasepool {

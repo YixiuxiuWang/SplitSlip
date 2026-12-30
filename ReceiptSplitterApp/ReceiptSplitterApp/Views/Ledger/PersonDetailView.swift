@@ -33,13 +33,14 @@ struct PersonDetailView: View {
                 Button {
                     exportPerson()
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
+                    Image(systemName: "square.and.arrow.up").foregroundStyle(AppTheme.onHero)
                 }
                 .accessibilityLabel("导出该成员账单")
 
                 Button("结清") {
                     startSettlement()
                 }
+                .foregroundStyle(AppTheme.onHero)
                 .disabled(usdMinor == 0 && rmbMinor == 0)
             }
         }

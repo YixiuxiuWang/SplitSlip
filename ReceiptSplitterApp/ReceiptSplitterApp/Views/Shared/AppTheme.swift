@@ -357,6 +357,17 @@ struct AppCardModifier: ViewModifier {
     }
 }
 
+private struct OceanStatusBar: ViewModifier {
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .preferredColorScheme(visible ? .dark : nil)
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+    }
+}
+
 struct AppScreenBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -386,8 +397,8 @@ extension View {
     /// The TabView's `safeAreaInset` only reaches the four tab roots — SwiftUI
     /// drops the extra safe area inside navigation destinations — so every
     /// pushed scroll screen needs to claim the clearance itself.
-    func glassTabBarClearance() -> some View {
-        safeAreaPadding(.bottom, 84)
+    func glassTabBarClearance(_ needed: Bool = true) -> some View {
+        safeAreaPadding(.bottom, needed ? 84 : 0)
     }
 
     /// RootTabView 给整棵子树的环境，只含环境不含布局。
@@ -413,7 +424,7 @@ extension View {
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
-            .preferredColorScheme(.dark)
+            .modifier(OceanStatusBar())
     }
 }
 

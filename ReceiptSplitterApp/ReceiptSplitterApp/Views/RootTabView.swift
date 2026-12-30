@@ -3,6 +3,17 @@ import ReceiptSplitterCore
 import SwiftUI
 import UIKit
 
+private struct ShowLedgerAfterMove: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var showLedgerAfterMove: @MainActor @Sendable () -> Void {
+        get { self[ShowLedgerAfterMove.self] }
+        set { self[ShowLedgerAfterMove.self] = newValue }
+    }
+}
+
 private enum RootTab: Hashable {
     case record
     case ledger
@@ -39,6 +50,7 @@ struct RootTabView: View {
             .sheet(item: $moveFile) { file in
                 NavigationStack { MoveFlow(ledger: ledgerViewModel, settings: settingsViewModel, file: file) }
             }
+            .environment(\.showLedgerAfterMove, { selectedTab = .ledger })
             .task(id: scenePhase) {
                 guard scenePhase == .active, ledgerViewModel.readOnlyReason == nil, moveFile == nil else { return }
                 let drop = MoveFile.drop

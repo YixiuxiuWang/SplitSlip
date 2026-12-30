@@ -91,9 +91,7 @@ extension HistoryStep {
 
     // 读取写入时的说明，避免把后来的店名或金额带进旧记录，也不用逐行重建账本。
     var lines: (heading: String, action: String?) {
-        if origin == .rollback, let split = title.firstIndex(of: "：") {
-            return (String(title[..<split]), String(title[title.index(after: split)...]))
-        }
+        if origin == .rollback { return (title, nil) }
         if receipts.count == 1 {
             for verb in ["记了 ", "删了 "] where title.hasPrefix(verb) {
                 if let boundary = title.lastIndex(of: " "), boundary > title.index(title.startIndex, offsetBy: verb.count) {
@@ -166,7 +164,7 @@ private struct TimelineEntry: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, size.isAccessibilitySize ? 0 : Space.lg)
             .padding(.bottom, Space.lg)
-            .overlay(alignment: .bottom) { if !last { Divider() } }
+            .overlay(alignment: .bottom) { if !last { AppTheme.lineSoft.frame(height: 1) } }
             if !size.isAccessibilitySize {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.muted)
                     .padding(.top, Space.xl).accessibilityHidden(true)
@@ -180,7 +178,7 @@ private struct TimelineEntry: View {
         ZStack {
             AppTheme.background
             if current {
-                Image(systemName: "fish.fill").font(.body).foregroundStyle(AppTheme.primary)
+                Image(systemName: "fish.fill").font(.system(size: 18)).foregroundStyle(AppTheme.primary)
             } else {
                 Circle().stroke(AppTheme.muted, lineWidth: 2).frame(width: 8, height: 8)
             }
@@ -263,6 +261,7 @@ struct LedgerHistoryView: View {
                         Toggle("也看冰箱和商品档案", isOn: $pantry)
                     } label: {
                         Image(systemName: pantry ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(AppTheme.onHero)
                             .accessibilityLabel("筛选记录")
                     }
                 }
@@ -288,10 +287,10 @@ struct HistoryDetailView: View {
                         Text("当时有 \(change.after.receipts.count) 笔账，\(change.after.people.count) 位其他成员。")
                     } else {
                         if step.origin == .migration {
-                        let added = Set(change.after.receipts.map(\.id)).subtracting(change.before.receipts.map(\.id))
-                        Text("撤掉这一步会拿走 \(added.count) 笔账。").foregroundStyle(AppTheme.negative)
-                    }
-                    HistoryChanges(change: change)
+                            let added = Set(change.after.receipts.map(\.id)).subtracting(change.before.receipts.map(\.id))
+                            Text("撤掉这一步会拿走当时新增的 \(added.count) 笔账。").foregroundStyle(AppTheme.negative)
+                        }
+                        HistoryChanges(change: change)
                     }
                     if ledger.readOnlyReason != nil {
                         Label("现在只能查看，不能回退。", systemImage: "lock")

@@ -657,7 +657,7 @@ struct LedgerDataRow: View {
         }
         .padding(.vertical, Space.md)
         .frame(minHeight: 48)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { AppTheme.lineSoft.frame(height: 1).allowsHitTesting(false) }
         .contentShape(Rectangle())
     }
 }

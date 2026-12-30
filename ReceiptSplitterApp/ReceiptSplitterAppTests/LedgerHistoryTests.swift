@@ -227,6 +227,36 @@ final class LedgerHistoryTests: XCTestCase {
         XCTAssertEqual(try ledger.history.comparison(XCTUnwrap(ledger.history.steps.last)).after, ledger.currentSnapshot)
     }
 
+    func testTimelineDayLabelsAtNewYear() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 1)))
+        func label(_ offset: Int) throws -> String {
+            let date = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: now))
+            return HistoryStep.day(date, now: now, calendar: calendar)
+        }
+        XCTAssertEqual(try label(0), "今天")
+        XCTAssertEqual(try label(-1), "昨天")
+        XCTAssertEqual(try label(-2), "2025年12月30日")
+        XCTAssertEqual(try label(4), "1月5日")
+    }
+
+    func testTimelinePreservesHistoricalShopNameAndAction() throws {
+        let ledger = LedgerViewModel(storage: HistoryTestStore())
+        _ = ledger.addPerson(name: "小林")
+        let graph = HistorySamples.graph(ledger.currentSnapshot, name: "小林：面馆 2", amount: 1500)
+        ledger.recordReceipt(graph.receipt, items: graph.receiptItems, shares: graph.itemShares)
+        let created = try XCTUnwrap(ledger.history.steps.last)
+        XCTAssertEqual(created.lines.heading, "小林：面馆 2")
+        XCTAssertEqual(created.lines.action, "记了 $15.00")
+        var next = graph.receipt
+        next.merchantName = "新名字"
+        XCTAssertTrue(ledger.updateReceipt(next, items: graph.receiptItems, shares: graph.itemShares))
+        XCTAssertEqual(ledger.history.steps.last?.lines.heading, "新名字")
+        XCTAssertEqual(ledger.history.steps.last?.lines.action, "店名改了")
+        XCTAssertEqual(created.lines.heading, "小林：面馆 2")
+    }
+
     func testShareOnlyChangeSearchPantryAndGrouping() throws {
         let ledger = LedgerViewModel(storage: HistoryTestStore())
         let history = ledger.history
