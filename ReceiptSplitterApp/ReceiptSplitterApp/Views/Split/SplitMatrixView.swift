@@ -215,7 +215,7 @@ struct SplitMatrixView: View {
 
     private func participantChip(_ person: Person, maxWidth: CGFloat) -> some View {
         let isActive = viewModel.isParticipantActive(person)
-        let color = Color(hex: person.themeColorHex)
+        let color = AppTheme.paletteColor(person.themeColorHex)
 
         return Button {
             withAnimation(.snappy(duration: 0.25)) {
@@ -230,7 +230,7 @@ struct SplitMatrixView: View {
                         if isActive {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(AppTheme.onAccent)
                         } else {
                             Circle().stroke(AppTheme.line, lineWidth: 1)
                         }
@@ -298,7 +298,7 @@ struct SplitMatrixView: View {
                         if isAllSelected {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.white, Color(hex: person.themeColorHex))
+                                .foregroundStyle(AppTheme.onAccent, AppTheme.paletteColor(person.themeColorHex))
                                 .background(Circle().fill(AppTheme.surface).padding(1))
                         }
                     }
@@ -507,7 +507,7 @@ struct SplitMatrixView: View {
     private func shareCell(person: Person, item: ReceiptItem) -> some View {
         let isSelected = viewModel.isParticipating(person: person, in: item)
         let amountText = viewModel.shareAmountDisplayString(itemId: item.id, personId: person.id)
-        let color = Color(hex: person.themeColorHex)
+        let color = AppTheme.paletteColor(person.themeColorHex)
 
         return VStack(spacing: 4) {
             ZStack {
@@ -528,7 +528,7 @@ struct SplitMatrixView: View {
 
             if isSelected, let amountText {
                 // 人物色移到胶囊底色上，数字本身用 ink。原来是拿人物色当 11pt 的
-                // 字色铺在近白的 surfaceTint 上，实测对比度 1.97:1（"我"的 #4AC7A1）
+                // 字色铺在近白的 surfaceTint 上，原色板下对比度不足
                 // 到 3.63:1，六个人全都过不了 AA 的 4.5:1——而这个数字正是分账页
                 // 最该看清的东西。换成淡底 + 深字后最差也有 12:1，人物色的区分度
                 // 反而更强（色块比字大），而且成员可以自定义任意颜色，这种写法对
@@ -665,7 +665,7 @@ struct SplitMatrixView: View {
             .frame(maxWidth: .infinity)
             .frame(minHeight: 54)
             .background(canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
-            .foregroundStyle(.white)
+            .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())
             .disabled(!canSave)
 

@@ -158,7 +158,7 @@ struct SettingsView: View {
             let gapCount = ledgerViewModel.pantryProfileGaps.count
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("scalemass", tint: Color(hex: AppTheme.selfHex))
+                    sectionIcon("scalemass", tint: AppTheme.paletteColor(AppTheme.selfHex))
                     Text("商品档案")
                         .font(.title3.weight(.bold))
                     Spacer()
@@ -205,7 +205,7 @@ struct SettingsView: View {
             let pendingCount = ledgerViewModel.pendingRecurringAmountEntries.count
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("calendar", tint: Color(hex: AppTheme.warmHex))
+                    sectionIcon("calendar", tint: AppTheme.paletteColor(AppTheme.warmHex))
                     Text("定期账单")
                         .font(.title3.weight(.bold))
                     Spacer()
@@ -249,7 +249,7 @@ struct SettingsView: View {
         if let ledgerViewModel {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("person.2", tint: Color(hex: AppTheme.miaHex))
+                    sectionIcon("person.2", tint: AppTheme.paletteColor(AppTheme.miaHex))
                     Text("成员")
                         .font(.title3.weight(.bold))
                     Spacer()
@@ -270,7 +270,7 @@ struct SettingsView: View {
                     EmptyStateView(
                         icon: "person.badge.plus",
                         title: "还没有成员，点右上角 + 添加；分账时也可以随时添加",
-                        tint: Color(hex: AppTheme.miaHex)
+                        tint: AppTheme.paletteColor(AppTheme.miaHex)
                     )
                 } else {
                     Text("点按成员可修改名字和主题色")
@@ -284,12 +284,12 @@ struct SettingsView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     Circle()
-                                        .fill(Color(hex: person.themeColorHex))
+                                        .fill(AppTheme.paletteColor(person.themeColorHex))
                                         .frame(width: 34, height: 34)
                                         .overlay {
                                             Text(String(person.name.prefix(1)))
                                                 .font(.subheadline.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(AppTheme.onAccent)
                                         }
                                     Text(person.name)
                                         .font(.subheadline.weight(.semibold))
@@ -321,7 +321,7 @@ struct SettingsView: View {
     private var budgetSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                sectionIcon("target", tint: Color(hex: AppTheme.warmHex))
+                sectionIcon("target", tint: AppTheme.paletteColor(AppTheme.warmHex))
                 Text("月度预算")
                     .font(.title3.weight(.bold))
             }
@@ -388,7 +388,7 @@ struct SettingsView: View {
         if ledgerViewModel != nil {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    sectionIcon("externaldrive", tint: Color(hex: AppTheme.benHex))
+                    sectionIcon("externaldrive", tint: AppTheme.paletteColor(AppTheme.benHex))
                     Text("数据备份")
                         .font(.title3.weight(.bold))
                 }
@@ -407,7 +407,7 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
                             .background(AppTheme.primary)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppTheme.onAccent)
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -600,13 +600,13 @@ private struct EditPersonSheet: View {
                                 selectedColorHex = colorHex
                             } label: {
                                 Circle()
-                                    .fill(Color(hex: colorHex))
+                                    .fill(AppTheme.paletteColor(colorHex))
                                     .frame(width: 32, height: 32)
                                     .overlay {
-                                        if selectedColorHex == colorHex {
+                                        if AppTheme.displayHex(selectedColorHex) == colorHex {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(AppTheme.onAccent)
                                         }
                                     }
                                     .frame(width: 44, height: 44)
@@ -614,7 +614,7 @@ private struct EditPersonSheet: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("主题色")
-                            .accessibilityValue(selectedColorHex == colorHex ? "已选择" : "")
+                            .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
                         }
                     }
                     .padding(.vertical, 4)

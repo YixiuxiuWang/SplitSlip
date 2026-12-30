@@ -1,0 +1,22 @@
+{
+  "images": [
+    {
+      "filename": "call.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "call-dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

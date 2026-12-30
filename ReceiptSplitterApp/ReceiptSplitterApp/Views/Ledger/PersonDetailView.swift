@@ -165,8 +165,8 @@ struct PersonDetailView: View {
     /// 零走中性（已结清），不跟账本净额那套「零也算正」绑在一起——这里是两个币种并排，
     /// 某一边结清了就该安静下来。
     private func heroAmountColor(_ minorUnits: Int) -> Color {
-        if minorUnits > 0 { return Color(hex: "#EDF7F1") }
-        if minorUnits < 0 { return Color(hex: "#F4BCC6") }
+        if minorUnits > 0 { return AppTheme.onHero }
+        if minorUnits < 0 { return AppTheme.onHeroDebt }
         return AppTheme.onHeroMuted
     }
 

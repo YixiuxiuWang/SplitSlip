@@ -1,0 +1,22 @@
+{
+  "images": [
+    {
+      "filename": "done.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "done-dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

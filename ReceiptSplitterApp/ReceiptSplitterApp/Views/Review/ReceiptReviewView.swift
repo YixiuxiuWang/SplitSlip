@@ -260,7 +260,7 @@ struct ReceiptReviewView: View {
 
     private var summarySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(icon: "sum", title: "汇总", tint: Color(hex: AppTheme.alexHex))
+            CardHeader(icon: "sum", title: "汇总", tint: AppTheme.paletteColor(AppTheme.alexHex))
             ForEach(ReceiptReviewViewModel.summaryFieldsInDisplayOrder, id: \.self) { field in
                 editableAmountRow(field: field)
             }
@@ -272,7 +272,7 @@ struct ReceiptReviewView: View {
     private var tipSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                CardHeader(icon: "percent", title: "小费", tint: Color(hex: AppTheme.warmHex))
+                CardHeader(icon: "percent", title: "小费", tint: AppTheme.paletteColor(AppTheme.warmHex))
                 Spacer()
                 if !isTipExpanded {
                     Button("加小费") {
@@ -469,7 +469,7 @@ struct ReceiptReviewView: View {
     private var unassignedLinesSection: some View {
         if !viewModel.parsedReceipt.unassignedAmountLines.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                CardHeader(icon: "questionmark.circle", title: "未归类金额行", tint: Color(hex: AppTheme.miaHex))
+                CardHeader(icon: "questionmark.circle", title: "未归类金额行", tint: AppTheme.paletteColor(AppTheme.miaHex))
                 Text("这些 OCR 行包含金额但未被识别为项目，可以转为项目或忽略")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.muted)
@@ -704,7 +704,7 @@ struct ReceiptReviewView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background(viewModel.isValid ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
-            .foregroundStyle(.white)
+            .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())
             .disabled(!viewModel.isValid)
     }

@@ -224,7 +224,7 @@ struct PantryProfileView: View {
         EmptyStateView(
             icon: "scalemass",
             title: "还没有扫过小票，先记几笔再回来填档案。",
-            tint: Color(hex: AppTheme.selfHex)
+            tint: AppTheme.paletteColor(AppTheme.selfHex)
         )
     }
 }

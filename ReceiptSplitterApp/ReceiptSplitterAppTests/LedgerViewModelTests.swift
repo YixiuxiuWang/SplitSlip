@@ -175,11 +175,19 @@ final class LedgerViewModelTests: XCTestCase {
         XCTAssertEqual(vm.people.first?.name, "Alice")
     }
 
+    func testLegacyPaletteResolvesWithoutChangingStoredColors() {
+        let old = ["#4AC7A1", "#5C96B1", "#D88090", "#947D99", "#D89161", "#8A9278"]
+        XCTAssertEqual(old.map(AppTheme.displayHex), AppTheme.personColorPalette)
+        XCTAssertEqual(AppTheme.displayHex("#5b7f75"), AppTheme.primaryHex)
+        XCTAssertEqual(AppTheme.displayHex("#AF52DE"), "#AF52DE")
+        XCTAssertEqual(Set(AppTheme.personColorPalette).count, 6)
+    }
+
     func testDefaultPeopleUseRMBSciPaletteColors() {
         let vm = LedgerViewModel()
 
-        XCTAssertEqual(vm.selfPerson.themeColorHex, "#5B7F75")
-        XCTAssertEqual(vm.people.map(\.themeColorHex), ["#5C96B1", "#D88090"])
+        XCTAssertEqual(vm.selfPerson.themeColorHex, "#264FC2")
+        XCTAssertEqual(vm.people.map(\.themeColorHex), ["#3753A4", "#A33776"])
     }
 
     func testAddedPeopleCycleThroughRMBSciPaletteColors() throws {
@@ -189,9 +197,9 @@ final class LedgerViewModelTests: XCTestCase {
         let second = try XCTUnwrap(vm.addPerson(name: "Mia"))
         let third = try XCTUnwrap(vm.addPerson(name: "Ben"))
 
-        XCTAssertEqual(first.themeColorHex, "#4AC7A1")
-        XCTAssertEqual(second.themeColorHex, "#5C96B1")
-        XCTAssertEqual(third.themeColorHex, "#D88090")
+        XCTAssertEqual(first.themeColorHex, "#006681")
+        XCTAssertEqual(second.themeColorHex, "#3753A4")
+        XCTAssertEqual(third.themeColorHex, "#A33776")
     }
 
     func testRecordReceiptAddsNonSelfSharesToBalancesAndPersistsSnapshot() throws {

@@ -99,7 +99,7 @@ struct ParticipantSelectionView: View {
 
     private func personRow(_ person: Person) -> some View {
         let isSelected = selectedIds.contains(person.id)
-        let color = Color(hex: person.themeColorHex)
+        let color = AppTheme.paletteColor(person.themeColorHex)
 
         return Button {
             withAnimation(.snappy(duration: 0.25)) {
@@ -145,7 +145,7 @@ struct ParticipantSelectionView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background(selectedIds.isEmpty ? AppTheme.quiet.opacity(0.35) : AppTheme.primary)
-            .foregroundStyle(.white)
+            .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())
             .disabled(selectedIds.isEmpty)
 

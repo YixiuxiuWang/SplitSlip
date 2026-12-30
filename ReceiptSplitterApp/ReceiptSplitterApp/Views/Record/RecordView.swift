@@ -78,7 +78,7 @@ struct RecordView: View {
                                 CircularIconLabel(
                                     systemName: "square.and.arrow.up",
                                     title: "上传",
-                                    tint: Color(hex: AppTheme.alexHex)
+                                    tint: AppTheme.paletteColor(AppTheme.alexHex)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -87,7 +87,7 @@ struct RecordView: View {
                             CircularIconButton(
                                 systemName: "plus",
                                 title: "手动",
-                                tint: Color(hex: AppTheme.benHex)
+                                tint: AppTheme.paletteColor(AppTheme.benHex)
                             ) {
                                 showManualEntry = true
                             }
@@ -306,7 +306,7 @@ struct RecordView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "camera.viewfinder")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(hex: AppTheme.warmHex))
+                .foregroundStyle(AppTheme.paletteColor(AppTheme.warmHex))
             Text(advice)
                 .font(.footnote)
                 .foregroundStyle(AppTheme.muted)

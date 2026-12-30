@@ -64,7 +64,7 @@ struct SettlementSheet: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 54)
                 .background(viewModel.canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppTheme.onAccent)
                 .clipShape(Capsule())
                 .disabled(!viewModel.canSave)
             }

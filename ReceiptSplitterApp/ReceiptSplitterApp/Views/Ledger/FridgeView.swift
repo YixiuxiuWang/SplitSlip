@@ -29,10 +29,10 @@ struct FridgeView: View {
     /// 各卡的身份色。**都搭在主题绿上，不是取代它**——
     /// 页面底色、控件、标签栏仍然是那身绿，各卡的色只落在头部图标和主数字上。
     /// 取值全部来自既有调色板。
-    private static let stockTint = Color(hex: AppTheme.selfHex)      // 青绿：生鲜
+    private static let stockTint = AppTheme.paletteColor(AppTheme.selfHex)      // 海蓝：生鲜
     private static let timelineTint = AppTheme.primary               // 主题绿：结构性的那张
-    private static let proteinTint = Color(hex: AppTheme.warmHex)    // 暖橙：吃进去的能量
-    private static let nutritionTint = Color(hex: AppTheme.benHex)   // 紫：模型算出来的
+    private static let proteinTint = AppTheme.paletteColor(AppTheme.warmHex)    // 紫红：吃进去的能量
+    private static let nutritionTint = AppTheme.paletteColor(AppTheme.benHex)   // 紫：模型算出来的
 
     private var batches: [PantryStockBatch] {
         viewModel.pantryStockBatches(includeNonPerishable: true, asOf: now)

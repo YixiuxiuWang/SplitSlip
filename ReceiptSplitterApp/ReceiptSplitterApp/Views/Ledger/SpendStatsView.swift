@@ -140,7 +140,7 @@ struct SpendStatsView: View {
             icon: "chart.pie",
             title: "还没有花费数据",
             message: "记几笔账后，这里会显示花费、趋势和排行",
-            tint: Color(hex: AppTheme.alexHex)
+            tint: AppTheme.paletteColor(AppTheme.alexHex)
         )
         .padding(.top, 40)
     }
@@ -153,7 +153,7 @@ struct SpendStatsView: View {
         guard abs(ratio) >= 0.005 else { return ("持平", AppTheme.muted) }
         let arrow = ratio > 0 ? "↑" : "↓"
         // 花费涨了是红、跌了是绿——跟余额那套「绿=对我有利」是同一个直觉。
-        let tint = ratio > 0 ? Color(hex: AppTheme.negativeHex) : AppTheme.primary
+        let tint = ratio > 0 ? AppTheme.paletteColor(AppTheme.negativeHex) : AppTheme.primary
         return ("\(arrow)\(Int((abs(ratio) * 100).rounded()))%", tint)
     }
 
@@ -237,9 +237,9 @@ struct SpendStatsView: View {
         .appCard(cornerRadius: Radius.card, padding: Space.xl)
     }
 
-    /// 生活成本卡的身份色。用暖橙——它讲的是「日子花多少」，
+    /// 生活成本卡的身份色。用紫红——它讲的是「日子花多少」，
     /// 跟上面那张讲「这一周花了多少」的卡不是一回事，得分得开。
-    private static let dailyCostTint = Color(hex: AppTheme.warmHex)
+    private static let dailyCostTint = AppTheme.paletteColor(AppTheme.warmHex)
 
     private var trendCard: some View {
         let shown = trendIntervals
@@ -453,7 +453,7 @@ struct SpendStatsView: View {
         if !merchants.isEmpty {
             let maxMajor = merchants.map { Double($0.amountMinor) / 100 }.max() ?? 1
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("商家排行", icon: "storefront.fill", tint: Color(hex: AppTheme.alexHex))
+                sectionHeader("商家排行", icon: "storefront.fill", tint: AppTheme.paletteColor(AppTheme.alexHex))
                 VStack(spacing: 10) {
                     ForEach(Array(merchants.enumerated()), id: \.element.id) { index, merchant in
                         merchantRow(
@@ -517,11 +517,11 @@ struct SpendStatsView: View {
     /// Categorical colors for the merchant ranking, drawn from the app's person
     /// theme palette (red excluded to avoid a "negative" read on a merchant).
     private static let barPalette: [Color] = [
-        Color(hex: AppTheme.selfHex),
-        Color(hex: AppTheme.alexHex),
-        Color(hex: AppTheme.miaHex),
-        Color(hex: AppTheme.benHex),
-        Color(hex: AppTheme.warmHex)
+        AppTheme.paletteColor(AppTheme.selfHex),
+        AppTheme.paletteColor(AppTheme.alexHex),
+        AppTheme.paletteColor(AppTheme.miaHex),
+        AppTheme.paletteColor(AppTheme.benHex),
+        AppTheme.paletteColor(AppTheme.warmHex)
     ]
 
     @ViewBuilder
@@ -529,7 +529,7 @@ struct SpendStatsView: View {
         let items = viewModel.topItemSpends(in: windowInterval, currency: selectedCurrency)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("常买商品", icon: "basket.fill", tint: Color(hex: AppTheme.selfHex))
+                sectionHeader("常买商品", icon: "basket.fill", tint: AppTheme.paletteColor(AppTheme.selfHex))
                 ForEach(items) { item in
                     HStack(spacing: 10) {
                         Text(item.name)

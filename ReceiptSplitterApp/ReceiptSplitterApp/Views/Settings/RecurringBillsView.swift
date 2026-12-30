@@ -28,7 +28,7 @@ struct RecurringBillsView: View {
                         EmptyStateView(
                             icon: "calendar.badge.plus",
                             title: "还没有定期账单",
-                            tint: Color(hex: AppTheme.warmHex)
+                            tint: AppTheme.paletteColor(AppTheme.warmHex)
                         )
                     } else {
                         VStack(spacing: 0) {
@@ -111,7 +111,7 @@ struct RecurringBillsView: View {
                 if !ledgerViewModel.hasRecurringPayer(bill.payerPersonId) {
                     Text("付款人已不在账本中，请点开重选。")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(AppTheme.negative)
                 }
             }
             Spacer()
@@ -258,7 +258,7 @@ struct RecurringBillEditorView: View {
                         Text(unchangedBillNotice).foregroundStyle(.secondary)
                             .onChange(of: makeBill()) { saveIssue = nil }
                     } else if let saveIssue {
-                        Text(saveIssue).foregroundStyle(.red)
+                        Text(saveIssue).foregroundStyle(AppTheme.negative)
                     }
                     Picker("分类", selection: $category) {
                         ForEach(ReceiptCategory.allCases, id: \.self) { item in

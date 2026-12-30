@@ -44,7 +44,7 @@ struct FridgeUrgencyRow: Identifiable, Equatable {
         if isCompleted { return AppTheme.quiet }
         if isOverdue { return AppTheme.negative }
         if remainingDays <= FridgeUrgency.soonRemainingDays {
-            return Color(hex: AppTheme.warmHex)
+            return AppTheme.paletteColor(AppTheme.warmHex)
         }
         return AppTheme.muted
     }

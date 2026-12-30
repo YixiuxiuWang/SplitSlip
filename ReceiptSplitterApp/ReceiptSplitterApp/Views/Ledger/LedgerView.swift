@@ -150,20 +150,9 @@ struct LedgerView: View {
         }
     }
 
-    /// 净额的颜色：两档都落在**浅色系**，靠明度跟深绿底拉开，不靠色相。
-    ///
-    /// 走过一段弯路：先是霓虹薄荷（太喊），降饱和之后还是不对——
-    /// **绿字压在绿底上是串色**。同一个色相挨在一起，亮度差再大也糊，
-    /// 边缘发虚、读起来费劲。
-    ///
-    /// 所以正数干脆走「带一丝绿的白」，负数走浅玫瑰。两个都是浅色，
-    /// 跟深绿底的明度差拉满，边缘干净。正负的区分本来也不只靠颜色扛——
-    /// 上面有「别人共欠我／我共欠别人」的标签，数字自己还带 `+/−` 号，
-    /// 下面每一行也照旧是绿/红。深色卡这里不必再重复一遍色相。
     private static func heroAmountColor(net: Int) -> Color {
-        net >= 0 ? Color(hex: "#EDF7F1") : Color(hex: "#F4BCC6")
+        net >= 0 ? AppTheme.onHero : AppTheme.onHeroDebt
     }
-
 
     private func heroStat(icon: String, title: String, amount: Int) -> some View {
         HStack(spacing: 7) {
@@ -185,7 +174,7 @@ struct LedgerView: View {
                     .minimumScaleFactor(0.6)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.onHero)
     }
 
     private func netLabel(_ net: Int) -> String {
@@ -205,10 +194,10 @@ struct LedgerView: View {
                     // 而这里是个**导航动作**。同色会让它读起来像又一条余额。
                     ZStack {
                         Circle()
-                            .fill(Color(hex: AppTheme.alexHex).opacity(0.16))
+                            .fill(AppTheme.paletteColor(AppTheme.alexHex).opacity(0.16))
                             .frame(width: 42, height: 42)
                         Image(systemName: "arrow.left.arrow.right")
-                            .foregroundStyle(Color(hex: AppTheme.alexHex))
+                            .foregroundStyle(AppTheme.paletteColor(AppTheme.alexHex))
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("结算总览")
@@ -250,7 +239,7 @@ struct LedgerView: View {
                     showAddPerson = true
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppTheme.onAccent)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .background(AppTheme.primary)
@@ -539,7 +528,7 @@ private struct AllReceiptsView: View {
                         icon: "doc.text.magnifyingglass",
                         title: "没有匹配的账单",
                         message: "换个商家名或币种再试试",
-                        tint: Color(hex: AppTheme.alexHex)
+                        tint: AppTheme.paletteColor(AppTheme.alexHex)
                     )
                     .padding(.top, 40)
                 } else {
@@ -578,7 +567,7 @@ private struct SettlementOverviewView: View {
                         icon: "checkmark.seal",
                         title: "没有待结清",
                         message: "所有人的账都已结清",
-                        tint: Color(hex: AppTheme.selfHex)
+                        tint: AppTheme.paletteColor(AppTheme.selfHex)
                     )
                     .padding(.top, 60)
                 } else {
@@ -673,7 +662,7 @@ private struct SettlementOverviewView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 54)
                 .background(AppTheme.primary)
-                .foregroundStyle(.white)
+                .foregroundStyle(AppTheme.onAccent)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -988,13 +977,13 @@ struct AddPersonSheet: View {
                                 selectedColorHex = colorHex
                             } label: {
                                 Circle()
-                                    .fill(Color(hex: colorHex))
+                                    .fill(AppTheme.paletteColor(colorHex))
                                     .frame(width: 32, height: 32)
                                     .overlay {
-                                        if selectedColorHex == colorHex {
+                                        if AppTheme.displayHex(selectedColorHex) == colorHex {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(AppTheme.onAccent)
                                         }
                                     }
                                     .frame(width: 44, height: 44)
@@ -1002,7 +991,7 @@ struct AddPersonSheet: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("主题色")
-                            .accessibilityValue(selectedColorHex == colorHex ? "已选择" : "")
+                            .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
                         }
                     }
                     .padding(.vertical, 4)

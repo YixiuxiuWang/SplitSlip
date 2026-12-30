@@ -26,7 +26,7 @@ enum CircularIconButtonVariant {
         switch self {
         case .primary:
             LinearGradient(
-                colors: [Color(hex: "#6B9184"), Color(hex: "#4E7A6B")],
+                colors: [AppTheme.heroTop, AppTheme.heroBottom],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )

@@ -3,56 +3,53 @@ import SwiftUI
 import UIKit
 
 enum AppTheme {
-    static let inkHex = "#17221F"
-    static let mutedHex = "#66736E"
-    static let quietHex = "#98A7A2"
-    /// 页面底色。**刻意比卡面暗一档**——原来是 `#F8FBFA`，跟纯白卡面只差 3% 明度，
-    /// 卡片只能靠一条发丝和微弱阴影「暗示」自己是个物件，而不是真的浮在什么上面。
-    /// 图和底分不开是「prototype 感」最硬的来源：真实界面里，
-    /// 一张卡之所以看着像卡，首先是因为它比身后的东西亮。
-    static let backgroundHex = "#E8F0EC"
+    static let inkHex = "#171D43"
+    static let mutedHex = "#516184"
+    static let quietHex = "#58688A"
+    static let backgroundHex = "#F7FAFF"
     static let surfaceHex = "#FFFFFF"
-    static let surfaceTintHex = "#F4F8F6"
-    static let lineHex = "#D6E4DF"
-    static let lineSoftHex = "#E4EEE9"
-    static let chipTintHex = "#DEF2F1"
+    static let surfaceTintHex = "#EFF4FE"
+    static let lineHex = "#CFDAEF"
+    static let lineSoftHex = "#DFE7F6"
+    static let chipTintHex = "#E1EBFF"
+    static let primaryHex = "#264FC2"
+    static let negativeHex = "#AA2953"
+    static let selfHex = "#006681"
+    static let alexHex = "#3753A4"
+    static let miaHex = "#A33776"
+    static let benHex = "#6746A7"
+    static let warmHex = "#8A3894"
+    static let stoneHex = "#435D78"
 
-    static let primaryHex = "#5B7F75"
-    static let selfHex = "#4AC7A1"
-    static let alexHex = "#5C96B1"
-    static let miaHex = "#D88090"
-    static let benHex = "#947D99"
-    static let warmHex = "#D89161"
-    static let stoneHex = "#8A9278"
-    static let negativeHex = "#DD4E70"
+    static let personColorPalette = [selfHex, alexHex, miaHex, benHex, warmHex, stoneHex]
+    static let pantryPalette = [primaryHex, selfHex, miaHex, benHex, stoneHex, warmHex]
 
-    /// 给成员分色用的一组色。
-    ///
-    /// 和下面的商品色板同理，刻意**不含 `negativeHex`**：那个红是「欠款/超支」的语义色，
-    /// 拿它当某个人的代表色，在分账矩阵和欠款列表里就分不清「这是他的标志」还是
-    /// 「这笔有问题」。第六位用 `stoneHex`，是这套色板里唯一的黄绿区间（78°），
-    /// 和现有五色都拉得开。
-    static let personColorPalette = [
-        selfHex,
-        alexHex,
-        miaHex,
-        benHex,
-        warmHex,
-        stoneHex
+    // 只在显示时对照历史色号。改名或保存其他字段时仍保留账本里的原值。
+    private static let previousColors = [
+        "#5B7F75": primaryHex, "#4AC7A1": selfHex, "#5C96B1": alexHex,
+        "#D88090": miaHex, "#947D99": benHex, "#D89161": warmHex, "#8A9278": stoneHex
     ]
 
-    /// 给商品分色用的一组色。
-    ///
-    /// 刻意**不含 `negativeHex`**：那个红色在这套 UI 里是「欠款/超支」的语义色，
-    /// 拿它去染一根牛肉的条子，会读成「这个有问题」。
-    static let pantryPalette = [
-        primaryHex,
-        selfHex,
-        alexHex,
-        miaHex,
-        benHex,
-        warmHex
-    ]
+    static func displayHex(_ stored: String) -> String {
+        previousColors[stored.uppercased()] ?? stored
+    }
+
+    static func paletteColor(_ stored: String) -> Color {
+        let light = displayHex(stored).uppercased()
+        let night: String
+        switch light {
+        case primaryHex: return primary
+        case negativeHex: return negative
+        case selfHex: night = "#64DCF6"
+        case alexHex: night = "#91B9FF"
+        case miaHex: night = "#FF9FD1"
+        case benHex: night = "#BEAEFF"
+        case warmHex: night = "#EDA4FF"
+        case stoneHex: night = "#ACCADF"
+        default: return Color(hex: stored)
+        }
+        return Color(lightHex: light, darkHex: night)
+    }
 
     /// 按名字稳定地分配一个颜色。
     ///
@@ -66,28 +63,23 @@ enum AppTheme {
             hash &*= 0x100000001b3
         }
         let hex = pantryPalette[Int(hash % UInt64(pantryPalette.count))]
-        return Color(hex: hex)
+        return paletteColor(hex)
     }
 
-    static let ink = Color(lightHex: inkHex, darkHex: "#E7F0EC")
-    static let muted = Color(lightHex: mutedHex, darkHex: "#9AAAA4")
-    static let quiet = Color(lightHex: quietHex, darkHex: "#69786F")
-    static let background = Color(lightHex: backgroundHex, darkHex: "#101614")
-    static let surface = Color(lightHex: surfaceHex, darkHex: "#1B2320")
-    static let surfaceTint = Color(lightHex: surfaceTintHex, darkHex: "#232D29")
-    static let line = Color(lightHex: lineHex, darkHex: "#33413B")
-    static let lineSoft = Color(lightHex: lineSoftHex, darkHex: "#2B3631")
-    static let chipTint = Color(lightHex: chipTintHex, darkHex: "#1F332E")
-    static let primary = Color(lightHex: primaryHex, darkHex: "#83AC9F")
-    static let negative = Color(lightHex: negativeHex, darkHex: "#E97089")
+    static let ink = Color(lightHex: inkHex, darkHex: "#F1F7FF")
+    static let muted = Color(lightHex: mutedHex, darkHex: "#B0C2E0")
+    static let quiet = Color(lightHex: quietHex, darkHex: "#A1B5DA")
+    static let background = Color(lightHex: backgroundHex, darkHex: "#0D1530")
+    static let surface = Color(lightHex: surfaceHex, darkHex: "#101B39")
+    static let surfaceTint = Color(lightHex: surfaceTintHex, darkHex: "#172746")
+    static let line = Color(lightHex: lineHex, darkHex: "#33476C")
+    static let lineSoft = Color(lightHex: lineSoftHex, darkHex: "#28395C")
+    static let chipTint = Color(lightHex: chipTintHex, darkHex: "#1C335E")
+    static let primary = Color(lightHex: primaryHex, darkHex: "#78DEFF")
+    static let negative = Color(lightHex: negativeHex, darkHex: "#FFA6BF")
+    static let onAccent = Color(lightHex: surfaceHex, darkHex: "#101A40")
+    static let cardShadow = Color.clear
 
-    /// Card shadow fades out in dark mode where the stroke carries the depth cue.
-    static let cardShadow = Color(lightHex: inkHex, darkHex: "#000000", lightAlpha: 0.05, darkAlpha: 0.0)
-
-    /// 有符号金额的语义色：绿=别人欠我、红=我欠别人、**灰=已结清**。
-    /// 零以前跟着正数走绿色，于是「已结清 $0.00」看起来像「有人欠我钱」——
-    /// 零既不是收也不是付，必须是中性色。`AmountFormatter.signed` 对零也不带
-    /// 符号，两边保持一致。
     static func amountColor(minorUnits: Int) -> Color {
         if minorUnits > 0 { return primary }
         if minorUnits < 0 { return negative }
@@ -205,7 +197,7 @@ struct PillSegmentedControl<Value: Hashable>: View {
                 } label: {
                     Text(title(value))
                         .font(.fieldLabel)
-                        .foregroundStyle(selection == value ? .white : AppTheme.muted)
+                        .foregroundStyle(selection == value ? AppTheme.onAccent : AppTheme.muted)
                         // 兜底：标签再长也是把字缩小，而不是把控件顶出容器。
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -259,30 +251,13 @@ struct PersonAvatar: View {
     var size: CGFloat = 52
 
     var body: some View {
-        let base = Color(hex: colorHex)
-        // 原来是「角向渐变外环 + 内圈线性渐变 + 彩色外发光」三层。
-        // 外环那圈亮暗交替加上一圈同色光晕，是 2015 年前后的拟物味道，
-        // 在这套扁平卡片里显得脏。现在只留一层柔和的线性渐变（保住立体感），
-        // 加一道内白描边把边缘咬干净，阴影换成很轻的中性色。
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [base.opacity(0.96), base.opacity(0.74)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay {
-                    Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                }
-            Text(String(name.prefix(1)).uppercased())
-                .font(.system(size: size * 0.42, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-        }
-        .frame(width: size, height: size)
-        .shadow(color: AppTheme.ink.opacity(0.12), radius: size * 0.09, x: 0, y: 2)
+        let base = AppTheme.paletteColor(colorHex)
+        Text(String(name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.41, weight: .bold))
+            .foregroundStyle(base)
+            .frame(width: size, height: size)
+            .background(base.opacity(0.11), in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -502,12 +477,12 @@ extension Color {
 // MARK: - 深色英雄面板
 
 extension AppTheme {
-    /// 英雄面板的深色底。四个 tab 页头共用同一块颜色，整个 app 才是一件东西。
-    static let heroTop = Color(hex: "#22423A")
-    static let heroBottom = Color(hex: "#325B4C")
-    /// 深底上的前景色。
+    static let heroTop = Color(lightHex: "#264FAE", darkHex: "#101D42")
+    static let heroBottom = Color(lightHex: "#253B91", darkHex: "#0D1530")
+    static let glow = Color(lightHex: "#64C4FF", darkHex: "#3686DE")
     static let onHero = Color.white
-    static let onHeroMuted = Color.white.opacity(0.62)
+    static let onHeroMuted = Color(lightHex: "#E1ECFF", darkHex: "#CDDEFA")
+    static let onHeroDebt = Color(lightHex: "#FFD8E7", darkHex: "#FFA6BF")
 }
 
 /// 每一页顶部的深色面板：装标题、页级控件，以及这一页最重要的那个数。
@@ -662,12 +637,12 @@ extension AppTheme {
     /// 取值全部来自既有调色板，不引入新色相——整个 app 的颜色数量是有预算的。
     static func categoryColor(_ category: ReceiptCategory?) -> Color {
         switch category {
-        case .dining: Color(hex: warmHex)        // 暖橙，吃的
-        case .groceries: Color(hex: selfHex)     // 青绿，买菜
-        case .transport: Color(hex: alexHex)     // 蓝，出行
-        case .entertainment: Color(hex: benHex)  // 紫，娱乐
-        case .home: Color(hex: primaryHex)       // 主题绿，居家
-        case .health: Color(hex: miaHex)         // 玫红，健康
+        case .dining: paletteColor(warmHex)
+        case .groceries: paletteColor(selfHex)
+        case .transport: paletteColor(alexHex)
+        case .entertainment: paletteColor(benHex)
+        case .home: paletteColor(primaryHex)
+        case .health: paletteColor(miaHex)
         case .other, .none: AppTheme.quiet       // 没分类的保持中性，别硬给个色
         }
     }

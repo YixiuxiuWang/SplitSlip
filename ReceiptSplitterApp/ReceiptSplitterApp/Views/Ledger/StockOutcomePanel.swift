@@ -151,11 +151,11 @@ struct StockOutcomePanel: View {
                 Spacer()
                 Text("\(Int(wastedPercent))%")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.negative)
                     .contentTransition(.numericText())
             }
             Slider(value: $wastedPercent, in: 5...100, step: 5)
-                .tint(.orange)
+                .tint(AppTheme.negative)
             Text("攒够几个月就能算出你的浪费率，之后直接拿系数推，不用再一条条确认。")
                 .font(.caption2)
                 .foregroundStyle(AppTheme.muted)
@@ -183,7 +183,7 @@ struct StockOutcomePanel: View {
                     // 主操作跟警示同色会读成「确认扔掉」。
                     // 商品色只负责标身份（顶部那个圆点）。
                     .background(AppTheme.primary)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppTheme.onAccent)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
             }
             .buttonStyle(.plain)
