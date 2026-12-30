@@ -344,6 +344,7 @@ final class FishLedgerQueue {
             guard let result = state.handled[id] else { throw FishDraftIssue.conflict }
             if result.result == nil, !book.receipts.contains(where: { $0.id == id }) {
                 changed.handled[id]?.dispute = 409
+                changed.handled[id]?.ledgerOrder = changed.order
                 continue
             }
             let body = FishAck(revision: result.revision, ledgerOrder: changed.order, result: result.result)
@@ -379,7 +380,13 @@ final class FishLedgerQueue {
         if !changed.confirmation {
             changed.packets.removeFirst()
             if declined { changed.stopped = .declined }
-            else { changed.adopted = adoption }
+            else {
+                changed.adopted = adoption
+                // A later complete book settles a result the computer refused earlier.
+                for (id, old) in changed.handled where (old.ledgerOrder ?? 0) < (packet.order ?? 0) {
+                    changed.handled[id]?.dispute = nil
+                }
+            }
         }
         try persist(changed)
     }

@@ -536,6 +536,12 @@ final class FishManualDraftTests: XCTestCase {
             XCTAssertNil(try f.queue().next)
             XCTAssertEqual(f.link.acks[1], f.link.acks[2])
             XCTAssertTrue(try f.queue().contains(id(12)))
+            // The next complete book settles it. The notice must not stay for ever.
+            XCTAssertTrue(f.ledger.deleteReceipt(id: id(12)))
+            await f.session.automatic?.value
+            try await f.run()
+            XCTAssertFalse(try f.queue().disputed)
+            XCTAssertNotNil(f.session.lastAligned)
         }
     }
 
