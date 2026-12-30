@@ -113,6 +113,109 @@ private struct HistoryRows<T: Codable & Identifiable & Equatable>: Codable where
     }
 }
 
+private struct HistoryValue<Value: Codable & Equatable>: Codable {
+    let before: Value?
+    let after: Value?
+
+    init?(_ a: Value?, _ b: Value?) {
+        guard a != b else { return nil }
+        before = a
+        after = b
+    }
+
+    func apply(_ value: inout Value?, reverse: Bool) { value = reverse ? before : after }
+}
+
+private struct HistoryMap<Value: Codable & Equatable>: Codable {
+    let before: [String: Value]
+    let after: [String: Value]
+    let hadValue: Bool
+    let hasValue: Bool
+
+    init(_ a: [String: Value]?, _ b: [String: Value]?) {
+        before = (a ?? [:]).filter { b?[$0.key] != $0.value }
+        after = (b ?? [:]).filter { a?[$0.key] != $0.value }
+        hadValue = a != nil
+        hasValue = b != nil
+    }
+
+    func applying(to value: [String: Value]?, reverse: Bool) -> [String: Value]? {
+        var map = value ?? [:]
+        for key in before.keys { map[key] = nil }
+        for key in after.keys { map[key] = nil }
+        map.merge(reverse ? before : after) { _, entry in entry }
+        return map.isEmpty && !(reverse ? hadValue : hasValue) ? nil : map
+    }
+}
+
+private struct HistoryIDs: Codable {
+    private struct Key: Identifiable, Equatable, Codable { let id: UUID }
+    private let rows: HistoryRows<Key>
+    let hadValue: Bool
+    let hasValue: Bool
+
+    init?(_ a: [UUID]?, _ b: [UUID]?) {
+        guard a != b else { return nil }
+        rows = .init((a ?? []).map(Key.init), (b ?? []).map(Key.init))
+        hadValue = a != nil
+        hasValue = b != nil
+    }
+
+    func applying(to value: [UUID]?, reverse: Bool) -> [UUID]? {
+        var list = (value ?? []).map(Key.init)
+        rows.apply(&list, reverse: reverse)
+        return list.isEmpty && !(reverse ? hadValue : hasValue) ? nil : list.map(\.id)
+    }
+}
+
+// A later manual receipt consumes one pending photo and adds its own handled
+// key. Undoing the import must preserve that key and the new receipt.
+private struct MoveDelta: Codable {
+    let hadValue: Bool
+    let hasValue: Bool
+    let pending: HistoryRows<PendingMovePhoto>
+    let handled: HistoryIDs?
+    let fingerprints: HistoryMap<String>
+    let people: HistoryMap<UUID>
+    let openings: HistoryMap<CurrencyBalanceTotals>
+    let profileSources: HistoryMap<[String: String]>
+    let categories: HistoryMap<[String: String]>
+    let translations: HistoryMap<[String: String]>
+    let currency: HistoryValue<Currency>?
+    let projection: HistoryValue<UUID>?
+
+    init?(_ a: MoveHistory?, _ b: MoveHistory?) {
+        guard a != b else { return nil }
+        hadValue = a != nil
+        hasValue = b != nil
+        pending = .init(a?.pending ?? [], b?.pending ?? [])
+        handled = HistoryIDs(a?.handled, b?.handled)
+        fingerprints = .init(a?.fingerprints, b?.fingerprints)
+        people = .init(a?.people, b?.people)
+        openings = .init(a?.openings, b?.openings)
+        profileSources = .init(a?.profileSources, b?.profileSources)
+        categories = .init(a?.extras.merchantCategories, b?.extras.merchantCategories)
+        translations = .init(a?.extras.translations, b?.extras.translations)
+        currency = .init(a?.extras.defaultCurrency, b?.extras.defaultCurrency)
+        projection = .init(a?.projectionID, b?.projectionID)
+    }
+
+    func apply(_ value: inout MoveHistory?, reverse: Bool) {
+        var result = value ?? MoveHistory()
+        pending.apply(&result.pending, reverse: reverse)
+        if let handled { result.handled = handled.applying(to: result.handled, reverse: reverse) ?? [] }
+        result.fingerprints = fingerprints.applying(to: result.fingerprints, reverse: reverse) ?? [:]
+        result.people = people.applying(to: result.people, reverse: reverse) ?? [:]
+        result.openings = openings.applying(to: result.openings, reverse: reverse) ?? [:]
+        result.profileSources = profileSources.applying(to: result.profileSources, reverse: reverse) ?? [:]
+        result.extras.merchantCategories = categories.applying(to: result.extras.merchantCategories, reverse: reverse)
+        result.extras.translations = translations.applying(to: result.extras.translations, reverse: reverse)
+        currency?.apply(&result.extras.defaultCurrency, reverse: reverse)
+        projection?.apply(&result.projectionID, reverse: reverse)
+        value = result == MoveHistory() && !(reverse ? hadValue : hasValue) ? nil : result
+    }
+}
+
 private struct HistoryDelta: Codable {
     let owner: HistoryRows<Person>
     let people: HistoryRows<Person>
@@ -129,6 +232,9 @@ private struct HistoryDelta: Codable {
     let retired: Set<UUID>
     let revived: Set<UUID>
     let hasRetired: Bool
+    let retirement: HistoryIDs?
+    let excluded: HistoryIDs?
+    let move: MoveDelta?
 
     init(_ a: LedgerSnapshot, _ b: LedgerSnapshot) {
         owner = .init([a.selfPerson], [b.selfPerson])
@@ -145,6 +251,9 @@ private struct HistoryDelta: Codable {
         retired = after.subtracting(before)
         revived = before.subtracting(after)
         hasRetired = b.retiredFishIDs != nil
+        retirement = HistoryIDs(a.retiredFishIDs, b.retiredFishIDs)
+        excluded = HistoryIDs(a.excludedPantryReceiptItemIDs, b.excludedPantryReceiptItemIDs)
+        move = MoveDelta(a.moveHistory, b.moveHistory)
 
         // A share-only edit is a change to the entire receipt graph, including
         // the original global order of all three arrays.
@@ -173,8 +282,8 @@ private struct HistoryDelta: Codable {
             }
         }
         receipts = .init(a.receipts, b.receipts, including: tickets)
-        var lineIDs = Set<UUID>()
-        var splitIDs = Set<UUID>()
+        var lineIDs = lines
+        var splitIDs = splits
         if !tickets.isEmpty {
             for book in [a, b] {
                 for row in book.receiptItems where tickets.contains(row.receiptId) { lineIDs.insert(row.id) }
@@ -210,7 +319,14 @@ private struct HistoryDelta: Codable {
         receipts.apply(&book.receipts, reverse: reverse)
         items.apply(&book.receiptItems, reverse: reverse, removing: lines)
         shares.apply(&book.itemShares, reverse: reverse, removing: splits)
-        if !reverse {
+        move?.apply(&book.moveHistory, reverse: reverse)
+        if let excluded {
+            book.excludedPantryReceiptItemIDs = excluded.applying(to: book.excludedPantryReceiptItemIDs, reverse: reverse)
+        }
+        if let retirement {
+            book.retiredFishIDs = retirement.applying(to: book.retiredFishIDs, reverse: reverse)
+        } else if !reverse && (!retired.isEmpty || !revived.isEmpty || hasRetired != (book.retiredFishIDs != nil)) {
+            // v1 frames written before migration support.
             let ids = Set(book.retiredFishIDs ?? []).union(retired).subtracting(revived)
             book.retiredFishIDs = hasRetired ? ids.sorted { $0.uuidString < $1.uuidString } : nil
         }
@@ -229,7 +345,7 @@ private struct HistoryDelta: Codable {
     }
 
     var pantryOnly: Bool {
-        (!profiles.empty || !stock.empty) && receipts.empty && payments.empty && people.empty && owner.empty &&
+        move == nil && (!profiles.empty || !stock.empty || excluded != nil) && receipts.empty && payments.empty && people.empty && owner.empty &&
         rules.empty && pending.empty && openingOld.isEmpty && openingNew.isEmpty
     }
 }
@@ -244,8 +360,19 @@ private extension HistoryDelta {
         if let receipt = right ?? left {
             let name = receipt.merchantName
             if let left, let right {
-                let amount = left.historyAmount == right.historyAmount ? "" : "，\(left.historyAmount) → \(right.historyAmount)"
-                return "改了 \(name)\(amount)"
+                var changes = [String]()
+                if left.historyAmount != right.historyAmount { changes.append("\(left.historyAmount) → \(right.historyAmount)") }
+                if shares.old.map(\.value) != shares.new.map(\.value) { changes.append("分摊改了") }
+                if left.date != right.date { changes.append("日期改了") }
+                if left.merchantName != right.merchantName { changes.append("店名改了") }
+                if left.payerPersonId != right.payerPersonId { changes.append("付款人改了") }
+                if left.category != right.category { changes.append("分类改了") }
+                if items.old.map(\.value) != items.new.map(\.value) { changes.append("条目改了") }
+                if left.taxMinor != right.taxMinor { changes.append("税费改了") }
+                if left.tipMinor != right.tipMinor { changes.append("小费改了") }
+                if left.discountMinor != right.discountMinor { changes.append("优惠改了") }
+                let suffix = changes.count > 1 ? "等 \(changes.count) 处" : ""
+                return "\(name)：\(changes.first ?? "小票资料改了")\(suffix)"
             }
             return "\(left == nil ? "记了" : "删了") \(name) \(receipt.historyAmount)"
         }
@@ -332,9 +459,12 @@ final class LedgerHistory {
     @ObservationIgnored private var memory = Data()
     @ObservationIgnored private var needsRecovery = false
     private let file: URL?
+    let moveImages: MoveImages
 
     init(file: URL? = nil) {
         self.file = file
+        let root = file?.deletingLastPathComponent() ?? URL.temporaryDirectory.appending(path: UUID().uuidString)
+        moveImages = MoveImages(directory: root.appending(path: "PendingMoveImages"))
     }
 
     static func local() -> LedgerHistory {
@@ -407,6 +537,16 @@ final class LedgerHistory {
     private func warnAboutDamage() {
         let start = steps.first.map { "从\($0.moment)起的完整记录可用。" } ?? "暂时没有可读的记录。"
         warning = "部分记录损坏，账本不受影响。\(start)补记前可能少了几步。"
+    }
+
+    // Exercise the actual persisted representation in schema coverage tests.
+    static func roundTrip(_ a: LedgerSnapshot, _ b: LedgerSnapshot) throws -> (LedgerSnapshot, LedgerSnapshot) {
+        let delta = try JSONDecoder().decode(HistoryDelta.self, from: JSONEncoder().encode(HistoryDelta(a, b)))
+        var forward = a
+        delta.apply(to: &forward)
+        var reverse = b
+        delta.apply(to: &reverse, reverse: true)
+        return (forward, reverse)
     }
 
     func record(from a: LedgerSnapshot, to b: LedgerSnapshot, origin: HistoryOrigin,
@@ -515,7 +655,8 @@ final class LedgerHistory {
                       otherLines.contains($0.receiptItemId) && delta.shares.ids.contains($0.id)
                   }) else { throw HistoryProblem.invalid }
             delta.apply(to: &candidate, reverse: true)
-            try repairDependencies(&candidate, from: change.before)
+            try repairDependencies(&candidate, from: change.before,
+                                   retained: step.origin == .migration ? current.people : [])
         }
 
         // The visible book travels in time. Delivery safeguards must include
@@ -526,7 +667,7 @@ final class LedgerHistory {
         normalized.retiredFishIDs = current.retiredFishIDs ?? []
         guard candidate != normalized else { throw HistoryProblem.same }
         do {
-            _ = try LedgerBackup.fishSnapshot(candidate)
+            try LedgerBackup.validateMove(candidate)
         } catch is LedgerBackup.SplitGap {
             // A local receipt can still be waiting for a split.
         } catch {
@@ -536,7 +677,7 @@ final class LedgerHistory {
                            changes: HistoryComparison(before: current, after: candidate))
     }
 
-    private func repairDependencies(_ book: inout LedgerSnapshot, from prior: LedgerSnapshot) throws {
+    private func repairDependencies(_ book: inout LedgerSnapshot, from prior: LedgerSnapshot, retained: [Person]) throws {
         let rules = Set(book.recurringBills.map(\.id))
         for id in Set(book.pendingRecurringAmountEntries.map(\.billId)).subtracting(rules) {
             guard let rule = prior.recurringBills.first(where: { $0.id == id }) else { throw HistoryProblem.dependency }
@@ -551,7 +692,7 @@ final class LedgerHistory {
         needed.subtract(book.people.map(\.id))
         needed.remove(book.selfPerson.id)
         for id in needed {
-            guard let person = prior.people.first(where: { $0.id == id }) else { throw HistoryProblem.dependency }
+            guard let person = (prior.people + retained).first(where: { $0.id == id }) else { throw HistoryProblem.dependency }
             book.people.append(person)
             if book.balanceBasis[id] == nil { book.balanceBasis[id] = prior.balanceBasis[id] }
         }

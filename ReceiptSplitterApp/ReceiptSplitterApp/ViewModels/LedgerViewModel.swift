@@ -145,6 +145,12 @@ final class LedgerViewModel {
     @ObservationIgnored private var verifiedPrimary: LedgerSnapshot?
     @ObservationIgnored private var lastVerifiedSnapshot: LedgerSnapshot?
     @ObservationIgnored private var retiredFishIDs: [UUID]?
+    private(set) var moveHistory: MoveHistory?
+    private var excludedPantryReceiptItemIDs: [UUID]?
+    var pantryItems: [ReceiptItem] {
+        let excluded = Set(excludedPantryReceiptItemIDs ?? [])
+        return receiptItems.filter { !excluded.contains($0.id) }
+    }
 
     init(
         selfPerson: Person = Person(
@@ -171,6 +177,8 @@ final class LedgerViewModel {
         if restoring, let storage, let snapshot = storage.loadSnapshot() {
             let migratedBalanceBasis = Self.migratedBalanceBasis(from: snapshot)
             self.retiredFishIDs = snapshot.retiredFishIDs
+            self.excludedPantryReceiptItemIDs = snapshot.excludedPantryReceiptItemIDs
+            self.moveHistory = snapshot.moveHistory
             self.selfPerson = snapshot.selfPerson
             self.members = snapshot.people
             self.balanceBasis = migratedBalanceBasis
@@ -394,12 +402,14 @@ final class LedgerViewModel {
     func recordReceipt(_ receipt: Receipt, items: [ReceiptItem], shares: [ItemShare], onSaved: () -> Void = {}) {
         guard readOnlyReason == nil else { return }
         guard hasReceiptMembers(receipt, shares: shares) else { return }
+        let pendingPhoto = moveHistory?.pending.contains { $0.id == receipt.id } == true
         guard !receipts.contains(where: { $0.id == receipt.id }),
-              !(retiredFishIDs ?? []).contains(receipt.id) else { return }
+              pendingPhoto || !(retiredFishIDs ?? []).contains(receipt.id) else { return }
+        if pendingPhoto { retiredFishIDs?.removeAll { $0 == receipt.id } }
         receipts.append(receipt)
         receiptItems.append(contentsOf: items)
         itemShares.append(contentsOf: shares)
-
+        finishMovePhoto(receipt.id)
         recalculateBalances()
         if saveSnapshot(), storage != nil { onSaved() }
     }
@@ -988,6 +998,8 @@ final class LedgerViewModel {
             pendingRecurringAmountEntries: pendingRecurringAmountEntries
         )
         snapshot.retiredFishIDs = retiredFishIDs
+        snapshot.excludedPantryReceiptItemIDs = excludedPantryReceiptItemIDs
+        snapshot.moveHistory = moveHistory
         return snapshot
     }
 
@@ -1016,7 +1028,7 @@ final class LedgerViewModel {
 
     /// 还填不全的商品，按累计花费从高到低——先填花钱多的那几个。
     var pantryProfileGaps: [PantryProfileGap] {
-        PantryProfileResolver.gaps(receipts: receipts, items: receiptItems, profiles: pantryProfiles)
+        PantryProfileResolver.gaps(receipts: receipts, items: pantryItems, profiles: pantryProfiles)
     }
 
     /// 模型估出来的档案批量写入。
@@ -1050,7 +1062,7 @@ final class LedgerViewModel {
     /// 冰箱里有什么（按采购时间倒序）。生鲜之外的默认不列，见 `PantryPerishability`。
     func pantryStockBatches(includeNonPerishable: Bool = false, asOf: Date = .now) -> [PantryStockBatch] {
         PantryStockCalculator.batches(
-            receipts: receipts, items: receiptItems, records: pantryStockRecords,
+            receipts: receipts, items: pantryItems, records: pantryStockRecords,
             profiles: pantryProfiles, asOf: asOf, includeNonPerishable: includeNonPerishable
         )
     }
@@ -1288,7 +1300,7 @@ final class LedgerViewModel {
         let incoming = Set(snapshot.receipts.map(\.id) + snapshot.settlements.map(\.id))
         retireFishIDs((receipts.map(\.id) + settlements.map(\.id)).filter { !incoming.contains($0) })
         applySnapshot(snapshot)
-        if saveSnapshot(origin: .migration), storage != nil { onSaved() }
+        if saveSnapshot(origin: .migration, title: "导入了一份备份（\(snapshot.receipts.count) 笔）"), storage != nil { onSaved() }
     }
 
     @MainActor
@@ -1311,7 +1323,41 @@ final class LedgerViewModel {
         onFishChange?()
     }
 
+    private func finishMovePhoto(_ id: UUID) {
+        guard moveHistory?.pending.contains(where: { $0.id == id }) == true else { return }
+        moveHistory?.pending.removeAll { $0.id == id }
+        moveHistory?.handled.append(id)
+    }
+
+    func dismissMovePhoto(_ id: UUID) {
+        guard readOnlyReason == nil, let photo = moveHistory?.pending.first(where: { $0.id == id }) else { return }
+        finishMovePhoto(id)
+        saveSnapshot(origin: .migration, title: "不记这张旧小票：\(photo.merchantName)")
+    }
+
+    @discardableResult
+    @MainActor func commitMove(_ plan: MovePlan, defaults: UserDefaults = .standard) throws -> HistoryStep? {
+        guard let storage, readOnlyReason == nil, currentSnapshot == plan.base else {
+            throw MoveProblem("账本变了，请重新打开文件核对。")
+        }
+        let next = plan.result
+        guard next != plan.base else { return nil }
+        try history.moveImages.prepare(plan.images)
+        let prior = history.steps.last?.id
+        guard persist(next, to: storage, origin: .migration, title: plan.title) else {
+            throw MoveProblem("没有确认保存成功，请重新打开小鱼核对账本。")
+        }
+        let step = history.steps.last
+        retiredFishIDs = next.retiredFishIDs
+        applySnapshot(next)
+        next.moveHistory?.project(to: defaults)
+        onFishChange?()
+        return step?.id != prior && step?.origin == .migration ? step : nil
+    }
+
     private func applySnapshot(_ snapshot: LedgerSnapshot) {
+        excludedPantryReceiptItemIDs = snapshot.excludedPantryReceiptItemIDs
+        moveHistory = snapshot.moveHistory
         selfPerson = snapshot.selfPerson
         members = snapshot.people
         // File backups carry opening balances, not pre-migration cached totals.
@@ -1364,14 +1410,14 @@ final class LedgerViewModel {
     }
 
     @discardableResult
-    private func saveSnapshot(origin: HistoryOrigin = .phone) -> Bool {
+    private func saveSnapshot(origin: HistoryOrigin = .phone, title: String? = nil) -> Bool {
         guard readOnlyReason == nil else { return false }
         guard let storage else { return true }
         // Compare before upgrading legacy metadata. Reimporting the same book is not a save.
         guard currentSnapshot != lastVerifiedSnapshot else { return false }
         if retiredFishIDs == nil { retiredFishIDs = [] }
         let snapshot = currentSnapshot
-        guard persist(snapshot, to: storage, origin: origin) else {
+        guard persist(snapshot, to: storage, origin: origin, title: title) else {
             // Restore only the UI. Disk may already contain the attempted change.
             if let previous = lastVerifiedSnapshot {
                 retiredFishIDs = previous.retiredFishIDs

@@ -66,12 +66,47 @@ extension LedgerHistory {
     }
 }
 
+private struct HistoryTitle: View {
+    let text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize, let i = text.firstIndex(where: { $0 == "$" || $0 == "¥" }) {
+            let amounts = String(text[i...]).replacingOccurrences(of: " → ", with: "\n→ ")
+                .replacingOccurrences(of: "等 ", with: "\n等 ")
+            Text(String(text[..<i]) + "\n" + amounts).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct LedgerHistoryView: View {
     let ledger: LedgerViewModel
     var receiptID: UUID?
     @State private var query = ""
     @State private var pantry = false
     @State private var limit = 80
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @ViewBuilder private func summary(_ title: String) -> some View {
+        if typeSize.isAccessibilitySize {
+            HistoryTitle(text: title)
+        } else if let amount = title.firstIndex(where: { $0 == "$" || $0 == "¥" }) {
+            let tail = title[amount...]
+            let end = tail.firstIndex(of: "等") ?? title.endIndex
+            HStack(spacing: 0) {
+                Text(String(title[..<amount])).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
+                Text(String(title[amount..<end])).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(2)
+                if end < title.endIndex { Text(String(title[end...])).lineLimit(1).minimumScaleFactor(0.85) }
+            }
+            .font(.subheadline.weight(.medium))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+        } else {
+            Text(title).lineLimit(1)
+        }
+    }
 
     var body: some View {
         let history = ledger.history
@@ -99,7 +134,10 @@ struct LedgerHistoryView: View {
                         NavigationLink {
                             HistoryDetailView(ledger: ledger, step: step)
                         } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: Space.md) {
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+                                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.md))
+                            layout {
                                 Text(step.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
                                     .font(.subheadline.monospacedDigit())
                                     .foregroundStyle(AppTheme.muted)
@@ -108,12 +146,14 @@ struct LedgerHistoryView: View {
                                     Text(step.origin.label)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.primary)
-                                    Text(step.title).font(.body.weight(.medium))
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    summary(step.title).font(.body.weight(.medium))
                                 }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.muted)
+                                if !typeSize.isAccessibilitySize {
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.muted)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(Space.md)
                             .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.compact))
                         }
@@ -149,7 +189,7 @@ struct HistoryDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.lg) {
                 Text("\(step.moment) · \(step.origin.label)").font(.subheadline).foregroundStyle(AppTheme.muted)
-                Text(step.title).font(.title2.bold())
+                HistoryTitle(text: step.title).font(.title2.bold())
                 if let change = try? ledger.history.comparison(step) {
                     if ledger.history.steps.first == step {
                         Text("当时有 \(change.after.receipts.count) 笔账，\(change.after.people.count) 位其他成员。")
@@ -212,7 +252,7 @@ struct HistoryConfirmView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.lg) {
                 Text(plan.wholeBook ? plan.title : "撤掉这一步").font(.title2.bold())
-                if !plan.wholeBook { Text(plan.step.title).font(.headline) }
+                if !plan.wholeBook { HistoryTitle(text: plan.step.title).font(.headline) }
                 if plan.conflict {
                     Label("这一步里的内容后来又改过。继续会覆盖后来的修改，请核对下面的变化。", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(AppTheme.negative)
@@ -247,6 +287,7 @@ struct HistoryConfirmView: View {
 
 private struct HistoryChanges: View {
     let change: HistoryComparison
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let cards = change.cards
@@ -280,13 +321,16 @@ private struct HistoryChanges: View {
     }
 
     private func heading(_ card: HistoryCard) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.sm))
+        return layout {
             Text(card.kind)
                 .font(.subheadline.bold())
                 .foregroundStyle(card.kind == "去掉" ? AppTheme.negative : AppTheme.primary)
             Text(card.title).font(.headline)
             if let amount = card.fields.first(where: { $0.name == "金额" }) {
-                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(amount.new ?? amount.old ?? "").font(.subheadline.monospacedDigit())
             }
         }
@@ -444,6 +488,19 @@ extension HistoryComparison {
             var c = card(a, b, "冰箱 · \(name ?? "库存")")
             c.add("用完日期", a.map { AppDateFormat.civilDay($0.finishedAt) }, b.map { AppDateFormat.civilDay($0.finishedAt) })
             c.add("丢掉", a.map { "\($0.wastedFraction * 100)%" }, b.map { "\($0.wastedFraction * 100)%" })
+            cards.append(c)
+        }
+        for (a, b) in pairs(before.moveHistory?.pending ?? [], after.moveHistory?.pending ?? []) where a != b {
+            guard let photo = b ?? a else { continue }
+            var c = card(a, b, "待记小票 · \(photo.merchantName)")
+            c.add("金额", a.map { Money(minorUnits: $0.totalMinor, currency: $0.currency).displayString },
+                  b.map { Money(minorUnits: $0.totalMinor, currency: $0.currency).displayString })
+            c.add("日期", a?.dateISO8601, b?.dateISO8601)
+            cards.append(c)
+        }
+        if before.excludedPantryReceiptItemIDs != after.excludedPantryReceiptItemIDs {
+            var c = HistoryCard(title: "不放进冰箱的商品", kind: "改动")
+            c.add("件数", "\(before.excludedPantryReceiptItemIDs?.count ?? 0)", "\(after.excludedPantryReceiptItemIDs?.count ?? 0)")
             cards.append(c)
         }
         if before.receipts.map(\.id) != after.receipts.map(\.id), tickets.isEmpty {

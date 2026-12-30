@@ -25,6 +25,8 @@ struct LedgerSnapshot: Codable, Equatable, Sendable {
     /// Local only. Absence denotes a pre-migration store. A new write records
     /// normalized opening balances and any deleted ticket IDs in the same blob.
     var retiredFishIDs: [UUID]?
+    var excludedPantryReceiptItemIDs: [UUID]?
+    var moveHistory: MoveHistory?
 
     init(
         selfPerson: Person,
@@ -63,6 +65,8 @@ struct LedgerSnapshot: Codable, Equatable, Sendable {
         receipts = try c.decode([Receipt].self, forKey: .receipts)
         receiptItems = try c.decode([ReceiptItem].self, forKey: .receiptItems)
         itemShares = try c.decode([ItemShare].self, forKey: .itemShares)
+        excludedPantryReceiptItemIDs = try c.decodeIfPresent([UUID].self, forKey: .excludedPantryReceiptItemIDs)
+        moveHistory = try c.decodeIfPresent(MoveHistory.self, forKey: .moveHistory)
         retiredFishIDs = try c.decodeIfPresent([UUID].self, forKey: .retiredFishIDs)
         pantryProfiles = c.contains(.pantryProfiles) ? try c.decode([PantryProfile].self, forKey: .pantryProfiles) : []
         pantryStockRecords = c.contains(.pantryStockRecords) ? try c.decode([PantryStockRecord].self, forKey: .pantryStockRecords) : []
@@ -79,7 +83,7 @@ struct LedgerSnapshot: Codable, Equatable, Sendable {
 
     /// Some Core decoders deliberately default an unknown category, malformed
     /// weight or nutrition. Refuse any such loss before a write or an export.
-    fileprivate func checkFields(in object: Any?) throws {
+    func checkFields(in object: Any?) throws {
         guard var original = object as? [String: Any],
               selfPerson.isSelf, !people.contains(where: \.isSelf),
               Set(([selfPerson] + people).map(\.id)).count == people.count + 1,
@@ -177,6 +181,7 @@ enum LedgerBackup {
         guard checkedMemberIDs(in: snapshot) != nil else { throw LedgerBackupError.unrecognizedFormat }
         var portable = snapshot
         portable.retiredFishIDs = nil
+        portable.moveHistory = nil
         let envelope = LedgerBackupEnvelope(
             format: LedgerBackupEnvelope.currentFormat,
             version: LedgerBackupEnvelope.currentVersion,
@@ -194,7 +199,7 @@ enum LedgerBackup {
             envelope = try JSONDecoder().decode(LedgerBackupEnvelope.self, from: data)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   Set(object.keys) == ["format", "version", "exportedAt", "snapshot"],
-                  envelope.snapshot.retiredFishIDs == nil else { throw LedgerBackupError.unrecognizedFormat }
+                  envelope.snapshot.retiredFishIDs == nil, envelope.snapshot.moveHistory == nil else { throw LedgerBackupError.unrecognizedFormat }
             try envelope.snapshot.checkFields(in: object["snapshot"])
         } catch {
             // Not a backup envelope at all (foreign or corrupted file).
@@ -319,6 +324,14 @@ extension LedgerBackup {
     /// The ordinary v1 snapshot is the wire schema. Only local bookkeeping,
     /// OCR text/layout and non-accounting source lines stay on the phone.
     static func fishSnapshot(_ snapshot: LedgerSnapshot, zone: TimeZone = .current) throws -> LedgerSnapshot {
+        try checkedSnapshot(snapshot, zone: zone, moving: false)
+    }
+
+    static func validateMove(_ snapshot: LedgerSnapshot) throws {
+        _ = try checkedSnapshot(snapshot, zone: .current, moving: true)
+    }
+
+    private static func checkedSnapshot(_ snapshot: LedgerSnapshot, zone: TimeZone, moving: Bool) throws -> LedgerSnapshot {
         guard let people = checkedMemberIDs(in: snapshot) else { throw FishDraftIssue.invalid }
         let receipts = Set(snapshot.receipts.map(\.id))
         let items = Set(snapshot.receiptItems.map(\.id))
@@ -359,12 +372,20 @@ extension LedgerBackup {
         let splits = Dictionary(grouping: snapshot.itemShares, by: \.receiptItemId)
         var book = snapshot
         book.retiredFishIDs = nil
+        book.excludedPantryReceiptItemIDs = nil
+        book.moveHistory = nil
         var gap: SplitGap?
         for i in book.receipts.indices {
-            let receipt = book.receipts[i]
+            var receipt = book.receipts[i]
             let rows = lines[receipt.id, default: []]
+            if let diff = totalDifference(receipt, rows), moving || canRound(receipt, diff) {
+                receipt.rawTotalMinor += diff
+                book.receipts[i] = receipt
+            }
             if let row = try checkFishRows(receipt, items: rows, shares: rows.flatMap { splits[$0.id, default: []] }) {
-                guard receipt.desktopRevision == nil else { throw FishDraftIssue.invalid }
+                // Never hide an invalid total behind an incomplete split.
+                guard receipt.desktopRevision == nil, receipt.rawTotalMinor == snapshot.receipts[i].rawTotalMinor
+                else { throw FishDraftIssue.invalid }
                 if gap == nil {
                     gap = SplitGap(receiptIndex: i, rowIndex: row.index, missing: row.missing)
                 }

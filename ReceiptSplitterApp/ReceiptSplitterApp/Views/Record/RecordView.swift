@@ -96,6 +96,7 @@ struct RecordView: View {
                     }
                     .disabled(!viewModel.canStartPhoto)
 
+                    MoveInbox(ledger: ledgerViewModel)
                     Spacer(minLength: 12)
 
                     Button(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
