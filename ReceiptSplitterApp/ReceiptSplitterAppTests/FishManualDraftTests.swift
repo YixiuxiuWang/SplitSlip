@@ -302,6 +302,32 @@ final class FishManualDraftTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(f.link.uploads.last).reviewID)
     }
 
+    func testHandoverInProgressStopsMoveAndReturn() throws {
+        let f = fixture()
+        try f.seed(8)
+        f.session.prepare(f.ledger)
+        f.ledger.onFishChange = nil
+        let start = try XCTUnwrap(f.ledger.history.steps.first)
+        let move = try MovePlan.make(MovePackage(old: noodles(10)), into: f.ledger.currentSnapshot)
+        let step = try XCTUnwrap(f.ledger.commitMove(move))
+        let before = f.ledger.currentSnapshot
+        // The fish's entry is noted as being written, but the app stopped before it was in the book.
+        try f.queue().begin(plan(add(12, "茶", 500, [500]), before))
+        var other = try noodles(20)
+        other.receipts[0].merchantName = "别的店"
+        let next = try MovePlan.make(MovePackage(old: other), into: before)
+        XCTAssertEqual(next.added.count, 1)
+        XCTAssertThrowsError(try f.ledger.commitMove(next)) { XCTAssertEqual($0 as? HistoryProblem, .busy) }
+        for (target, whole) in [(step, false), (start, true)] {
+            let back = try f.ledger.historyPlan(target, wholeBook: whole)
+            XCTAssertThrowsError(try f.ledger.restoreHistory(back)) { XCTAssertEqual($0 as? HistoryProblem, .busy) }
+        }
+        XCTAssertEqual(f.ledger.currentSnapshot, before)
+        XCTAssertTrue(try f.queue().recover(f.ledger))
+        try f.ledger.commitMove(MovePlan.make(MovePackage(old: other), into: f.ledger.currentSnapshot))
+        XCTAssertEqual(f.ledger.receipts.count, 3)
+    }
+
     func testReimportOfSamePortableBookDoesNotRequestReview() async throws {
         var initial = try noodles(10)
         initial.retiredFishIDs = [id(99)]
