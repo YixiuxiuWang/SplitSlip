@@ -176,6 +176,17 @@ struct RecordView: View {
         !ledgerViewModel.pendingRecurringAmountEntries.isEmpty
     }
 
+    private struct CaptureButtonStyle: ButtonStyle {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .brightness(configuration.isPressed ? -0.14 : 0)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+
     private var captureOptions: some View {
         AdaptivePair(stacked: typeSize.isAccessibilitySize) {
             Button { showPhotoPicker = true } label: {
@@ -186,7 +197,7 @@ struct RecordView: View {
                 captureTile("手动录入", icon: "square.and.pencil")
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CaptureButtonStyle())
         .disabled(!viewModel.canStartPhoto)
         .moduleCard()
     }
@@ -303,12 +314,33 @@ struct RecordView: View {
 
     private var header: some View {
         HeroPanel(floatingCard: true) {
-            AdaptiveHStack(spacing: 8) {
-                HeroPanelTitle(title: "记账", subtitle: "拍照、上传或手动录入")
-                DarkCurrencyPicker(selection: Binding(
-                    get: { viewModel.selectedCurrency },
-                    set: { viewModel.selectedCurrency = $0 }
-                ))
+            let title = HeroPanelTitle(title: "记账", subtitle: "拍照、上传或手动录入")
+            let currency = DarkCurrencyPicker(selection: Binding(
+                get: { viewModel.selectedCurrency },
+                set: { viewModel.selectedCurrency = $0 }
+            ))
+            let plainHeader = AdaptiveHStack(spacing: 8) {
+                title
+                currency
+            }
+            if typeSize.isAccessibilitySize {
+                plainHeader
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        let fishWidth: CGFloat = 80
+                        // 先给鱼留出完整宽度，露出部分不增加标题行高度。
+                        title
+                            .padding(.trailing, fishWidth + 16)
+                            .overlay(alignment: .bottomTrailing) {
+                                FishFigure(pose: .peek, width: fishWidth)
+                                    .padding(.trailing, 8)
+                                    .offset(y: Space.md + Space.xs)
+                            }
+                        currency
+                    }
+                    plainHeader
+                }
             }
             Button(action: openCamera) {
                 AdaptiveHStack(spacing: Space.lg, alignment: .center) {
@@ -333,7 +365,7 @@ struct RecordView: View {
                             in: RoundedRectangle(cornerRadius: Radius.module))
                 .contentShape(RoundedRectangle(cornerRadius: Radius.module))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CaptureButtonStyle())
             .disabled(!viewModel.canStartPhoto)
             .padding(.bottom, Space.lg)
         }
