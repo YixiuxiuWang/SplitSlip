@@ -605,6 +605,30 @@ final class UISnapshotHarnessTests: XCTestCase {
         ]
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private static func fixture(_ count: Int) -> LedgerViewModel {
+        let base = LedgerViewModel(people: [], initialBalances: [:]).currentSnapshot
+        let book = FishUIFixture.ledger.sample(base: base, count: count)
+        return LedgerViewModel(selfPerson: book.selfPerson, people: Array(book.people.prefix(min(count, 10))),
+                               initialBalances: [:], receipts: book.receipts, receiptItems: book.receiptItems,
+                               itemShares: book.itemShares)
+    }
+
+    func testSyntheticLedgerHasExpectedShapeAndBalances() throws {
+        let book = Self.fixture(106)
+        XCTAssertEqual(book.people.count, 10)
+        XCTAssertTrue(book.people.allSatisfy { (2...3).contains($0.name.count) && $0.name.allSatisfy(\.isUppercase) })
+        XCTAssertEqual(book.receipts.count, 106)
+        XCTAssertEqual(book.receipts.filter { $0.category == nil }.count, 53)
+        XCTAssertEqual(book.receipts.filter { $0.merchantName.isEmpty }.count, 7)
+        XCTAssertTrue(book.receipts.allSatisfy { $0.merchantName == $0.merchantName.uppercased() })
+        let friend = try XCTUnwrap(book.people.first { $0.name == "AK" })
+        XCTAssertEqual(book.balances[friend.id]?.usd, 1_275)
+        XCTAssertTrue(LedgerBackup.mismatches(book.currentSnapshot).isEmpty)
+        XCTAssertEqual(Self.fixture(1).receipts.count, 1)
+    }
+    #endif
+
     private static func additionalScreens() -> [Screen] {
         let book = demoSharedLedger()
         let friend = book.people[0]
@@ -620,7 +644,14 @@ final class UISnapshotHarnessTests: XCTestCase {
             FishArrival(id: receipt.id, targetID: nil, kind: .add, name: receipt.merchantName,
                         amountMinor: receipt.rawTotalMinor, currency: receipt.currency, receivedAt: receipt.date)
         }
-        return [
+        var extra: [Screen] = [page("sync-busy", FishSyncContent(ledger: book, waiting: nil, busy: true))]
+        #if DEBUG && targetEnvironment(simulator)
+        let many = fixture(106)
+        extra.append(sheet("ledger-one", LedgerView(viewModel: fixture(1))))
+        extra.append(Screen(name: "ledger-many", content: AnyView(LedgerView(viewModel: many)), height: 2250))
+        extra.append(page("shops-long", AllReceiptsView(viewModel: many), height: 1550))
+        #endif
+        return extra + [
             page("sync-arrivals", FishArrivalList(ledger: book, recent: arrivals)),
             page("sync-resend", FishSyncContent(ledger: book, waiting: .resend, issue: .declined)),
             page("manual", ManualReceiptEntryView(ledgerViewModel: book, defaultCurrency: .usd, onReceiptSaved: {})),

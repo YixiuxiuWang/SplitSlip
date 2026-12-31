@@ -34,7 +34,12 @@ struct RootTabView: View {
     @EnvironmentObject private var fishSession: FishManualSession
 
     init(ledger: LedgerViewModel) {
+        #if DEBUG && targetEnvironment(simulator)
+        let defaults = FishUIFixture.current == nil ? UserDefaults.standard : FishUIFixture.defaults
+        if ledger.readOnlyReason == nil { ledger.moveHistory?.project(to: defaults) }
+        #else
         if ledger.readOnlyReason == nil { ledger.moveHistory?.project(to: .standard) }
+        #endif
         _selectedTab = State(initialValue: .record)
         _ledgerViewModel = State(initialValue: ledger)
         _settingsViewModel = State(initialValue: SettingsViewModel())
@@ -43,6 +48,9 @@ struct RootTabView: View {
     var body: some View {
         Group { content }
             .onOpenURL { url in
+                #if DEBUG && targetEnvironment(simulator)
+                guard FishUIFixture.current == nil else { return }
+                #endif
                 if url.isFileURL && url.pathExtension.lowercased() == "json" && ledgerViewModel.readOnlyReason == nil {
                     moveFile = MoveFile(url: url)
                 }
@@ -58,6 +66,9 @@ struct RootTabView: View {
                    moveFile == nil { moveFile = MoveFile(url: drop) }
             }
             .task(id: scenePhase == .active) {
+                #if DEBUG && targetEnvironment(simulator)
+                guard FishUIFixture.current == nil else { return }
+                #endif
                 guard scenePhase == .active else { return }
                 await fishSession.runForeground(ledgerViewModel, pairing: fishPairing)
             }
@@ -127,6 +138,9 @@ struct RootTabView: View {
         }
         .environmentObject(fishPairing)
         .task(id: scenePhase == .active ? fishPairing.checkID : nil) {
+            #if DEBUG && targetEnvironment(simulator)
+            guard FishUIFixture.current == nil else { return }
+            #endif
             if scenePhase == .active { await fishSession.runPairing(fishPairing) }
         }
         .overlay(alignment: .bottom) {

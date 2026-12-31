@@ -27,6 +27,9 @@ struct UserDefaultsAppSettingsStore: AppSettingsStoring {
         self.defaultCurrencyKey = defaultCurrencyKey
         self.defaultPayerKey = defaultPayerKey
         self.monthlyBudgetKeyPrefix = monthlyBudgetKeyPrefix
+        #if DEBUG && targetEnvironment(simulator)
+        let userDefaults = FishUIFixture.current == nil ? userDefaults : FishUIFixture.defaults
+        #endif
         self.userDefaults = userDefaults
     }
 

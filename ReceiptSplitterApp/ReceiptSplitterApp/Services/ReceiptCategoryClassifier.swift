@@ -17,6 +17,9 @@ final class UserDefaultsMerchantCategoryMemory: MerchantCategoryMemorizing, @unc
     private let capacity = 300
 
     init(defaults: UserDefaults = .standard) {
+        #if DEBUG && targetEnvironment(simulator)
+        let defaults = FishUIFixture.current == nil ? defaults : FishUIFixture.defaults
+        #endif
         self.defaults = defaults
     }
 

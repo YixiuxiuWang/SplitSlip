@@ -218,6 +218,9 @@ final class FishReceiptClient: FishReceiptComputing, FishLedgerTransport {
     deinit { session?.invalidateAndCancel() }
 
     static func configured() -> FishReceiptClient? {
+        #if DEBUG && targetEnvironment(simulator)
+        guard FishUIFixture.current == nil else { return nil }
+        #endif
         guard let pairing = try? FishPairing.current() else { return nil }
         return FishReceiptClient(pairing: pairing)
     }

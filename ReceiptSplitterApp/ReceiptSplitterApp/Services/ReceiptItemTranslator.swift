@@ -20,6 +20,9 @@ final class UserDefaultsReceiptItemTranslationCache: ReceiptItemTranslationCachi
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
+        #if DEBUG && targetEnvironment(simulator)
+        let defaults = FishUIFixture.current == nil ? defaults : FishUIFixture.defaults
+        #endif
         self.defaults = defaults
     }
 

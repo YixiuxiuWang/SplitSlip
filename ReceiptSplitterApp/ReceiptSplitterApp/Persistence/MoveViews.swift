@@ -5,9 +5,17 @@ import UniformTypeIdentifiers
 struct MoveFile: Identifiable, Sendable {
     let url: URL
     var id: URL { url }
-    static var drop: URL { URL.documentsDirectory.appending(path: "搬家包.json") }
+    static var drop: URL {
+        #if DEBUG && targetEnvironment(simulator)
+        if FishUIFixture.current != nil { return FishUIFixture.directory.appending(path: "搬家包.json") }
+        #endif
+        return URL.documentsDirectory.appending(path: "搬家包.json")
+    }
 
     func read() throws -> Data {
+        #if DEBUG && targetEnvironment(simulator)
+        if FishUIFixture.current != nil && url != Self.drop { throw MoveProblem("测试只可读取合成搬家包。") }
+        #endif
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         return try Data(contentsOf: url)
@@ -72,8 +80,13 @@ struct MoveFlow: View {
             if let plan, !completed {
                 MoveCommitButton(plan: plan) {
                     do {
-                        committedStep = try ledger.commitMove(plan)
-                        if let currency = UserDefaults.standard.string(forKey: MoveExtras.currencyKey).flatMap(Currency.init(rawValue:)),
+                        #if DEBUG && targetEnvironment(simulator)
+                        let defaults = FishUIFixture.current == nil ? UserDefaults.standard : FishUIFixture.defaults
+                        #else
+                        let defaults = UserDefaults.standard
+                        #endif
+                        committedStep = try ledger.commitMove(plan, defaults: defaults)
+                        if let currency = defaults.string(forKey: MoveExtras.currencyKey).flatMap(Currency.init(rawValue:)),
                            settings.defaultCurrency != currency { settings.updateDefaultCurrency(currency) }
                         completed = true
                         cleanup(close: false)
