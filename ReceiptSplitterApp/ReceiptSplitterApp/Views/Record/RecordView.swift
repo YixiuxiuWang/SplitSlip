@@ -206,7 +206,7 @@ struct RecordView: View {
         VStack(spacing: Space.sm) {
             Image(systemName: icon).font(.title2.weight(.semibold))
                 .foregroundStyle(AppTheme.primary).accessibilityHidden(true)
-            Text(title).font(.rowTitle)
+            Text(title).font(.rowTitle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, Space.xs)
         .moduleTile()
@@ -319,28 +319,15 @@ struct RecordView: View {
                 get: { viewModel.selectedCurrency },
                 set: { viewModel.selectedCurrency = $0 }
             ))
-            let plainHeader = AdaptiveHStack(spacing: 8) {
-                title
-                currency
-            }
-            if typeSize.isAccessibilitySize {
-                plainHeader
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        let fishWidth: CGFloat = 80
-                        // 先给鱼留出完整宽度，露出部分不增加标题行高度。
-                        title
-                            .padding(.trailing, fishWidth + 16)
-                            .overlay(alignment: .bottomTrailing) {
-                                FishFigure(pose: .peek, width: fishWidth)
-                                    .padding(.trailing, 8)
-                                    .offset(y: Space.md + Space.xs)
-                            }
-                        currency
-                    }
-                    plainHeader
+            AdaptiveHStack(spacing: 8) {
+                NetLayout {
+                    title.fixedSize(horizontal: false, vertical: true)
+                    Image(decorative: "Fish-peek")
+                        .resizable().scaledToFit().frame(maxWidth: 80)
+                        .offset(y: Space.md + 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
+                currency
             }
             Button(action: openCamera) {
                 AdaptiveHStack(spacing: Space.lg, alignment: .center) {
