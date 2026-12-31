@@ -129,16 +129,30 @@ struct SettingsView: View {
                         Text("默认付款人")
                             .font(.rowTitle)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Picker("默认付款人", selection: Binding(
-                            get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
-                            set: { viewModel.updateDefaultPayer($0) }
-                        )) {
-                            ForEach([ledgerViewModel.selfPerson] + ledgerViewModel.people) { person in
-                                Text(person.name).tag(person.id)
+                        let people = [ledgerViewModel.selfPerson] + ledgerViewModel.people
+                        let current = resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel)
+                        let name = people.first(where: { $0.id == current })?.name ?? ledgerViewModel.selfPerson.name
+                        Menu {
+                            Picker("默认付款人", selection: Binding(
+                                get: { current },
+                                set: { viewModel.updateDefaultPayer($0) }
+                            )) {
+                                ForEach(people) { person in
+                                    Text(person.name).tag(person.id)
+                                }
                             }
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                Text(name)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("默认付款人")
+                            .accessibilityValue(name)
                         }
-                        .pickerStyle(.menu)
-                        .padding(.trailing, -Space.md)
                         .tint(AppTheme.primary)
                     }
                     .padding(.vertical, 6)
