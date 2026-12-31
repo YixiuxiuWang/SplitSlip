@@ -146,9 +146,13 @@ struct LedgerView: View {
     private func netAmount(_ net: Int, hasDebt: Bool) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             Text(net == 0 && hasDebt ? "净额 · 收付相抵" : netLabel(net))
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(AppTheme.onHeroMuted)
-            Text(AmountFormatter.signed(net, currency: selectedCurrency))
+            let value = AmountFormatter.signed(net, currency: selectedCurrency)
+            Text(value)
+                .accessibilityLabel("净额")
+                .accessibilityValue(value)
                 .displayNumber(size: netSize)
                 .foregroundStyle(net >= 0 ? AppTheme.onHero : AppTheme.onHeroDebt)
                 .lineLimit(1).minimumScaleFactor(0.2)
@@ -157,8 +161,8 @@ struct LedgerView: View {
     }
 
     private func netLabel(_ net: Int) -> String {
-        if net > 0 { return "净额 · 别人共欠我" }
-        if net < 0 { return "净额 · 我共欠别人" }
+        if net > 0 { return "净额 · 别人欠我" }
+        if net < 0 { return "净额 · 我欠别人" }
         return "净额 · 已结清"
     }
 
