@@ -612,7 +612,9 @@ struct SplitMatrixView: View {
             guard !justPaintedKeys.contains(PaintKey(itemId: item.id, personId: person.id)) else { return }
             viewModel.toggle(person: person, for: item)
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(person.name)，\(item.name)")
+        .accessibilityAction { viewModel.toggle(person: person, for: item) }
         // 金额胶囊本身已经 accessibilityHidden，把数字并进这里，否则读屏听不到钱。
         .accessibilityValue(isSelected ? "已选择\(amountText.map { "，\($0)" } ?? "")" : "未选择")
         .accessibilityAddTraits(.isButton)
