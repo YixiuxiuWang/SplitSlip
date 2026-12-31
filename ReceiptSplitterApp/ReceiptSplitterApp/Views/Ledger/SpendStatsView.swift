@@ -13,6 +13,7 @@ struct SpendStatsView: View {
     @State private var section: StatsSection
     @State private var windowCount: Int = 8
     @ScaledMetric(relativeTo: .caption) private var trendChartHeight: CGFloat = 152
+    @ScaledMetric(relativeTo: .largeTitle) private var amountSize: CGFloat = 40
 
     init(
         viewModel: LedgerViewModel,
@@ -136,8 +137,11 @@ struct SpendStatsView: View {
                 if !viewModel.receipts.isEmpty {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text(period.currentLabel).font(.supporting).foregroundStyle(AppTheme.onHeroMuted)
-                        Text(Money(minorUnits: currentSpendMinor, currency: selectedCurrency).displayString)
-                            .displayNumber().foregroundStyle(AppTheme.onHero)
+                        let value = Money(minorUnits: currentSpendMinor, currency: selectedCurrency).displayString
+                        Text(value)
+                            .accessibilityLabel(period.currentLabel)
+                            .accessibilityValue(value)
+                            .displayNumber(size: amountSize).foregroundStyle(AppTheme.onHero)
                             .lineLimit(1).minimumScaleFactor(0.3)
                     }
                     .padding(.bottom, Space.lg)
@@ -208,7 +212,7 @@ struct SpendStatsView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Money(minorUnits: Int(perDay.rounded()), currency: selectedCurrency).displayString)
-                    .displayNumber()
+                    .displayNumber(size: amountSize)
                     .foregroundStyle(Self.dailyCostTint)
                 Text("/ 天")
                     .font(.fieldLabel)

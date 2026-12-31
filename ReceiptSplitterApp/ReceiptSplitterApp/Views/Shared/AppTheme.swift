@@ -222,20 +222,24 @@ struct PillSegmentedControl<Value: Hashable>: View {
                         .minimumScaleFactor(0.7)
                         .frame(width: fills ? nil : fixedSegmentWidth)
                         .padding(.horizontal, fills ? 8 : (fixedSegmentWidth == nil ? flexibleHorizontalPadding : 0))
-                        .frame(maxWidth: fills ? .infinity : nil)
-                        .frame(height: segmentHeight)
+                        .frame(minWidth: 44, maxWidth: fills ? .infinity : nil,
+                               minHeight: max(44, segmentHeight))
                         .background {
                             if selection == value {
                                 Capsule()
                                     .fill(AppTheme.primary)
                             }
                         }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(title(value))
                 .accessibilityValue(selection == value ? "已选择" : "")
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
             }
         }
         .padding(3)
+        .accessibilityElement(children: .contain)
         .background(AppTheme.chipTint)
         .clipShape(Capsule())
         .overlay {
@@ -789,6 +793,7 @@ struct DarkSegmentedControl<Value: Hashable>: View {
         }
         .padding(3)
         .background(Capsule().fill(AppTheme.onHero.opacity(0.12)))
+        .accessibilityElement(children: .contain)
     }
 
     // 拆成独立方法：整段写在 body 里编译器类型检查会超时。
@@ -804,9 +809,10 @@ struct DarkSegmentedControl<Value: Hashable>: View {
                 .foregroundStyle(textColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(minHeight: 36)
                 .padding(.horizontal, Space.md)
+                .frame(minWidth: 44, minHeight: 44)
                 .background { pill(isSelected: isSelected) }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title(value))
@@ -836,13 +842,16 @@ struct DarkCurrencyPicker: View {
             HStack(spacing: Space.xs) {
                 Text(selection.rawValue).font(.subheadline.weight(.semibold))
                 Image(systemName: "chevron.down").font(.caption.bold())
+                    .accessibilityHidden(true)
             }
             .foregroundStyle(AppTheme.onHero)
             .fixedSize()
             .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("货币")
+            .accessibilityValue(selection.rawValue)
         }
-        .accessibilityLabel("货币")
-        .accessibilityValue(selection.rawValue)
     }
 }
 
@@ -981,6 +990,7 @@ struct MetricStrip: View {
                         // 附属数字硬跳会显得它们是另一套东西。
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
 
                 if index < items.count - 1 {
                     if typeSize.isAccessibilitySize {

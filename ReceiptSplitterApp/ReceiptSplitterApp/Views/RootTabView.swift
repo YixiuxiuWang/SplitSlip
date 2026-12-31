@@ -220,7 +220,8 @@ private struct OceanTabBar: View {
                             .font(.system(size: 21, weight: .semibold))
                             .symbolVariant(isSelected ? .fill : .none)
                         Text(item.label)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(isSelected ? AppTheme.primary : AppTheme.quiet)
                     .frame(maxWidth: .infinity)
