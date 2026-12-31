@@ -669,9 +669,11 @@ struct ReceiptReviewView: View {
                         .background(AppTheme.surfaceTint)
                         .foregroundStyle(AppTheme.negative)
                         .clipShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("删除项目")
+                .accessibilityLabel("删除第 \(index + 1) 项，\(viewModel.itemName(at: index))")
             }
         }
         .padding(.vertical, Space.xs)
@@ -703,15 +705,17 @@ struct ReceiptReviewView: View {
     }
 
     private var continueButton: some View {
-        Button("继续分账") {
+        Button {
             // 到这一步商家名才算定下来（下拉框在商家输入框下面，用户常常是先改分类
             // 再回头改商家名）。用最终的名字记住这次选择，key 才不会记错店。
             viewModel.commitUserCategoryChoiceIfNeeded()
             showSplit = true
+        } label: {
+            Text("继续分账")
+                .font(.headline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .contentShape(Rectangle())
         }
-            .font(.headline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
             .background(viewModel.isValid ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
             .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())
