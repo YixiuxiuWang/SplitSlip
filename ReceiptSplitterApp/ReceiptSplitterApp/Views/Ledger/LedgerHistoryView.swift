@@ -64,10 +64,15 @@ private struct HistoryTitle: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if typeSize.isAccessibilitySize, let i = text.firstIndex(where: { $0 == "$" || $0 == "¥" }) {
+        if let i = text.firstIndex(where: { $0 == "$" || $0 == "¥" }) {
             let amounts = String(text[i...]).replacingOccurrences(of: " → ", with: "\n→ ")
                 .replacingOccurrences(of: "等 ", with: "\n等 ")
-            Text(String(text[..<i]) + "\n" + amounts).fixedSize(horizontal: false, vertical: true)
+            let prefix = i == text.startIndex ? "" : String(text[..<i]) + "\n"
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize { Text(text).fixedSize() }
+                Text(prefix + amounts).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityLabel(text)
         } else {
             Text(text).fixedSize(horizontal: false, vertical: true)
         }

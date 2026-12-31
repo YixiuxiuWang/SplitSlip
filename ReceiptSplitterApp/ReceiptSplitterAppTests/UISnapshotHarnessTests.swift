@@ -1710,3 +1710,120 @@ private final class SnapshotSettingsStore: AppSettingsStoring {
         }
     }
 }
+
+extension UISnapshotHarnessTests {
+    func testReviewMerchantFitsAtAX5() throws {
+        for (page, name) in [("review", "HAWAII SUPERMARKET"), ("review-unassigned", "COSTCO WHOLESALE")] {
+            let screen = try XCTUnwrap(Self.screens().first { $0.name == page })
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive })
+            let window = UIWindow(windowScene: scene)
+            defer { window.isHidden = true }
+            window.frame = CGRect(x: 0, y: 0, width: Self.iPhone15.width, height: screen.height ?? Self.iPhone15.height)
+            window.overrideUserInterfaceStyle = .light
+            let host = UIHostingController(rootView: screen.content.appRootEnvironment())
+            window.rootViewController = host
+            window.isHidden = false
+            host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            host.view.frame = window.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            host.view.layoutIfNeeded()
+
+            // An accessibility value still contains the complete string when the field draws an ellipsis.
+            var pending = [host.view!]
+            var found = false
+            while let view = pending.popLast() {
+                guard !view.isHidden, view.alpha > 0 else { continue }
+                pending.append(contentsOf: view.subviews)
+                if let field = view as? UITextField, field.text == name {
+                    found = true
+                    let font = try XCTUnwrap(field.font)
+                    let rect = field.textRect(forBounds: field.bounds)
+                    let visible = field.convert(rect.intersection(field.bounds), to: window).intersection(window.bounds)
+                    XCTAssertFalse(visible.isEmpty, page)
+                    let width = (name as NSString).size(withAttributes: [.font: font]).width
+                    XCTAssertLessThanOrEqual(width, visible.width + 0.5, "\(page) AX5: \(name)")
+                } else if let editor = view as? UITextView, editor.text == name {
+                    found = true
+                    let visible = editor.convert(editor.bounds, to: window).intersection(window.bounds)
+                    XCTAssertFalse(visible.isEmpty, page)
+                    let needed = editor.sizeThatFits(CGSize(width: visible.width, height: .greatestFiniteMagnitude))
+                    XCTAssertLessThanOrEqual(needed.height, visible.height + 1, "\(page) AX5: \(name)")
+                }
+            }
+            XCTAssertTrue(found, "\(page): no visible merchant input for \(name)")
+        }
+    }
+
+    func testHistoryAmountStaysTogetherOnSE() throws {
+        let screen = try XCTUnwrap(Self.screens().first { $0.name == "history-amount" })
+        let shot = Self.snapshot(screen.content, size: Self.iPhoneSE, style: .dark, contentSize: .large)
+        let image = try XCTUnwrap(shot.image)
+        let page = try XCTUnwrap(image.cgImage)
+        let pixels = try grayPixels(page)
+
+        // Render fresh one-line samples at the title's type size. Smaller amounts in detail rows don't count.
+        // Locate the unchanged amount first so a similar-looking 5 cannot stand in for the 8.
+        var previous = CGRect.null
+        for amount in ["$15.00", "$18.00"] {
+            let renderer = ImageRenderer(content: Text(verbatim: amount).font(.title2.bold()).dynamicTypeSize(.large)
+                .fixedSize().foregroundStyle(.white).background(Color.black))
+            renderer.scale = image.scale
+            let sample = try XCTUnwrap(renderer.cgImage)
+            let match = try locateTitleAmount(sample, in: pixels, width: page.width, height: page.height, excluding: previous)
+            previous = try XCTUnwrap(match, "history-amount SE: missing single-line \(amount) in title")
+        }
+    }
+
+    private func grayPixels(_ image: CGImage) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height)
+        try bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+
+    private func locateTitleAmount(_ sample: CGImage, in pixels: [UInt8], width: Int, height: Int,
+                                   excluding: CGRect) throws -> CGRect? {
+        let reference = try grayPixels(sample)
+        guard sample.width <= width, sample.height <= height else { return nil }
+        // Ignore antialiased edges and compare only high-confidence ink and background.
+        var ink = [Int](), paper = [Int]()
+        for y in stride(from: 0, to: sample.height, by: 2) {
+            for x in stride(from: 0, to: sample.width, by: 2) {
+                let brightness = reference[y * sample.width + x]
+                if brightness > 230 { ink.append(y * width + x) }
+                if brightness < 25 { paper.append(y * width + x) }
+            }
+        }
+        guard !ink.isEmpty, !paper.isEmpty else { return nil }
+        let anchor = ink[ink.count / 2]
+        var best = ink.count / 8
+        var result: CGRect?
+        for y in 0...(height - sample.height) {
+            search: for x in 0...(width - sample.width) {
+                let base = y * width + x
+                guard pixels[base + anchor] > 100 else { continue }
+                var misses = 0
+                for offset in ink where pixels[base + offset] < 100 {
+                    misses += 1
+                    if misses >= best { continue search }
+                }
+                for offset in paper where pixels[base + offset] > 165 {
+                    misses += 1
+                    if misses >= best { continue search }
+                }
+                let box = CGRect(x: x, y: y, width: sample.width, height: sample.height)
+                guard !box.intersects(excluding) else { continue }
+                best = misses
+                result = box
+                if best == 0 { return result }
+            }
+        }
+        return result
+    }
+}

@@ -169,7 +169,10 @@ struct ReceiptReviewView: View {
                 Text("商家")
                     .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
-                TextField("商家", text: $viewModel.parsedReceipt.merchantName)
+                TextField("商家", text: $viewModel.parsedReceipt.merchantName, axis: .vertical)
+                    .accessibilityIdentifier("review.merchant")
+                    .accessibilityLabel("商家")
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.title3.weight(.bold))
                     .textInputAutocapitalization(.words)
             }
