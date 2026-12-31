@@ -945,6 +945,11 @@ struct ReceiptDetailView: View {
 }
 
 struct MemberColorPicker: View {
+    private static let names = [
+        AppTheme.selfHex: "青蓝色", AppTheme.alexHex: "蓝色",
+        AppTheme.miaHex: "玫红色", AppTheme.benHex: "紫色",
+        AppTheme.warmHex: "紫红色", AppTheme.stoneHex: "蓝灰色"
+    ]
     @Binding var selectedColorHex: String
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: Space.sm)], spacing: Space.sm) {
@@ -966,8 +971,8 @@ struct MemberColorPicker: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("主题色")
-                    .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
+                    .accessibilityLabel("主题色，\(Self.names[colorHex] ?? colorHex)")
+                    .accessibilityAddTraits(AppTheme.displayHex(selectedColorHex) == colorHex ? .isSelected : [])
                 }
             }
 
