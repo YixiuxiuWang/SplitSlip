@@ -83,6 +83,24 @@ final class UISnapshotHarnessTests: XCTestCase {
         }
     }
 
+    /// 卡片要从页面底色里浮出来，轻卡介于两者之间。以前这几种颜色几乎一样，整页看着是平的一片。
+    func testCardsStandOutFromPage() {
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func contrast(_ first: Color, _ second: Color) -> Float {
+                let levels = [first, second].map { color in
+                    let rgb = color.resolve(in: environment)
+                    return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue + 0.05
+                }
+                return max(levels[0], levels[1]) / min(levels[0], levels[1])
+            }
+            XCTAssertGreaterThanOrEqual(contrast(AppTheme.surface, AppTheme.background), 1.12, "\(scheme) 主卡")
+            XCTAssertGreaterThanOrEqual(contrast(AppTheme.lightSurface, AppTheme.background), 1.05, "\(scheme) 轻卡")
+            XCTAssertGreaterThanOrEqual(contrast(AppTheme.surfaceTint, AppTheme.surface), 1.08, "\(scheme) 卡里的小块")
+        }
+    }
+
     func testModuleTextContrast() {
         for scheme in [ColorScheme.light, .dark] {
             var environment = EnvironmentValues()
