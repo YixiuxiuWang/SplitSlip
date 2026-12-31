@@ -3,6 +3,14 @@ import XCTest
 @testable import ReceiptSplitterApp
 
 final class ReceiptSplitterAppTests: XCTestCase {
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testFixtureExportsAreIsolated() {
+        let path = SettingsView.exportDirectory(for: .ledger)
+        XCTAssertNotEqual(path, SettingsView.exportDirectory(for: nil))
+        XCTAssertEqual(path.deletingLastPathComponent().path, FishUIFixture.directory.path)
+    }
+    #endif
+
     func testReceiptSplitterCorePackageIsLinked() {
         XCTAssertEqual(ReceiptSplitterCore.version, "0.1.0")
     }

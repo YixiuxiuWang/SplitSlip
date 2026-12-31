@@ -377,11 +377,22 @@ struct SettingsView: View {
         )
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    static func exportDirectory(for fixture: FishUIFixture?) -> URL {
+        let root = fixture == nil ? URL.temporaryDirectory : FishUIFixture.directory
+        return root.appending(path: "LedgerBackups", directoryHint: .isDirectory)
+    }
+    #endif
+
     private func exportBackup() {
         guard let ledgerViewModel else { return }
         backupFeedback = nil
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            let directory = Self.exportDirectory(for: FishUIFixture.current)
+            #else
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LedgerBackups", isDirectory: true)
+            #endif
             let url = try LedgerBackup.writeBackup(snapshot: ledgerViewModel.currentSnapshot, to: directory)
             exportedBackupFile = LedgerBackupFile(url: url)
         } catch {
