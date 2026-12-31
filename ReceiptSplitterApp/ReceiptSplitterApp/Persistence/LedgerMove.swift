@@ -426,7 +426,10 @@ struct MovePlan: Sendable {
                 var local = book.recurringBills[index]
                 local.lastGeneratedOccurrence = bill.lastGeneratedOccurrence
                 local.createdAt = bill.createdAt
-                local.isPaused = bill.isPaused // Pause is local state, not a different installment.
+                // Locally edited presentation and pause state do not change the installment.
+                local.isPaused = bill.isPaused
+                local.category = bill.category
+                local.note = bill.note
                 if sameOccurrence(local.startDate, bill.startDate, bill) { local.startDate = bill.startDate }
                 guard local == bill else { continue }
                 if let date = bill.lastGeneratedOccurrence, date > (book.recurringBills[index].lastGeneratedOccurrence ?? .distantPast) {
@@ -552,15 +555,27 @@ struct MovePlan: Sendable {
         for i in book.recurringBills.indices {
             let bill = book.recurringBills[i]
             guard rules[bill.id] != nil else { continue }
-            let generated = book.receipts.filter { receiptRules[$0.id] == bill.id }.map(\.date)
+            // Matching a title alone is insufficient on a repeated import. A
+            // deleted schedule can leave unrelated receipts with the same name.
+            let generated = book.receipts.filter { ticket in
+                guard receiptRules[ticket.id] == bill.id else { return false }
+                return abs(ticket.date.timeIntervalSince(bill.startDate)) <= 13 * 3600
+                    || scheduledNoon(ticket.date, bill) != nil
+            }.map(\.date)
             // A filled import may just have removed the later, local placeholder.
             let queued = (book.pendingRecurringAmountEntries + base.pendingRecurringAmountEntries)
                 .filter { $0.billId == bill.id }.map(\.occurrence)
             if var latest = (generated + queued + [bill.lastGeneratedOccurrence].compactMap { $0 }).max() {
                 // UTC noon still covers this day at UTC−12 even after a later move.
                 // Keep legacy start-of-day markers that did not come from the scheduler.
-                if let noon = scheduledNoon(latest, bill), latest < noon,
-                   latest != bill.startDate || latest != utc.startOfDay(for: noon) {
+                let noon = scheduledNoon(latest, bill)
+                // The first run is on the start day, even if the monthly anchor
+                // is tomorrow. Allow a daylight-saving transition around noon.
+                if abs(latest.timeIntervalSince(bill.startDate)) <= 13 * 3600,
+                   noon.map({ !utc.isDate($0, inSameDayAs: bill.startDate) }) ?? true {
+                    latest = max(bill.startDate, latest)
+                } else if let noon, latest < noon,
+                          latest != bill.startDate || latest != utc.startOfDay(for: noon) {
                     latest = noon
                 }
                 book.recurringBills[i].lastGeneratedOccurrence = latest

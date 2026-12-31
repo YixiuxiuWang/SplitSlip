@@ -814,6 +814,11 @@ extension LedgerMoveTests {
     }
 
     @MainActor func testResumeAfterMoveKeepsImportedFixedPeriodPaidOnce() throws {
+        try checkResumedTransfer(reclassified: false)
+        try checkResumedTransfer(reclassified: true)
+    }
+
+    @MainActor private func checkResumedTransfer(reclassified: Bool) throws {
         try withPeriodBook { journal, defaults, utc in
             let iso = ISO8601DateFormatter()
             let dec = try XCTUnwrap(iso.date(from: "2025-12-01T12:00:00Z"))
@@ -832,6 +837,7 @@ extension LedgerMoveTests {
                 let source = periodSource(local, journal: journal)
                 var paused = try XCTUnwrap(local.recurringBills.first)
                 paused.isPaused = true
+                if reclassified { paused.category = .groceries }
                 XCTAssertTrue(local.upsertRecurringBill(paused, generatingThrough: now, calendar: utc))
                 XCTAssertEqual(local.recurringBills.first?.lastGeneratedOccurrence, dec)
                 XCTAssertEqual(local.balances, [payer.id: .init(usd: -907, rmb: 0)])
@@ -846,6 +852,7 @@ extension LedgerMoveTests {
             XCTAssertEqual(book.recurringBills.count, 1)
             var resumed = try XCTUnwrap(book.recurringBills.first)
             XCTAssertTrue(resumed.isPaused)
+            XCTAssertEqual(resumed.category, reclassified ? .groceries : .home)
             XCTAssertEqual(resumed.lastGeneratedOccurrence, jan)
             XCTAssertEqual(book.receipts.map(\.date).sorted(), [dec, jan])
             XCTAssertEqual(book.balances, [payer.id: .init(usd: -1814, rmb: 0)])
@@ -863,6 +870,11 @@ extension LedgerMoveTests {
     }
 
     @MainActor func testReplayAfterMidnightEditKeepsOffAnchorFirstAmountFilled() throws {
+        try checkEditedTransfer(reclassified: false)
+        try checkEditedTransfer(reclassified: true)
+    }
+
+    @MainActor private func checkEditedTransfer(reclassified: Bool) throws {
         try withPeriodBook { journal, defaults, utc in
             let iso = ISO8601DateFormatter()
             let noon = try XCTUnwrap(iso.date(from: "2026-01-15T12:00:00Z"))
@@ -892,6 +904,11 @@ extension LedgerMoveTests {
                 XCTAssertTrue(local.fillPendingRecurringAmount(entryId: entry.id, amountMinor: 907))
                 var ticket = try XCTUnwrap(local.receipts.first)
                 editedID = ticket.id
+                if reclassified {
+                    var updated = try XCTUnwrap(local.recurringBills.first)
+                    updated.category = .groceries
+                    XCTAssertTrue(local.upsertRecurringBill(updated, generatingThrough: noon, calendar: utc))
+                }
                 XCTAssertEqual(ticket.date, noon)
                 XCTAssertEqual(ticket.source, .recurring)
                 var item = try XCTUnwrap(local.receiptItems.first)
@@ -944,13 +961,13 @@ extension LedgerMoveTests {
     }
 
     @MainActor private func moveRent(_ source: LedgerViewModel, calendar: Calendar,
-                                     into local: LedgerViewModel) throws {
+                                     into local: LedgerViewModel, replay: Bool = false) throws {
         let input = try MovePackage.read(periodPackage(source, calendar: calendar))
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let plan = try MovePlan.make(input, into: local.currentSnapshot)
-        XCTAssertEqual(plan.added.count, source.receipts.count)
+        XCTAssertEqual(plan.added.count, replay ? 0 : source.receipts.count)
         try local.commitMove(plan, defaults: defaults)
     }
 
@@ -1022,6 +1039,9 @@ extension LedgerMoveTests {
             checkRent(source, payer: payer, dates: [december])
             XCTAssertEqual(source.recurringBills.first?.lastGeneratedOccurrence, december)
             try moveRent(source, calendar: utc, into: local)
+            let once = local.currentSnapshot
+            try moveRent(source, calendar: utc, into: local, replay: true)
+            XCTAssertEqual(local.currentSnapshot.recurringBills, once.recurringBills)
         }
 
         let reopened = LedgerViewModel(storage: store)
@@ -1032,5 +1052,79 @@ extension LedgerMoveTests {
         let again = LedgerViewModel(storage: store)
         XCTAssertEqual(again.generateDueRecurringBills(now: sweep, calendar: utc), 0)
         checkRent(again, payer: payer, dates: [december, due, oldDate])
+    }
+}
+
+extension LedgerMoveTests {
+    @MainActor func testHonoluluJanuary31FirstRentKeepsFebruary1AfterEmptyMove() throws {
+        let hawaii = try rentCalendar("Pacific/Honolulu")
+        try checkFirstRentMove(from: hawaii, to: hawaii, day: 31, hour: 9, interim: nil)
+    }
+
+    @MainActor func testTokyoEveningFirstRentDoesNotRepeatInLosAngelesAfterEmptyMove() throws {
+        let tokyo = try rentCalendar("Asia/Tokyo")
+        let west = try rentCalendar("America/Los_Angeles")
+        let interim = try rentNoon(west, 2026, 1, 16)
+        try checkFirstRentMove(from: tokyo, to: west, day: 15, hour: 20, interim: interim)
+    }
+
+    @MainActor private func checkFirstRentMove(from origin: Calendar, to destination: Calendar,
+                                               day: Int, hour: Int, interim: Date?) throws {
+        let start = try XCTUnwrap(origin.date(from: DateComponents(year: 2026, month: 1, day: day, hour: hour)))
+        let first = try rentNoon(origin, 2026, 1, day)
+        let next = try rentNoon(destination, 2026, 2, 1)
+        XCTAssertNotEqual(day, 1)
+        XCTAssertNotEqual(first, start)
+        if interim != nil {
+            XCTAssertEqual(destination.component(.day, from: first), 14)
+            XCTAssertEqual(destination.component(.day, from: start), 15)
+        }
+
+        try withPeriodBook { journal, defaults, _ in
+            let payer: UUID
+            do {
+                let source = LedgerViewModel(storage: Store(), history: LedgerHistory(file: journal.appendingPathExtension("source")))
+                let sam = try XCTUnwrap(source.addPerson(name: "Sam"))
+                let rule = monthlyRent(sam.id, start: start, anchor: 1)
+                XCTAssertTrue(source.upsertRecurringBill(rule, generatingThrough: max(start, first), calendar: origin))
+                checkRent(source, payer: sam.id, dates: [first])
+                XCTAssertEqual(source.recurringBills.first?.startDate, start)
+                XCTAssertEqual(source.recurringBills.first?.lastGeneratedOccurrence, first)
+                XCTAssertEqual(source.receipts.first?.source, .recurring)
+
+                let local = try MoveFixture.reopen(at: journal)
+                XCTAssertTrue(local.people.isEmpty)
+                XCTAssertTrue(local.receipts.isEmpty)
+                XCTAssertTrue(local.recurringBills.isEmpty)
+                let input = try MovePackage.read(periodPackage(source, calendar: origin))
+                let plan = try MovePlan.make(input, into: local.currentSnapshot)
+                XCTAssertEqual(plan.added.count, 1)
+                try local.commitMove(plan, defaults: defaults)
+                payer = try XCTUnwrap(local.people.first { $0.name == "Sam" }?.id)
+                checkRent(local, payer: payer, dates: [first])
+
+                // Control: only the January snapshot was moved.
+                let originalNext = try rentNoon(origin, 2026, 2, 1)
+                XCTAssertEqual(source.generateDueRecurringBills(now: originalNext, calendar: origin), 1)
+                checkRent(source, payer: sam.id, dates: [first, originalNext])
+            }
+
+            do {
+                let book = try MoveFixture.reopen(at: journal)
+                checkRent(book, payer: payer, dates: [first])
+                if let interim {
+                    XCTAssertEqual(book.generateDueRecurringBills(now: interim, calendar: destination), 0)
+                    checkRent(book, payer: payer, dates: [first])
+                }
+                XCTAssertEqual(book.generateDueRecurringBills(now: next, calendar: destination), 1)
+                checkRent(book, payer: payer, dates: [first, next])
+                XCTAssertEqual(book.recurringBills.first?.lastGeneratedOccurrence, next)
+            }
+
+            let again = try MoveFixture.reopen(at: journal)
+            checkRent(again, payer: payer, dates: [first, next])
+            XCTAssertEqual(again.generateDueRecurringBills(now: next, calendar: destination), 0)
+            checkRent(again, payer: payer, dates: [first, next])
+        }
     }
 }
