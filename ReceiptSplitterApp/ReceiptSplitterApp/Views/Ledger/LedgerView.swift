@@ -387,7 +387,7 @@ struct ReceiptRows: View {
     var grouped = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(receipts.enumerated()), id: \.element.id) { index, receipt in
                 let day = AppDateFormat.receiptDay(receipt.date)
                 if grouped && (index == 0 || day != AppDateFormat.receiptDay(receipts[index - 1].date)) {
@@ -481,11 +481,8 @@ struct AllReceiptsView: View {
         }
     }
 
-    private var filteredReceipts: [Receipt] {
-        viewModel.receipts(matching: searchText, currency: currencyFilter.currency)
-    }
-
     var body: some View {
+        let filteredReceipts = viewModel.receipts(matching: searchText, currency: currencyFilter.currency)
         ScrollView {
             VStack(spacing: Space.lg) {
                 PillSegmentedControl(
