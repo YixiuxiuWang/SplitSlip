@@ -71,6 +71,18 @@ final class UISnapshotHarnessTests: XCTestCase {
         XCTAssertEqual(AppDateFormat.receiptDay(date, now: date.addingTimeInterval(365 * 86400), local: local), "2026年9月2日 周三")
     }
 
+    func testChineseTimestampIsIndependentOfRegion() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -7 * 3600))
+        let noon = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: 9, day: 2, hour: 12)))
+        let morning = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: 9, day: 2, hour: 3, minute: 5)))
+        for region in ["en_US", "zh_CN"] {
+            local.locale = Locale(identifier: region)
+            XCTAssertEqual(AppDateFormat.timestamp(noon, calendar: local), "9月2日 12:00")
+            XCTAssertEqual(AppDateFormat.timestamp(morning, calendar: local), "9月2日 03:05")
+        }
+    }
+
     func testModuleTextContrast() {
         for scheme in [ColorScheme.light, .dark] {
             var environment = EnvironmentValues()
@@ -601,8 +613,8 @@ final class UISnapshotHarnessTests: XCTestCase {
             page("overview", SettlementOverviewView(viewModel: book)),
             page("person-active", PersonDetailView(person: friend, viewModel: book)),
             page("sync-pairing", FishSyncContent(ledger: book, waiting: .unpaired, pairingCode: "000 0000 0000")),
-            page("sync-connected", FishSyncContent(ledger: book, waiting: nil, aligned: "今天 15:42", current: true)),
-            page("sync-error", FishSyncContent(ledger: book, waiting: .offline, issue: .unreachable, aligned: "昨天 21:18")),
+            page("sync-connected", FishSyncContent(ledger: book, waiting: nil, aligned: AppDateFormat.timestamp(snapshotNow), current: true)),
+            page("sync-error", FishSyncContent(ledger: book, waiting: .offline, issue: .unreachable, aligned: AppDateFormat.timestamp(snapshotNow.addingTimeInterval(-86_400)))),
             sheet("member-add", AddPersonSheet { _, _ in true }),
             sheet("member-edit", EditPersonSheet(person: friend, canDelete: true, onSave: { _, _ in true }, onDelete: { true })),
             sheet("recurring-edit", RecurringBillEditorView(bill: nil, people: members, onSave: { _ in nil }, onDelete: nil)),

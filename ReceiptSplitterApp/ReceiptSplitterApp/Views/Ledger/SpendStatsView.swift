@@ -773,6 +773,9 @@ struct ProteinTrendChart: View {
 
     private var rows: [Row] {
         let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = AppDateFormat.locale
+        formatter.timeZone = .current
         formatter.dateFormat = "M/d"
         return points.map { point in
             Row(

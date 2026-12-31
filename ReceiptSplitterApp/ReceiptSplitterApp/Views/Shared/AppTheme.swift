@@ -121,34 +121,42 @@ enum AppDateFormat {
         return HistoryStep.day(date, now: today, calendar: utc, weekday: true)
     }
 
+    // 消费日期按票面日读，流水发生时间按手机时区读。中文次序、数字及 24 小时制不随地区变。
+    static func receiptDate(_ date: Date) -> String {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        return fullDate(date, calendar: utc)
+    }
+
     static func civilDay(_ date: Date) -> String {
-        localMedium.string(from: date)
+        fullDate(date, calendar: .current)
     }
 
-    /// 只有月日，不带年。结局浮层「8月28日 买的」这种 caption 用——
-    /// `civilDay` 的 medium 会带上年份，挤在副标题里太长。
-    static func monthDay(_ date: Date) -> String {
-        localMonthDay.string(from: date)
+    private static func fullDate(_ date: Date, calendar: Calendar) -> String {
+        let year = gregorian(calendar).component(.year, from: date)
+        return "\(year)年" + monthDay(date, calendar: calendar)
     }
 
-    private static let localMedium: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = locale
-        formatter.timeZone = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
+    static func monthDay(_ date: Date, calendar: Calendar = .current) -> String {
+        let local = gregorian(calendar)
+        return "\(local.component(.month, from: date))月\(local.component(.day, from: date))日"
+    }
 
-    private static let localMonthDay: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = locale
-        formatter.timeZone = .current
-        formatter.dateFormat = "M月d日"
-        return formatter
-    }()
+    static func clock(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = gregorian(calendar).dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", locale: Locale(identifier: "en_US_POSIX"), parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    static func timestamp(_ date: Date, calendar: Calendar = .current) -> String {
+        monthDay(date, calendar: calendar) + " " + clock(date, calendar: calendar)
+    }
+
+    private static func gregorian(_ calendar: Calendar) -> Calendar {
+        var local = Calendar(identifier: .gregorian)
+        local.locale = calendar.locale
+        local.timeZone = calendar.timeZone
+        return local
+    }
 }
 
 /// 无障碍字号下自动从「并排」改为「上下堆叠」的容器，用于页头这类
@@ -881,7 +889,7 @@ extension Font {
     /// 卡片里的次级数字。
     static let metricLarge = Font.system(size: 22, weight: .bold, design: .rounded).monospacedDigit()
     /// 行内数字（列表金额、统计条目）。
-    static let metricSmall = Font.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit()
+    static let metricSmall = Font.system(.subheadline, design: .rounded).weight(.semibold).monospacedDigit()
     /// 卡片标题。
     static let cardTitle = Font.body.weight(.semibold)
     /// 行标题。
@@ -924,6 +932,7 @@ enum Space {
     static let peekWidth: CGFloat = 96
     static let peekMinimum: CGFloat = 60
     static let xs: CGFloat = 4
+    static let iconLabel: CGFloat = 6
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
     static let lg: CGFloat = 16
@@ -1020,12 +1029,7 @@ extension CardHeader where Trailing == EmptyView {
 /// 把 `.pickerStyle(.menu)` 自带的左内边距抵掉，让它的值和同一张卡里
 /// `TextField` 的值左对齐。
 ///
-/// 校对页那张卡上，「商家」「日期」用 TextField，「付款人」「分类」用菜单 Picker，
-/// 后者的值比前者多缩进一截，四行标签对齐、值却不对齐。
-///
-/// **刻意不换掉 Picker**：打磨记录里当时考虑的修法是改成自定义 `Menu` + 自绘标签，
-/// 但那会动到付款人选择这个核心交互，而快照工具点不了菜单、验证不了行为。
-/// 负边距纯粹是视觉偏移，一行代码、零交互改动、随时可撤。
+/// 保留原生付款人 Picker，抵消菜单按钮的内缩，让选中值与其他输入项左对齐。
 struct MenuPickerAlignment: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, -Space.md)

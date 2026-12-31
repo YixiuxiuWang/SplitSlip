@@ -805,7 +805,7 @@ struct ReceiptDetailView: View {
             Text(receipt.merchantName.shopTitle)
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(AppTheme.ink)
-            Text("\(Self.dateFormatter.string(from: receipt.date)) · \(payerText(for: receipt))")
+            Text("\(AppDateFormat.receiptDate(receipt.date)) · \(payerText(for: receipt))")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.muted)
         }
@@ -814,7 +814,7 @@ struct ReceiptDetailView: View {
 
     private func summarySection(for receipt: Receipt) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("汇总 · 总额").font(.supporting).foregroundStyle(AppTheme.muted)
+            Text("总额").font(.supporting).foregroundStyle(AppTheme.muted)
             Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
                 .displayNumber(size: totalSize).lineLimit(1).minimumScaleFactor(0.25)
                 .foregroundStyle(AppTheme.primary)
@@ -941,16 +941,6 @@ struct ReceiptDetailView: View {
         }
         return viewModel.people.first { $0.id == personId }?.name ?? "未知成员"
     }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "zh_Hans_US")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
 }
 
 struct MemberColorPicker: View {

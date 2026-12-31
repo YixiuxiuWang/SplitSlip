@@ -202,19 +202,31 @@ struct ReceiptReviewView: View {
                 Text("分类")
                     .font(.fieldLabel)
                     .foregroundStyle(AppTheme.muted)
-                Picker("分类", selection: Binding(
-                    get: { viewModel.parsedReceipt.category ?? .other },
-                    // 走 VM 而不是直接赋值：只有经过这里的改动才算"用户亲手选的"，
-                    // 才会被记进商家记忆。
-                    set: { viewModel.selectCategory($0) }
-                )) {
-                    ForEach(ReceiptCategory.allCases, id: \.self) { category in
-                        Label(category.displayName, systemImage: category.symbolName).tag(category)
+                let selected = viewModel.parsedReceipt.category ?? .other
+                Menu {
+                    Picker("分类", selection: Binding(
+                        get: { viewModel.parsedReceipt.category ?? .other },
+                        // 只有经过这里的改动才会记入商家分类偏好。
+                        set: { viewModel.selectCategory($0) }
+                    )) {
+                        ForEach(ReceiptCategory.allCases, id: \.self) { category in
+                            Label(category.displayName, systemImage: category.symbolName).tag(category)
+                        }
                     }
+                    .pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: Space.iconLabel) {
+                        Image(systemName: selected.symbolName).imageScale(.small)
+                        Text(selected.displayName)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                    }
+                    .font(.body)
+                    .foregroundStyle(AppTheme.primary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .pickerStyle(.menu)
-                .tint(AppTheme.primary)
-                .modifier(MenuPickerAlignment())
+                .accessibilityLabel("分类")
+                .accessibilityValue(selected.displayName)
             }
 
             Divider()

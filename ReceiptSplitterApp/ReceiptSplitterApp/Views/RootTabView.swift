@@ -91,7 +91,7 @@ struct RootTabView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(receipt.merchantName.shopTitle)
-                                    Text(receipt.date, style: .date).font(.caption)
+                                    Text(AppDateFormat.receiptDate(receipt.date)).font(.caption)
                                 }
                             }
                         }

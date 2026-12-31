@@ -61,10 +61,7 @@ struct FishSyncView: View {
     @EnvironmentObject private var session: FishManualSession
 
     private var aligned: String? {
-        guard let time = session.lastAligned else { return nil }
-        let format = DateFormatter()
-        format.dateFormat = Calendar.current.isDateInToday(time) ? "'今天' HH:mm" : "yyyy年M月d日 HH:mm"
-        return format.string(from: time)
+        session.lastAligned.map { AppDateFormat.timestamp($0) }
     }
 
     var body: some View {
@@ -105,7 +102,7 @@ struct FishSyncContent: View {
                         ReceiptDetailView(receipt: issue.receipt, viewModel: ledger)
                     } label: {
                         VStack(alignment: .leading, spacing: Space.xs) {
-                            Text("\(issue.receipt.merchantName) · \(issue.receipt.date.formatted(date: .numeric, time: .omitted))")
+                            Text("\(issue.receipt.merchantName) · \(AppDateFormat.receiptDate(issue.receipt.date))")
                             Text("总额和明细差 \(Money(minorUnits: abs(issue.difference), currency: issue.receipt.currency).displayString)，点开修改")
                                 .foregroundStyle(AppTheme.negative)
                         }.moduleCard(light: true)
@@ -157,7 +154,7 @@ struct FishArrivalList: View {
                 VStack(alignment: .leading) {
                     Text(item.name)
                     Text(item.action + " · " + item.amount)
-                    Text(item.receivedAt.formatted(date: .abbreviated, time: .shortened) + " 收到")
+                    Text(AppDateFormat.timestamp(item.receivedAt) + " 收到")
                         .font(.footnote).foregroundStyle(AppTheme.muted)
                 }.fixedSize(horizontal: false, vertical: true)
             }
@@ -173,7 +170,7 @@ struct FishArrivalList: View {
             VStack(alignment: .leading, spacing: Space.md) {
                 Text(outgoing ? "我还给" + name : name + "还给我")
                 Text(Money(minorUnits: payment.amountMinor, currency: payment.currency).displayString)
-                Text(payment.date, style: .date)
+                Text(AppDateFormat.civilDay(payment.date))
             }.moduleCard().padding(Space.lg).frame(maxHeight: .infinity, alignment: .top)
                 .appScreenBackground().navigationTitle("还款详情").glassTabBarClearance()
         } else if item.kind == .add || item.kind == .edit,

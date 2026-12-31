@@ -210,7 +210,7 @@ struct RecordView: View {
         case nil:
             guard fishSession.issue == nil, fishSession.phase == .synced,
                   let aligned = fishSession.lastAligned else { return "待同步" }
-            return "上次同步 " + aligned.formatted(.relative(presentation: .numeric))
+            return "上次同步 " + AppDateFormat.timestamp(aligned)
         }
     }
 

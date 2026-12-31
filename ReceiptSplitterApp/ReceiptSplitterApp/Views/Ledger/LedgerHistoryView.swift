@@ -85,10 +85,7 @@ extension HistoryStep {
         return prefix + "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日" + (weekday ? " 周" + day : "")
     }
 
-    var clock: String {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-    }
+    var clock: String { AppDateFormat.clock(date) }
 
     // 读取写入时的说明，避免把后来的店名或金额带进旧记录，也不用逐行重建账本。
     var lines: (heading: String, action: String?) {
@@ -141,13 +138,15 @@ private struct TimelineEntry: View {
             if !size.isAccessibilitySize {
                 Color.clear.frame(width: 20)
                     .overlay {
-                        Rectangle().fill(AppTheme.line).frame(width: 1)
-                            .padding(.top, first ? 26 : 0)
-                            .mask(alignment: .top) {
-                                if last { Rectangle().frame(height: 26) } else { Rectangle() }
-                            }
+                        VStack(spacing: 0) {
+                            Rectangle().fill(first ? Color.clear : AppTheme.line)
+                                .frame(width: 1, height: Space.lg + Space.sm)
+                            marker
+                            Rectangle().fill(last ? Color.clear : AppTheme.line).frame(width: 1)
+                        }
+                        // 向上接到上一行末端，标记本身占据的区间不画线。
+                        .padding(.top, -Space.sm)
                     }
-                    .overlay(alignment: .top) { marker.padding(.top, Space.lg) }
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: Space.sm) {
@@ -176,8 +175,7 @@ private struct TimelineEntry: View {
     }
 
     @ViewBuilder private var marker: some View {
-        ZStack {
-            AppTheme.background
+        Group {
             if current {
                 Image(systemName: "fish.fill").font(.system(size: 18)).foregroundStyle(AppTheme.primary)
             } else {
@@ -289,7 +287,7 @@ struct HistoryDetailView: View {
         let comparison = try? ledger.history.comparison(step)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.lg) {
-                Text("\(step.moment) · \(step.origin.label)").font(.subheadline).foregroundStyle(AppTheme.muted)
+                Text("\(AppDateFormat.timestamp(step.date)) · \(step.origin.label)").font(.subheadline).foregroundStyle(AppTheme.muted)
                 HistoryTitle(text: step.title).font(.title2.bold())
                 if let change = comparison {
                     if ledger.history.steps.first == step {
@@ -363,7 +361,7 @@ struct HistoryConfirmView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.lg) {
-                Text(plan.wholeBook ? plan.title : "撤掉这一步").font(.title2.bold())
+                Text(plan.wholeBook ? "回到 \(AppDateFormat.timestamp(plan.step.date))" : "撤掉这一步").font(.title2.bold())
                 if !plan.wholeBook { HistoryTitle(text: plan.step.title).font(.headline) }
                 if plan.conflict {
                     Label("这一步里的内容后来又改过。继续会覆盖后来的修改，请核对下面的变化。", systemImage: "exclamationmark.triangle")
@@ -522,7 +520,7 @@ extension HistoryComparison {
             var c = card(a, b, ticket.merchantName.shopTitle)
             if let a, let b { c.add("商家", a.merchantName.shopTitle, b.merchantName.shopTitle) }
             c.add("金额", a?.historyAmount, b?.historyAmount)
-            c.add("日期", a.map { AppDateFormat.civilDay($0.date) }, b.map { AppDateFormat.civilDay($0.date) })
+            c.add("日期", a.map { AppDateFormat.receiptDate($0.date) }, b.map { AppDateFormat.receiptDate($0.date) })
             c.add("付款人", a.map { before.historyName($0.payerPersonId) }, b.map { after.historyName($0.payerPersonId) })
             c.add("分类", a.map { $0.category?.displayName ?? "未分类" }, b.map { $0.category?.displayName ?? "未分类" })
             for (name, key) in [("税费", \Receipt.taxMinor), ("小费", \Receipt.tipMinor), ("优惠", \Receipt.discountMinor)] {

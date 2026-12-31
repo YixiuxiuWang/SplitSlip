@@ -306,7 +306,10 @@ private struct ActivityRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(activity.title)
                     .font(.headline)
-                Text("\(activity.subtitle) · \(Self.dateFormatter.string(from: activity.date))")
+                let date = activity.kind == .receipt
+                    ? AppDateFormat.receiptDate(activity.date)
+                    : AppDateFormat.civilDay(activity.date)
+                Text("\(activity.subtitle) · \(date)")
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.muted)
             }
@@ -368,14 +371,4 @@ private struct ActivityRowView: View {
     private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
         AmountFormatter.signed(amountMinor, currency: currency)
     }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "zh_Hans_US")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
 }
