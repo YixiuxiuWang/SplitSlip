@@ -354,6 +354,21 @@ extension LedgerMoveTests {
         guard let path = ProcessInfo.processInfo.environment["MOVE_FILE"], !path.isEmpty else {
             throw XCTSkip("MOVE_FILE 未提供")
         }
+        try verifyMoveFile(path)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testSyntheticMoveProbe() throws {
+        let base = LedgerViewModel(storage: Store()).currentSnapshot
+        let sample = FishUIFixture.ledger.sample(base: base, count: 106)
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode(sample).write(to: file, options: .atomic)
+        try verifyMoveFile(file.path, synthetic: true)
+    }
+    #endif
+
+    @MainActor private func verifyMoveFile(_ path: String, synthetic: Bool = false) throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let suite = UUID().uuidString
         defer {
@@ -396,6 +411,13 @@ extension LedgerMoveTests {
             let counts = Dictionary(grouping: gaps, by: { $0 }).mapValues(\.count)
             let distribution = counts.keys.sorted().map { "\($0)x\(counts[$0] ?? 0)" }.joined(separator: ",")
             let canSync = (try? LedgerBackup.fishSnapshot(book)) != nil
+            if synthetic {
+                XCTAssertTrue(canSync)
+                XCTAssertTrue(gaps.isEmpty)
+                XCTAssertTrue(balancesOK)
+                XCTAssertEqual(plan.added.count, 106)
+                XCTAssertEqual(book.people.count, 10)
+            }
             print("MOVE-PROBE balancesOK=\(balancesOK) sync=\(canSync) differences=\(gaps.count) minorUnitsByCount=\(distribution)")
             stage = "commit"
             last = Date()
