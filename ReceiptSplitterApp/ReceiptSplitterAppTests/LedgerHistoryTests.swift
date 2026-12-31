@@ -590,3 +590,76 @@ extension LedgerHistoryTests {
         XCTAssertTrue(model.moveHistory?.handled.contains(ref.id) == true)
     }
 }
+
+extension LedgerHistoryTests {
+    func testTenEditsRestoreThirdEditWithAndWithoutLaterReceiptOnDisk() throws {
+        let journal = try file()
+        let ada: Person, ben: Person, later: FishGraph
+        var edits = [FishGraph]()
+        do {
+            let ledger = try MoveFixture.reopen(at: journal)
+            ada = try XCTUnwrap(ledger.addPerson(name: "Ada"))
+            ben = try XCTUnwrap(ledger.addPerson(name: "Ben"))
+            let seed = HistorySamples.graph(ledger.currentSnapshot, name: "Market", amount: 101)
+            ledger.recordReceipt(seed.receipt, items: seed.receiptItems, shares: seed.itemShares)
+            for n in 1...10 {
+                var receipt = seed.receipt
+                receipt.rawTotalMinor = 900 + 2 * n
+                receipt.payerPersonId = n.isMultiple(of: 2) ? ledger.selfPerson.id : ben.id
+                let row = ReceiptItem(id: UUID(), receiptId: receipt.id, name: "Tea \(n)", quantity: 1,
+                                      amountMinor: receipt.rawTotalMinor, sourceLineReference: nil)
+                func split(_ person: Person, _ amount: Int) -> ItemShare {
+                    .init(id: UUID(), receiptItemId: row.id, personId: person.id,
+                          amountMinor: amount, isManualOverride: true)
+                }
+                let shares = [split(ledger.selfPerson, 400 + n), split(ada, 300 + n), split(ben, 200)]
+                edits.append(FishGraph(receipt: receipt, receiptItems: [row], itemShares: shares))
+                XCTAssertTrue(ledger.updateReceipt(receipt, items: [row], shares: shares), "edit \(n)")
+            }
+            var extra = HistorySamples.graph(ledger.currentSnapshot, name: "Cafe", amount: 37)
+            extra.receipt.currency = .rmb
+            later = extra
+            ledger.recordReceipt(extra.receipt, items: extra.receiptItems, shares: extra.itemShares)
+        }
+        let third = edits[2], tenth = edits[9]
+        func check(_ ledger: LedgerViewModel, atThird: Bool, keepLater: Bool) {
+            let target = atThird ? third : tenth
+            let graphs = keepLater ? [target, later] : [target]
+            XCTAssertNil(ledger.history.warning)
+            XCTAssertEqual(ledger.people, [ada, ben])
+            XCTAssertEqual(ledger.receipts, graphs.map(\.receipt))
+            XCTAssertEqual(ledger.receiptItems, graphs.flatMap(\.receiptItems))
+            XCTAssertEqual(ledger.itemShares, graphs.flatMap(\.itemShares))
+            XCTAssertEqual(ledger.balances, [
+                ada.id: .init(usd: atThird ? 0 : 310, rmb: keepLater ? 37 : 0),
+                ben.id: .init(usd: atThird ? -403 : 200, rmb: 0)
+            ])
+        }
+        let thirdStep: HistoryStep
+        do {
+            let ledger = try MoveFixture.reopen(at: journal)
+            check(ledger, atThird: false, keepLater: true)
+            let steps = ledger.history.steps.filter { $0.receipts.contains(third.receipt.id) }
+            XCTAssertEqual(steps.count, 11)
+            // Entry zero is creation. Undoing edit four restores the state after edit three.
+            thirdStep = try XCTUnwrap(steps.dropFirst(3).first)
+            let fourth = try XCTUnwrap(steps.dropFirst(4).first)
+            let undo = try ledger.historyPlan(fourth, wholeBook: false)
+            XCTAssertTrue(undo.conflict)
+            try ledger.restoreHistory(undo)
+        }
+        do {
+            let ledger = try MoveFixture.reopen(at: journal)
+            check(ledger, atThird: true, keepLater: true)
+            let undo = try XCTUnwrap(ledger.history.steps.last)
+            XCTAssertEqual(undo.origin, .rollback)
+            try ledger.restoreHistory(ledger.historyPlan(undo, wholeBook: false))
+            check(ledger, atThird: false, keepLater: true)
+            try ledger.restoreHistory(ledger.historyPlan(thirdStep, wholeBook: true))
+        }
+        let ledger = try MoveFixture.reopen(at: journal)
+        check(ledger, atThird: true, keepLater: false)
+        XCTAssertEqual(ledger.currentSnapshot.retiredFishIDs, [later.receipt.id])
+        XCTAssertEqual(ledger.history.steps.suffix(3).map(\.origin), [.rollback, .rollback, .rollback])
+    }
+}
