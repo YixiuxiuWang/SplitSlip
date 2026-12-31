@@ -2,6 +2,44 @@ import SwiftUI
 import UIKit
 import ReceiptSplitterCore
 
+enum SplitGrid {
+    static func columns(width: CGFloat, count: Int) -> Int {
+        guard width.isFinite, width > 0, count > 0 else { return 0 }
+        return max(1, Int(min(CGFloat(count), width / (count <= 4 ? 44 : 52))))
+    }
+
+    static func index(at point: CGPoint, in frame: CGRect, count: Int) -> Int? {
+        let cols = SplitGrid.columns(width: frame.width, count: count)
+        guard cols > 0, frame.height > 0, frame.contains(point) else { return nil }
+        let rows = 1 + (count - 1) / cols
+        let col = Int((point.x - frame.minX) * CGFloat(cols) / frame.width)
+        let row = Int((point.y - frame.minY) * CGFloat(rows) / frame.height)
+        let index = row * cols + col
+        return col < cols && index < count ? index : nil
+    }
+
+    struct Rows: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 52 * CGFloat(subviews.count)
+            let cols = SplitGrid.columns(width: width, count: subviews.count)
+            guard cols > 0 else { return .zero }
+            let cell = ProposedViewSize(width: width / CGFloat(cols), height: nil)
+            let height = subviews.map { $0.sizeThatFits(cell).height }.max() ?? 0
+            return CGSize(width: width, height: height * CGFloat(1 + (subviews.count - 1) / cols))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let cols = SplitGrid.columns(width: bounds.width, count: subviews.count)
+            guard cols > 0 else { return }
+            let w = bounds.width / CGFloat(cols), h = bounds.height / CGFloat(1 + (subviews.count - 1) / cols)
+            for (i, view) in subviews.enumerated() {
+                let x = bounds.minX + CGFloat(i % cols) * w, y = bounds.minY + CGFloat(i / cols) * h
+                view.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: .init(width: w, height: h))
+            }
+        }
+    }
+}
+
 private struct FishOriginalKey: EnvironmentKey {
     static let defaultValue: FishGraph? = nil
 }
@@ -205,21 +243,18 @@ struct SplitMatrixView: View {
                     .monospacedDigit()
             }
 
-            // 必须先量出行宽再给每颗 chip 设上限：横向 ScrollView 会给子视图
-            // 无限宽，光写 `lineLimit(1)` 从不截断，长名字就被屏幕边缘从字中间切断。
-            // 单颗最多占可见行宽的 1/3——长名字在胶囊里省略（跟下方人头栏一致），
-            // 短名字仍按字宽；人多时整行照旧横滑。
+            // 横向滚动时允许长姓名占用整行，短姓名仍按实际宽度排列。
             GeometryReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(viewModel.people) { person in
-                            participantChip(person, maxWidth: proxy.size.width / (dynamicTypeSize.isAccessibilitySize ? 1.5 : 3))
+                            participantChip(person, maxWidth: proxy.size.width)
                         }
                     }
                     .padding(.vertical, 1)
                 }
             }
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? 62 : 38)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 62 : 46)
         }
     }
 
@@ -251,7 +286,8 @@ struct SplitMatrixView: View {
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 12)
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? 60 : 36)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 60 : 44)
+            .contentShape(Rectangle())
             .frame(maxWidth: maxWidth)
             .background {
                 Capsule().fill(isActive ? color.opacity(0.18) : AppTheme.surfaceTint)
@@ -270,13 +306,13 @@ struct SplitMatrixView: View {
     /// every row below (same even distribution and horizontal padding), each
     /// showing a live running total. Tapping a person toggles them for all items.
     private var personHeaderBar: some View {
-        HStack(spacing: 0) {
+        SplitGrid.Rows {
             ForEach(viewModel.activePeople) { person in
                 personHeaderCell(person)
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Space.md)
         .padding(.vertical, 8)
         .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
         .overlay(alignment: .bottom) { Divider().overlay(AppTheme.line) }
@@ -308,11 +344,9 @@ struct SplitMatrixView: View {
                 Text(person.name)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppTheme.ink)
-                    .lineLimit(1)
-                    // 名字超长就截断，不缩字号：一排四个人本来是平级的，只有名字长
-                    // 的那个被缩掉一号，整排字号参差反而更显脏。全名在上方的参与人
-                    // 胶囊里还有，读屏也照旧念全名。
-                    .truncationMode(.tail)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2, reservesSpace: viewModel.activePeople.count > 4)
+                    .minimumScaleFactor(0.6)
                 Text(totalMinor != 0 ? Money(minorUnits: totalMinor, currency: viewModel.currency).displayString : "–")
                     .font(.caption2)
                     .foregroundStyle(totalMinor != 0 ? AppTheme.muted : AppTheme.quiet)
@@ -320,11 +354,14 @@ struct SplitMatrixView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
+            .allowsTightening(true)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("切换\(person.name)所有项目")
+        .accessibilityAddTraits(isAllSelected ? .isSelected : [])
+        .accessibilityHint(isAllSelected ? "取消全选" : "选择全部项目")
         .accessibilityValue(Money(minorUnits: totalMinor, currency: viewModel.currency).displayString)
     }
 
@@ -487,9 +524,19 @@ struct SplitMatrixView: View {
     }
 
     private func cellStrip(for item: ReceiptItem) -> some View {
-        HStack(spacing: 0) {
+        let showNames = viewModel.activePeople.count > 4
+        return SplitGrid.Rows {
             ForEach(viewModel.activePeople) { person in
                 shareCell(person: person, item: item)
+                    .overlay(alignment: .topTrailing) {
+                        if showNames {
+                            Text(String(person.name.prefix(3)))
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 2)
+                                .background(AppTheme.surface, in: Capsule())
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
             }
         }
         .background {
@@ -617,13 +664,9 @@ struct SplitMatrixView: View {
         guard !people.isEmpty else { return nil }
 
         for (itemId, frame) in cellStripFrames {
-            guard frame.width > 0,
-                  location.y >= frame.minY, location.y <= frame.maxY,
-                  location.x >= frame.minX, location.x <= frame.maxX,
+            guard let index = SplitGrid.index(at: location, in: frame, count: people.count),
                   let item = viewModel.items.first(where: { $0.id == itemId }) else { continue }
-            let columnWidth = frame.width / CGFloat(people.count)
-            let column = min(people.count - 1, max(0, Int((location.x - frame.minX) / columnWidth)))
-            return (item, people[column])
+            return (item, people[index])
         }
         return nil
     }
@@ -646,12 +689,12 @@ struct SplitMatrixView: View {
         let issue = viewModel.saveIssue(in: ledgerViewModel)
         let canSave = issue == nil
         return VStack(spacing: 8) {
-            Button(savingPhoto ? "正在核对小票…" : (viewModel.isEditingExistingReceipt ? "保存修改" : "保存入账")) {
-                saveSplit()
+            Button(action: saveSplit) {
+                Text(savingPhoto ? "正在核对小票…" : (viewModel.isEditingExistingReceipt ? "保存修改" : "保存入账"))
+                    .font(.headline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .contentShape(Rectangle())
             }
-            .font(.headline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
             .background(canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
             .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())

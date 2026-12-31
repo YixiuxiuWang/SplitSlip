@@ -726,3 +726,63 @@ final class SplitMatrixViewModelTests: XCTestCase {
         XCTAssertEqual(vm.shareAmount(itemId: bread.id, personId: bob.id), 500, "剩下的才按新价重分")
     }
 }
+
+
+@MainActor
+final class SplitGridGeometryTests: XCTestCase {
+    private let widths: [CGFloat] = [44, 175.5, 176, 230, 264, 319, 337]
+
+    func testEmptyGridHasNoTargets() {
+        for width in widths {
+            let frame = CGRect(x: 17, y: 31, width: width, height: 55)
+            XCTAssertNil(SplitGrid.index(at: CGPoint(x: frame.midX, y: frame.midY), in: frame, count: 0))
+        }
+    }
+
+    func testMemberCellsAndUnusedSlots() {
+        for width in widths {
+            for count in [1, 2, 3, 4, 5, 10, 11] {
+                let columns = SplitGrid.columns(width: width, count: count)
+                let context = "width \(width), count \(count), columns \(columns)"
+                guard (1...count).contains(columns) else {
+                    XCTFail(context)
+                    continue
+                }
+                let cellWidth = width / CGFloat(columns)
+                XCTAssertGreaterThanOrEqual(cellWidth, 44, context)
+                if count <= 4 && width >= CGFloat(count) * 44 {
+                    XCTAssertEqual(columns, count, context)
+                }
+
+                let rows = (count + columns - 1) / columns
+                let frame = CGRect(x: 17.5, y: 31.5, width: width, height: CGFloat(rows) * 57 + 9)
+                let cellHeight = frame.height / CGFloat(rows)
+                for slot in 0..<(rows * columns) {
+                    let x = frame.minX + CGFloat(slot % columns) * cellWidth
+                    let y = frame.minY + CGFloat(slot / columns) * cellHeight
+                    let expected: Int? = slot < count ? slot : nil
+                    for point in [
+                        CGPoint(x: x + cellWidth / 2, y: y + cellHeight / 2),
+                        CGPoint(x: x + 0.5, y: y + 0.5),
+                        CGPoint(x: x + cellWidth - 0.5, y: y + cellHeight - 0.5)
+                    ] {
+                        XCTAssertEqual(SplitGrid.index(at: point, in: frame, count: count),
+                                       expected, "\(context), slot \(slot), point \(point)")
+                    }
+                }
+
+                let firstX = frame.minX + cellWidth / 2
+                let firstY = frame.minY + cellHeight / 2
+                for point in [
+                    CGPoint(x: frame.minX - 0.5, y: firstY),
+                    CGPoint(x: frame.maxX + 0.5, y: firstY),
+                    CGPoint(x: firstX, y: frame.minY - 0.5),
+                    CGPoint(x: firstX, y: frame.maxY + 0.5)
+                ] {
+                    XCTAssertNil(SplitGrid.index(at: point, in: frame, count: count),
+                                 "\(context), outside \(point)")
+                }
+            }
+        }
+    }
+}

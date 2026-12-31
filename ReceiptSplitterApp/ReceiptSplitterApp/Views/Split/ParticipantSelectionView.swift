@@ -66,10 +66,12 @@ struct ParticipantSelectionView: View {
                 Text("成员")
                     .font(.title3.weight(.bold))
                 Spacer()
-                Button(allSelected ? "仅自己" : "全选") {
-                    toggleSelectAll()
+                Button(action: toggleSelectAll) {
+                    Text(allSelected ? "仅自己" : "全选")
+                        .font(.fieldLabel)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.fieldLabel)
                 .foregroundStyle(AppTheme.primary)
                 .buttonStyle(.plain)
 
@@ -110,6 +112,9 @@ struct ParticipantSelectionView: View {
                     .overlay {
                         Text(String(person.name.prefix(1)))
                             .font(.headline.weight(.bold))
+                            .lineLimit(1).minimumScaleFactor(0.35)
+                            .frame(width: 30, height: 32)
+                            .accessibilityHidden(true)
                             .foregroundStyle(isSelected ? AppTheme.onAccent : AppTheme.muted)
                     }
                     .overlay {
@@ -135,12 +140,14 @@ struct ParticipantSelectionView: View {
 
     private var continueButton: some View {
         VStack(spacing: 8) {
-            Button("继续分账（\(selectedIds.count)人）") {
+            Button {
                 showSplit = true
+            } label: {
+                Text("继续分账（\(selectedIds.count)人）")
+                    .font(.headline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .contentShape(Rectangle())
             }
-            .font(.headline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
             .background(selectedIds.isEmpty ? AppTheme.quiet.opacity(0.35) : AppTheme.primary)
             .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())
