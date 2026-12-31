@@ -516,18 +516,22 @@ struct ReceiptReviewView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 12) {
-                Button("转为项目") {
+                Button {
                     guard let index = unassignedLineIDs.firstIndex(of: id) else { return }
                     viewModel.convertUnassignedLineToItem(at: index)
                     unassignedLineIDs.remove(at: index)
+                } label: {
+                    Text("转为项目")
+                        .font(.fieldLabel)
+                        .foregroundStyle(AppTheme.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(AppTheme.chipTint, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.fieldLabel)
-                .foregroundStyle(AppTheme.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(AppTheme.chipTint)
-                .clipShape(Capsule())
                 .buttonStyle(.plain)
+                .accessibilityLabel("转为项目，\(line)")
 
                 Button {
                     guard let index = unassignedLineIDs.firstIndex(of: id) else { return }
@@ -540,9 +544,11 @@ struct ReceiptReviewView: View {
                         .background(AppTheme.surfaceTint)
                         .foregroundStyle(AppTheme.muted)
                         .clipShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("忽略该行")
+                .accessibilityLabel("忽略该行，\(line)")
             }
         }
         .padding(.vertical, Space.xs)
