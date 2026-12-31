@@ -67,7 +67,10 @@ extension FishUITests {
         // size. iOS can flag a fractionally rounded CJK line as clipped.
         let styles: [String: Font] = [
             "净额 · 我欠别人": .subheadline.weight(.medium),
+            "未结账款": .body.weight(.semibold),
+            "最近账单": .body.weight(.semibold),
             "结算总览": .subheadline.weight(.semibold),
+            "全部 106": .subheadline.weight(.semibold),
             "我欠对方": .footnote, "对方欠我": .footnote
         ]
         var reference: [String: CGSize] = [:]
