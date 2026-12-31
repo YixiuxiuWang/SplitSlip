@@ -512,7 +512,7 @@ struct ReceiptReviewView: View {
             Text(line)
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.ink)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 12) {
