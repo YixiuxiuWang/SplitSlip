@@ -875,3 +875,104 @@ private final class InMemoryLedgerStateStore: LedgerStateStoring {
         savedSnapshot = snapshot
     }
 }
+
+extension LedgerViewModelTests {
+    private func mixedManualBook() -> (LedgerViewModel, Person, Receipt, Receipt) {
+        let me = Self.person(id: UUID(), name: "Sam", isSelf: true)
+        let alex = Self.person(id: UUID(), name: "Alex")
+        let day = Date(timeIntervalSince1970: 100)
+        func ticket(_ shop: String, _ currency: Currency, _ payer: Person, _ time: TimeInterval,
+                    _ total: Int, _ tax: Int, _ discount: Int) -> Receipt {
+            let created = Date(timeIntervalSince1970: time)
+            let id = UUID(uuidString: "00000000-0000-0000-0000-000000000\(Int(time))")!
+            return Receipt(id: id, merchantName: shop, date: day, currency: currency,
+                           payerPersonId: payer.id, source: .manual, rawTotalMinor: total,
+                           taxMinor: tax, tipMinor: 0, discountMinor: discount, rawOCRLayout: nil,
+                           createdAt: created, updatedAt: created)
+        }
+        func item(_ receipt: Receipt, _ name: String, _ amount: Int) -> ReceiptItem {
+            ReceiptItem(id: UUID(), receiptId: receipt.id, name: name, quantity: 1,
+                        amountMinor: amount, sourceLineReference: nil)
+        }
+        func split(_ row: ReceiptItem, _ person: Person, _ amount: Int) -> ItemShare {
+            ItemShare(id: UUID(), receiptItemId: row.id, personId: person.id,
+                      amountMinor: amount, isManualOverride: true)
+        }
+        let usd = ticket("Oak", .usd, me, 110, 1100, 150, 50)
+        let cny = ticket("Elm", .rmb, alex, 120, 1440, 80, 240)
+        let a = item(usd, "Tea", 700), b = item(usd, "Bread", 300)
+        let c = item(cny, "Tea", 500), d = item(cny, "Bread", 1100)
+        let shares = [
+            split(b, alex, 100), split(d, me, 450), split(a, me, 500), split(c, alex, 350),
+            split(b, me, 200), split(d, alex, 650), split(a, alex, 200), split(c, me, 150)
+        ]
+        let vm = LedgerViewModel(selfPerson: me, people: [alex], initialBalances: [:],
+                                 receipts: [usd, cny], receiptItems: [a, c, b, d], itemShares: shares)
+        return (vm, alex, usd, cny)
+    }
+
+    func testSameDateManualSplitsAndMemberActivity() throws {
+        let (vm, alex, usd, cny) = mixedManualBook()
+        XCTAssertEqual(vm.receipts(matching: "", currency: nil).map(\.id), [cny.id, usd.id])
+        XCTAssertEqual(vm.balances[alex.id]?.usd, 330)
+        XCTAssertEqual(vm.balances[alex.id]?.rmb, -540)
+        XCTAssertEqual(vm.itemShares.map(\.amountMinor), [100, 450, 500, 350, 200, 650, 200, 150])
+        let feed = vm.activities(for: alex)
+        XCTAssertEqual(feed.map(\.kind), [.receipt, .receipt])
+        XCTAssertEqual(feed.map(\.title), ["Oak", "Elm"])
+        XCTAssertEqual(feed.map(\.currency), [.usd, .rmb])
+        XCTAssertEqual(feed.map(\.amountMinor), [330, -540])
+
+        let incoming = try XCTUnwrap(vm.receiptBreakdown(receiptId: usd.id, person: alex))
+        XCTAssertEqual(incoming.owingPersonName, "Alex")
+        XCTAssertEqual(incoming.lineItems.map(\.name), ["Tea", "Bread"])
+        XCTAssertEqual(incoming.lineItems.map(\.amountMinor), [200, 100])
+        XCTAssertEqual(incoming.adjustmentMinor, 30)
+        XCTAssertEqual(incoming.netMinor, 330)
+        let outgoing = try XCTUnwrap(vm.receiptBreakdown(receiptId: cny.id, person: alex))
+        XCTAssertEqual(outgoing.owingPersonName, "Sam")
+        XCTAssertEqual(outgoing.lineItems.map(\.name), ["Tea", "Bread"])
+        XCTAssertEqual(outgoing.lineItems.map(\.amountMinor), [150, 450])
+        XCTAssertEqual(outgoing.adjustmentMinor, -60)
+        XCTAssertEqual(outgoing.netMinor, -540)
+    }
+
+    func testDeletingEitherManualReceiptKeepsOtherCurrencyStats() {
+        let period = DateInterval(start: Date(timeIntervalSince1970: 90), duration: 20)
+        for deleteUSD in [true, false] {
+            let (vm, alex, usd, cny) = mixedManualBook()
+            func check(_ currency: Currency, _ shop: String, _ total: Int, _ rows: [ItemSpend]) {
+                XCTAssertEqual(vm.mySpendMinor(in: period, currency: currency), total)
+                let stats = vm.myReceiptStats(in: period, currency: currency)
+                XCTAssertEqual(stats.receiptCount, total == 0 ? 0 : 1)
+                XCTAssertEqual(stats.averageMinor, total)
+                XCTAssertEqual(vm.merchantSpends(in: period, currency: currency),
+                               total == 0 ? [] : [MerchantSpend(name: shop, amountMinor: total)])
+                XCTAssertEqual(vm.categorySpends(in: period, currency: currency).map(\.amountMinor),
+                               total == 0 ? [] : [total])
+                XCTAssertEqual(vm.topItemSpends(in: period, currency: currency), rows)
+            }
+            let oak = [ItemSpend(name: "Tea", count: 1, amountMinor: 500),
+                       ItemSpend(name: "Bread", count: 1, amountMinor: 200)]
+            let elm = [ItemSpend(name: "Bread", count: 1, amountMinor: 450),
+                       ItemSpend(name: "Tea", count: 1, amountMinor: 150)]
+            check(.usd, "Oak", 770, oak)
+            check(.rmb, "Elm", 540, elm)
+            XCTAssertEqual(vm.mySpendTotals(in: period), CurrencyBalanceTotals(usd: 770, rmb: 540))
+            XCTAssertEqual(vm.activities(for: alex).count, 2)
+            XCTAssertTrue(vm.deleteReceipt(id: deleteUSD ? usd.id : cny.id))
+            XCTAssertEqual(vm.itemShares.map(\.amountMinor),
+                           deleteUSD ? [450, 350, 650, 150] : [100, 500, 200, 200])
+            XCTAssertTrue(vm.itemShares.allSatisfy(\.isManualOverride))
+            check(.rmb, "Elm", deleteUSD ? 540 : 0, deleteUSD ? elm : [])
+            check(.usd, "Oak", deleteUSD ? 0 : 770, deleteUSD ? [] : oak)
+            XCTAssertEqual(vm.mySpendTotals(in: period),
+                           CurrencyBalanceTotals(usd: deleteUSD ? 0 : 770, rmb: deleteUSD ? 540 : 0))
+            XCTAssertEqual(vm.balances[alex.id]?.usd, deleteUSD ? 0 : 330)
+            XCTAssertEqual(vm.balances[alex.id]?.rmb, deleteUSD ? -540 : 0)
+            XCTAssertEqual(vm.activities(for: alex).map(\.amountMinor), deleteUSD ? [-540] : [330])
+            XCTAssertEqual(vm.activities(for: alex).map(\.currency), deleteUSD ? [.rmb] : [.usd])
+            XCTAssertEqual(vm.receipts(matching: "", currency: nil).map(\.id), [deleteUSD ? cny.id : usd.id])
+        }
+    }
+}

@@ -700,11 +700,11 @@ final class LedgerViewModel {
     private func rebuildStatsCache() {
         let allPeople = [selfPerson] + people
         let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
         var byReceiptId: [UUID: Int] = [:]
         for receipt in receipts {
             let receiptItemsForReceipt = itemsByReceiptId[receipt.id, default: []]
-            let itemIds = Set(receiptItemsForReceipt.map(\.id))
-            let sharesForReceipt = itemShares.filter { itemIds.contains($0.receiptItemId) }
+            let sharesForReceipt = receiptItemsForReceipt.flatMap { sharesByItemId[$0.id, default: []] }
             let selfSpend = LedgerCalculator.responsibilities(
                 for: receipt,
                 receiptItems: receiptItemsForReceipt,
@@ -726,6 +726,7 @@ final class LedgerViewModel {
     private func rebuildActivityCache() {
         let allPeople = [selfPerson] + people
         let itemsByReceiptId = Dictionary(grouping: receiptItems, by: \.receiptId)
+        let sharesByItemId = Dictionary(grouping: itemShares, by: \.receiptItemId)
         let peopleById = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
 
         var byPersonId: [UUID: [LedgerActivity]] = Dictionary(
@@ -734,8 +735,7 @@ final class LedgerViewModel {
 
         for receipt in receipts {
             let receiptItemsForReceipt = itemsByReceiptId[receipt.id, default: []]
-            let itemIds = Set(receiptItemsForReceipt.map(\.id))
-            let sharesForReceipt = itemShares.filter { itemIds.contains($0.receiptItemId) }
+            let sharesForReceipt = receiptItemsForReceipt.flatMap { sharesByItemId[$0.id, default: []] }
             let receiptBalances = LedgerCalculator.receiptBalances(
                 receipts: [receipt],
                 receiptItems: receiptItemsForReceipt,
