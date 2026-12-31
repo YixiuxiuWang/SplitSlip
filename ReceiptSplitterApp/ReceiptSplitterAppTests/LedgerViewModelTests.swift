@@ -1034,3 +1034,25 @@ extension LedgerViewModelTests {
         }
     }
 }
+
+extension LedgerViewModelTests {
+    @MainActor func testSplitSummaryFollowsPayerAndOwnShare() throws {
+        let ledger = LedgerViewModel(storage: InMemoryLedgerStateStore())
+        let me = ledger.selfPerson
+        let other = try XCTUnwrap(ledger.addPerson(name: "AK"))
+        let entry = ManualReceiptEntryViewModel(currency: .usd)
+        entry.merchantName = "Market"
+        entry.itemName = "Bread"
+        entry.itemAmountText = "20"
+        entry.totalText = "20"
+        XCTAssertTrue(entry.addItem())
+        let parsed = try XCTUnwrap(entry.makeParsedReceipt(date: Date()))
+        for payer in [me, other] {
+            let split = SplitMatrixViewModel(parsedReceipt: parsed, payer: payer, people: [me, other], source: .manual)
+            let view = SplitMatrixView(viewModel: split, ledgerViewModel: ledger, onReceiptSaved: {})
+            XCTAssertEqual(view.summaryText, payer.id == me.id ? "AK 欠我 $10.00" : "我欠 AK $10.00")
+            split.toggle(person: other, for: try XCTUnwrap(split.items.first))
+            XCTAssertEqual(view.summaryText, payer.id == me.id ? "" : "我欠 AK $20.00")
+        }
+    }
+}

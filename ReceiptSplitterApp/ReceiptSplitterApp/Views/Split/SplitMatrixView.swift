@@ -673,8 +673,16 @@ struct SplitMatrixView: View {
 
     // MARK: - Summary & save
 
-    private var summaryText: String {
-        viewModel.activePeople
+    var summaryText: String {
+        // When another member pays, only my own allocation is a debt to that payer.
+        if let payerID = viewModel.receipt?.payerPersonId, payerID != ledgerViewModel.selfPerson.id {
+            let mine = viewModel.totalShareAmount(for: ledgerViewModel.selfPerson.id)
+            guard mine != 0,
+                  let payer = ledgerViewModel.people.first(where: { $0.id == payerID }) else { return "" }
+            let amount = Money(minorUnits: abs(mine), currency: viewModel.currency).displayString
+            return mine > 0 ? "我欠 \(payer.name) \(amount)" : "\(payer.name) 欠我 \(amount)"
+        }
+        return viewModel.activePeople
             .filter { !$0.isSelf }
             .compactMap { person -> String? in
                 let amount = viewModel.totalShareAmount(for: person.id)
