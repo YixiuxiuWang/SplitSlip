@@ -40,6 +40,7 @@ struct SplitMatrixView: View {
     /// 每个已勾选格子里那颗金额胶囊的位置，用来判断长按是"改金额"还是"涂抹"。
     @State private var amountChipFrames: [ShareCellKey: CGRect] = [:]
     /// 吸顶人头栏和网格各自的全局位置，用来算出人头栏当前盖住了网格的哪一带。
+    @State private var actionBarTop: CGFloat = .infinity
     @State private var headerBarGlobalFrame: CGRect = .zero
     @State private var gridGlobalOrigin: CGPoint = .zero
     /// 刚被涂抹翻过的格子，短暂屏蔽点按，避免抬手那一下把它又翻回去。
@@ -52,15 +53,19 @@ struct SplitMatrixView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22, pinnedViews: [.sectionHeaders]) {
-                splitHeader
-
-                participantSection
+            LazyVStack(alignment: .leading, spacing: Space.lg, pinnedViews: [.sectionHeaders]) {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    splitHeader
+                    participantSection
+                }
+                .moduleCard()
 
                 suggestionBanner
 
                 Section {
                     matrixRows
+                        .padding(.vertical, Space.md)
+                        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.module))
 
                     if !summaryText.isEmpty {
                         Text(summaryText)
@@ -77,15 +82,22 @@ struct SplitMatrixView: View {
                             }
                     }
 
-                    saveButton
                 } header: {
                     if !viewModel.activePeople.isEmpty {
                         personHeaderBar
                     }
                 }
             }
-            .padding(24)
+            .padding(Space.lg)
         }
+        .actionBar {
+            saveButton.background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: SaveBarTop.self, value: proxy.frame(in: .global).minY)
+                }
+            }
+        }
+        .onPreferenceChange(SaveBarTop.self) { actionBarTop = $0 }
         .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle("分账")
@@ -266,7 +278,7 @@ struct SplitMatrixView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(AppTheme.surfaceTint)
+        .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
         .overlay(alignment: .bottom) { Divider().overlay(AppTheme.line) }
         // 吸顶后它会浮在网格上方，涂抹必须避开这一带——底下的格子用户看不见。
         .background {
@@ -329,6 +341,7 @@ struct SplitMatrixView: View {
                     .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
             } else {
                 ForEach(viewModel.items) { item in
+                    if item.id != viewModel.items.first?.id { RowRule(iconSize: 30).padding(.horizontal, Space.md) }
                     itemRow(item)
                 }
             }
@@ -401,6 +414,8 @@ struct SplitMatrixView: View {
     /// 栏上方那些同样看不见的格子还是会被静默刷掉。
     /// 人头栏没吸顶时 maxY 是负数，网格内的点一律大于它，不会误伤。
     private func isCoveredByChrome(_ point: CGPoint) -> Bool {
+        // 长按拖动不会重新命中测试，底栏后面也不能继续勾选。
+        if point.y + gridGlobalOrigin.y >= actionBarTop - Space.md { return true }
         let header = pinnedHeaderRect
         guard header != .zero else { return false }
         // 贴着下沿的半格也别涂。
@@ -412,8 +427,8 @@ struct SplitMatrixView: View {
             // 无障碍字号下换轴：名字、"按上次"徽章、金额三样并排时，名字只剩一个字
             // （"手 …"），徽章竖成"按 / 上 / 次"，金额还会从中间断开成 "$13 / .49"。
             // 徽章留在名字这一侧，标准字号下的排布和以前一模一样。
-            AdaptiveHStack(spacing: 10, alignment: .center) {
-                HStack(alignment: .center, spacing: 10) {
+            AdaptivePair(style: .amount, stacked: dynamicTypeSize.isAccessibilitySize) {
+                HStack(alignment: .center, spacing: Space.sm) {
                     Text(ItemIconProvider.icon(forName: item.name, sourceLine: item.sourceLineReference))
                         .font(.system(size: 16))
                         .frame(width: 30, height: 30)
@@ -441,12 +456,8 @@ struct SplitMatrixView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(viewModel.itemAmountDisplayString(for: item))
-                    .font(.subheadline.weight(.semibold))
+                RowAmount(value: viewModel.itemAmountDisplayString(for: item))
                     .foregroundStyle(AppTheme.muted)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
             }
 
             if viewModel.isFixedAdjustment(item) {
@@ -459,7 +470,6 @@ struct SplitMatrixView: View {
             }
         }
         .padding(Space.md)
-        .overlay(alignment: .bottom) { Divider().overlay(AppTheme.lineSoft) }
     }
 
     @ViewBuilder
@@ -923,6 +933,13 @@ private struct AmountChipFramePreference: PreferenceKey {
 
 /// 吸顶人头栏的全局位置。它不在网格那个命名坐标空间里（是 Section header，
 /// 不是 Section 内容的后代），所以只能走 `.global` 再和网格原点相减。
+private struct SaveBarTop: PreferenceKey {
+    static let defaultValue = CGFloat.infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = min(value, nextValue())
+    }
+}
+
 private struct HeaderBarFramePreference: PreferenceKey {
     static let defaultValue: CGRect = .zero
 
@@ -957,7 +974,7 @@ private struct CellStripFramePreference: PreferenceKey {
     }
 }
 
-private struct ManualShareDraft: Identifiable {
+struct ManualShareDraft: Identifiable {
     let item: ReceiptItem
     let person: Person
     let amountText: String
@@ -967,7 +984,7 @@ private struct ManualShareDraft: Identifiable {
     }
 }
 
-private struct ManualShareAmountSheet: View {
+struct ManualShareAmountSheet: View {
     @Environment(\.dismiss) private var dismiss
     let draft: ManualShareDraft
     let currency: Currency
@@ -997,18 +1014,19 @@ private struct ManualShareAmountSheet: View {
                         .keyboardType(.decimalPad)
                         .monospacedDigit()
                 }
+                .listRowBackground(AppTheme.surface)
 
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
                             .foregroundStyle(AppTheme.negative)
                     }
+                    .listRowBackground(AppTheme.surface)
                 }
             }
             .navigationTitle("自定义金额")
             .navigationBarTitleDisplayMode(.inline)
-            .scrollContentBackground(.hidden)
-            .background(AppTheme.background)
+            .moduleForm()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

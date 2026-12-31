@@ -46,20 +46,16 @@ struct StockOutcomePanel: View {
     private var accent: Color { AppTheme.pantryColor(for: batch.key) }
 
     var body: some View {
-        ZStack {
-            // 背景虚化 + 点一下关掉。用 material 而不是纯色蒙版，
-            // 底下的列表还看得出轮廓，浮层才「浮」得起来。
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
-                .onTapGesture { close() }
-
-            ViewThatFits(in: .vertical) {
-                card.fixedSize(horizontal: false, vertical: true)
-                ScrollView { card }
-            }
-            .padding(.horizontal, Space.xl)
+        ScrollView {
+            card
+                .padding(Space.lg)
         }
+        .background {
+            AppTheme.background.ignoresSafeArea()
+                .onTapGesture { close() }
+        }
+        .actionBar { actions }
+        .appScreenBackground()
 
     }
 
@@ -72,11 +68,9 @@ struct StockOutcomePanel: View {
                 dateRow
                 if outcome == .wasted { wasteSlider }
             }
-            .padding(20)
-            actions
+            .padding(Space.lg)
         }
-        .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.module))
         .frame(maxWidth: 420)
     }
 
@@ -88,11 +82,10 @@ struct StockOutcomePanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(batch.displayName)
                     .font(.headline)
-                    .lineLimit(1)
-                HStack(spacing: 6) {
+                    .fixedSize(horizontal: false, vertical: true)
+                AdaptiveHStack(spacing: Space.xs) {
                     Text(AppDateFormat.monthDay(batch.purchasedAt) + " 买的")
                     if let grams = batch.grams {
-                        Text("·")
                         Text("\(NSDecimalNumber(decimal: grams).doubleValue.formatted(.number.precision(.fractionLength(0)))) g")
                     }
                 }
@@ -113,8 +106,8 @@ struct StockOutcomePanel: View {
             .buttonStyle(.plain)
             .accessibilityLabel("关闭")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.lg)
     }
 
     private var outcomePicker: some View {
@@ -190,8 +183,6 @@ struct StockOutcomePanel: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 20)
     }
 
     private func close() {

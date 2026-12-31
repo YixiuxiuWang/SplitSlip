@@ -48,7 +48,7 @@ struct RootTabView: View {
                 }
             }
             .sheet(item: $moveFile) { file in
-                NavigationStack { MoveFlow(ledger: ledgerViewModel, settings: settingsViewModel, file: file) }
+                NavigationStack { MoveFlow(ledger: ledgerViewModel, settings: settingsViewModel, file: file).migrationPage() }
             }
             .environment(\.showLedgerAfterMove, { selectedTab = .ledger })
             .task(id: scenePhase) {

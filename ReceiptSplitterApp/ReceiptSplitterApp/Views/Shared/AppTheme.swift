@@ -26,12 +26,13 @@ enum AppTheme {
 
     // 只在显示时对照历史色号。改名或保存其他字段时仍保留账本里的原值。
     private static let previousColors = [
-        "#5B7F75": primaryHex, "#4AC7A1": selfHex, "#5C96B1": alexHex,
-        "#D88090": miaHex, "#947D99": benHex, "#D89161": warmHex, "#8A9278": stoneHex
+        "5B7F75": primaryHex, "4AC7A1": selfHex, "5C96B1": alexHex,
+        "D88090": miaHex, "947D99": benHex, "D89161": warmHex, "8A9278": stoneHex
     ]
 
     static func displayHex(_ stored: String) -> String {
-        previousColors[stored.uppercased()] ?? stored
+        guard stored.hasPrefix("#") else { return stored }
+        return previousColors[stored.dropFirst().uppercased()] ?? stored
     }
 
     static func paletteColor(_ stored: String) -> Color {
@@ -109,6 +110,16 @@ enum AmountFormatter {
 /// occurrence 是当地正午，要用当前时区才能对上「每月 15 日」。
 enum AppDateFormat {
     static let locale = Locale(identifier: "zh_Hans_US")
+
+    /// 小票印的是日历日，按 UTC 读年月日，再与使用者当地的今天比较。
+    static func receiptDay(_ date: Date, now: Date = .now, local: Calendar = .current) -> String {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var civil = utc
+        civil.timeZone = local.timeZone
+        let today = utc.date(from: civil.dateComponents([.year, .month, .day], from: now)) ?? now
+        return HistoryStep.day(date, now: today, calendar: utc, weekday: true)
+    }
 
     static func civilDay(_ date: Date) -> String {
         localMedium.string(from: date)
@@ -289,7 +300,7 @@ struct OptionalCard: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
-            content.appCard(cornerRadius: cornerRadius, padding: Space.lg)
+            content.moduleCard(light: cornerRadius == Radius.compact)
         } else {
             content
         }
@@ -415,6 +426,10 @@ struct AdaptivePair: Layout {
     var style: Style = .tiles
     var stacked = false
 
+    static func amountFrame(width: CGFloat, amount: CGSize, y: CGFloat) -> CGRect {
+        CGRect(x: width - amount.width, y: y, width: amount.width, height: amount.height)
+    }
+
     private func frames(width: CGFloat?, views: Subviews) -> [CGRect] {
         guard views.count == 2 else { return [] }
         let left = views[0].sizeThatFits(.unspecified)
@@ -429,13 +444,12 @@ struct AdaptivePair: Layout {
             let height = max(views[0].sizeThatFits(.init(width: first, height: nil)).height,
                              views[1].sizeThatFits(.init(width: second, height: nil)).height)
             return [CGRect(x: 0, y: 0, width: first, height: height),
-                    CGRect(x: first + Space.md, y: 0, width: second, height: height)]
+                    Self.amountFrame(width: available, amount: CGSize(width: second, height: height), y: 0)]
         }
         let top = views[0].sizeThatFits(.init(width: available, height: nil))
         let bottom = views[1].sizeThatFits(.init(width: available, height: nil))
         return [CGRect(x: 0, y: 0, width: available, height: top.height),
-                CGRect(x: available - bottom.width, y: top.height + Space.sm,
-                       width: bottom.width, height: bottom.height)]
+                Self.amountFrame(width: available, amount: bottom, y: top.height + Space.sm)]
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -457,18 +471,63 @@ struct RowAmount: View {
     }
 }
 
-struct AppCardModifier: ViewModifier {
-    var padding: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.vertical, min(padding, Space.md))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) {
-                if padding > 0 { Divider().overlay(AppTheme.lineSoft).allowsHitTesting(false) }
-            }
+/// 固定操作栏由 safeAreaInset 预留实际高度，键盘和大字号也不会盖住末行。
+extension View {
+    func actionBar<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: Space.sm, content: actions).actionSurface()
+        }
     }
+
+    func actionSurface() -> some View {
+        self.dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .background(AppTheme.surface, ignoresSafeAreaEdges: .bottom)
+            .overlay(alignment: .top) { RowRule(iconSize: 0) }
+    }
+
+    func moduleForm() -> some View {
+        scrollContentBackground(.hidden)
+            .background(AppTheme.background.ignoresSafeArea())
+            .listSectionSpacing(Space.lg)
+            .foregroundStyle(AppTheme.ink)
+            .tint(AppTheme.primary)
+    }
+}
+
+// 搬家视图内嵌在导入流程里。仅对它的滚动内容加整组底板，保留原来的选择和提交逻辑。
+private struct MigrationKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var migrationPage: Bool {
+        get { self[MigrationKey.self] }
+        set { self[MigrationKey.self] = newValue }
+    }
+}
+
+extension View {
+    func migrationPage() -> some View { environment(\.migrationPage, true) }
+}
+
+private struct ScrollSurface<Content: View>: View {
+    @Environment(\.migrationPage) private var migration
+    let scroll: ScrollView<Content>
+    var body: some View {
+        if migration {
+            ScrollView {
+                scroll.content
+                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: Radius.module))
+                    .padding(Space.lg)
+            }.modifier(AppScreenBackground())
+        } else {
+            scroll.modifier(AppScreenBackground())
+        }
+    }
+}
+
+@MainActor extension ScrollView {
+    func appScreenBackground() -> some View { ScrollSurface(scroll: self) }
 }
 
 private struct OceanStatusBar: ViewModifier {
@@ -499,8 +558,10 @@ struct AppBackground: View {
 }
 
 extension View {
-    func appCard(cornerRadius: CGFloat = Radius.card, padding: CGFloat = 18) -> some View {
-        modifier(AppCardModifier(padding: padding))
+    /// 搬家指引、待录入小票都已经在整组底板里，只在内容间留空。
+    func appCard(padding: CGFloat) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, padding / 2)
     }
 
     func appScreenBackground() -> some View {
@@ -660,6 +721,7 @@ struct HeroPanel<Content: View>: View {
                     .padding(.bottom, floatingCard ? Space.waterOverlap + Space.lg : Space.xxl)
                     .accessibilityHidden(true)
                 }
+                .overlay(alignment: .bottom) { OceanEdge(floatingCard: floatingCard).offset(y: Space.lg) }
         }
         .overlay(alignment: .bottomTrailing) {
             if let pose, !hidesFigure {
@@ -668,7 +730,6 @@ struct HeroPanel<Content: View>: View {
                     .offset(y: pose == .peek ? -Space.xs : -Space.sm)
             }
         }
-        .overlay(alignment: .bottom) { OceanEdge(floatingCard: floatingCard).offset(y: Space.lg) }
         // 把实际布局终点放在卡片上沿，水面继续绘制到卡后。
         .padding(.bottom, floatingCard ? -Space.waterOverlap : Space.lg)
     }
@@ -861,7 +922,7 @@ enum Space {
     static let rowIcon: CGFloat = 42
     static let minimumRowLabel: CGFloat = 140
     static let peekWidth: CGFloat = 96
-    static let peekHeight: CGFloat = 68
+    static let peekMinimum: CGFloat = 60
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
@@ -901,9 +962,10 @@ struct MetricStrip: View {
     }
 
     let items: [Item]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 0) {
+        AdaptiveHStack(spacing: 0, alignment: .center) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text(item.label)
@@ -918,10 +980,12 @@ struct MetricStrip: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if index < items.count - 1 {
-                    Rectangle()
-                        .fill(AppTheme.line)
-                        .frame(width: 1, height: 26)
-                        .padding(.trailing, Space.md)
+                    if typeSize.isAccessibilitySize {
+                        RowRule(iconSize: 0).padding(.vertical, Space.sm)
+                    } else {
+                        Rectangle().fill(AppTheme.line).frame(width: 1, height: 26)
+                            .padding(.trailing, Space.md)
+                    }
                 }
             }
         }

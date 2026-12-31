@@ -18,44 +18,45 @@ struct ManualReceiptEntryView: View {
     }
 
     var body: some View {
-        Form {
-            Section("账单") {
-                TextField("商家", text: $viewModel.merchantName)
-                Picker("货币", selection: $viewModel.currency) {
-                    Text("USD").tag(Currency.usd)
-                    Text("RMB").tag(Currency.rmb)
-                }
-                TextField("总额", text: $viewModel.totalText)
-                    .keyboardType(.decimalPad)
-            }
-            Section("项目") {
-                TextField("项目名", text: $viewModel.itemName)
-                TextField("金额", text: $viewModel.itemAmountText)
-                    .keyboardType(.decimalPad)
-                Button("添加项目") {
-                    _ = viewModel.addItem()
-                }
-            }
-
-            if !viewModel.items.isEmpty {
-                Section("已添加") {
-                    ForEach(Array(viewModel.items.enumerated()), id: \.offset) { _, item in
-                        HStack {
-                            Text(item.name)
-                            Spacer()
-                            Text(viewModel.displayString(for: item))
-                                .foregroundStyle(AppTheme.muted)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    CardHeader(icon: "doc.text", title: "账单", tint: AppTheme.primary) {
+                        Picker("货币", selection: $viewModel.currency) {
+                            Text("USD").tag(Currency.usd)
+                            Text("RMB").tag(Currency.rmb)
                         }
                     }
-                }
-            }
+                    field("商家", $viewModel.merchantName)
+                    field("总额", $viewModel.totalText).keyboardType(.decimalPad)
+                }.moduleCard()
 
-            if let errorMessage = viewModel.errorMessage {
-                Section {
-                    Text(errorMessage)
-                        .foregroundStyle(AppTheme.negative)
+                VStack(alignment: .leading, spacing: Space.md) {
+                    CardHeader(icon: "list.bullet", title: "项目", tint: AppTheme.primary)
+                    field("项目名", $viewModel.itemName)
+                    field("金额", $viewModel.itemAmountText).keyboardType(.decimalPad)
+                    Button { _ = viewModel.addItem() } label: {
+                        Label("添加项目", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }.moduleCard(light: true)
+
+                if !viewModel.items.isEmpty {
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        CardHeader(icon: "checkmark.circle", title: "已添加", tint: AppTheme.primary)
+                        ForEach(Array(viewModel.items.enumerated()), id: \.offset) { index, item in
+                            if index > 0 { RowRule(iconSize: 0) }
+                            AdaptivePair(style: .amount) {
+                                Text(item.name).frame(maxWidth: .infinity, alignment: .leading)
+                                RowAmount(value: viewModel.displayString(for: item))
+                            }
+                        }
+                    }.moduleCard()
+                }
+                if let errorMessage = viewModel.errorMessage {
+                    Text(errorMessage).foregroundStyle(AppTheme.negative).moduleCard(light: true)
                 }
             }
+            .padding(Space.lg)
         }
         .glassTabBarClearance()
         .navigationTitle("手动录入")
@@ -67,8 +68,7 @@ struct ManualReceiptEntryView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppTheme.background)
+        .appScreenBackground()
         .tint(AppTheme.primary)
         .navigationDestination(isPresented: $showReview) {
             if let receipt = receiptForReview {
@@ -85,5 +85,10 @@ struct ManualReceiptEntryView: View {
                 )
             }
         }
+    }
+    private func field(_ label: String, _ value: Binding<String>) -> some View {
+        TextField(label, text: value, prompt: Text(label).foregroundColor(AppTheme.muted))
+            .padding(Space.md)
+            .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
     }
 }

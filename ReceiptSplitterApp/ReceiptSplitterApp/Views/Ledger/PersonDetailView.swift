@@ -14,13 +14,12 @@ struct PersonDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                // 英雄面板自带水平内缩，抵掉外层的 24pt。
+            VStack(alignment: .leading, spacing: 0) {
                 heroPanel
-                    .padding(.horizontal, -24)
+                    .padding(.horizontal, -Space.lg)
                 activitySection
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, Space.lg)
             .padding(.bottom, Space.xl)
         }
         .glassTabBarClearance()
@@ -116,7 +115,7 @@ struct PersonDetailView: View {
     }
 
     private var heroPanel: some View {
-        HeroPanel {
+        HeroPanel(floatingCard: true) {
             AdaptiveHStack(spacing: Space.lg, alignment: .center) {
                 PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 56)
                     .background(AppTheme.surface, in: Circle())
@@ -129,12 +128,13 @@ struct PersonDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            AdaptiveHStack(spacing: Space.xl, alignment: .firstTextBaseline) {
+            AdaptivePair {
                 heroBalance(currency: .usd, amountMinor: usdMinor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 heroBalance(currency: .rmb, amountMinor: rmbMinor)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.bottom, Space.lg)
         }
     }
 
@@ -148,7 +148,7 @@ struct PersonDetailView: View {
                 .displayNumber(size: 28)
                 .foregroundStyle(heroAmountColor(amountMinor))
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.25)
         }
         .accessibilityElement(children: .combine)
     }
@@ -163,12 +163,10 @@ struct PersonDetailView: View {
     }
 
     private var activitySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let filteredActivities = self.filteredActivities
+        return VStack(alignment: .leading, spacing: Space.md) {
             // 同设置页：货币胶囊在无障碍字号下要 350pt 开外，和标题并排会顶穿整页。
-            AdaptiveHStack(alignment: .center) {
-                Text("明细")
-                    .font(.title3.weight(.bold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            CardHeader(icon: "list.bullet", title: "明细", tint: AppTheme.primary) {
                 CurrencySegmentedControl(selection: $selectedActivityCurrency)
             }
 
@@ -176,6 +174,7 @@ struct PersonDetailView: View {
                 detailsEmptyState
             } else {
                 ForEach(filteredActivities) { activity in
+                    if activity.id != filteredActivities.first?.id { RowRule() }
                     ActivityRowView(
                         activity: activity,
                         breakdown: activity.kind == .receipt
@@ -188,6 +187,7 @@ struct PersonDetailView: View {
                 }
             }
         }
+        .moduleCard(light: filteredActivities.isEmpty)
     }
 
     private var filteredActivities: [LedgerActivity] {
@@ -201,7 +201,6 @@ struct PersonDetailView: View {
             message: "该币种下还没有账单或结清记录",
             tint: AppTheme.primary
         )
-        .appCard(cornerRadius: Radius.card, padding: 24)
     }
 
     private func displayAmount(_ amountMinor: Int, currency: Currency) -> String {
@@ -280,7 +279,7 @@ private struct ActivityRowView: View {
                 breakdownDetail(breakdown)
             }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.sm)
 
         if let onDelete {
             card.contextMenu {
@@ -294,7 +293,8 @@ private struct ActivityRowView: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: 14) {
+        AdaptivePair(style: .amount) {
+            HStack(spacing: Space.md) {
             ZStack {
                 Circle()
                     .fill(activity.kind == .receipt ? AppTheme.chipTint : AppTheme.surfaceTint)
@@ -311,12 +311,11 @@ private struct ActivityRowView: View {
                     .foregroundStyle(AppTheme.muted)
             }
 
-            Spacer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(displayAmount(activity.amountMinor, currency: activity.currency))
-                    .font(.headline.weight(.semibold))
-                    .monospacedDigit()
+                RowAmount(value: displayAmount(activity.amountMinor, currency: activity.currency))
                     .foregroundStyle(AppTheme.amountColor(minorUnits: activity.amountMinor))
                 if canExpand {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")

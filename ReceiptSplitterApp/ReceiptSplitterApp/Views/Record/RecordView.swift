@@ -312,12 +312,6 @@ struct RecordView: View {
             }
             Button(action: openCamera) {
                 AdaptiveHStack(spacing: Space.lg, alignment: .center) {
-                    if !typeSize.isAccessibilitySize {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 48, weight: .regular))
-                            .overlay { Image(systemName: "doc.text.fill").font(.system(size: 20)) }
-                            .accessibilityHidden(true)
-                    }
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text("拍照识别").font(.title2.bold())
                         Text("拍摄小票并识别").font(.supporting)
@@ -331,7 +325,7 @@ struct RecordView: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, Space.lg)
-                .padding(.vertical, Space.xxl)
+                .padding(.vertical, Space.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(AppTheme.focusInk)
                 .background(LinearGradient(colors: [AppTheme.focusStart, AppTheme.focusEnd],

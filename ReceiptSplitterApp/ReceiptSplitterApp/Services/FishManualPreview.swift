@@ -40,23 +40,23 @@ enum FishCopy {
 }
 
 struct FishPairingHint: View {
-    @EnvironmentObject private var pairing: FishWeChatPairing
-    @EnvironmentObject private var session: FishManualSession
+    let code: String?
     var body: some View {
-        if session.waiting == .unpaired && session.issue != .permission {
-            VStack(alignment: .leading) {
-                Text(FishCopy.pair).font(.footnote).foregroundStyle(AppTheme.muted)
-                if let code = pairing.shownCode {
-                    Button { UIPasteboard.general.string = code.filter(\.isNumber) } label: {
-                        Label(code, systemImage: "doc.on.doc").font(.title2).fixedSize(horizontal: false, vertical: true)
-                    }.accessibilityHint("复制配对数字")
-                }
-            }.fixedSize(horizontal: false, vertical: true)
-        }
+        VStack(alignment: .leading, spacing: Space.md) {
+            Text(FishCopy.pair).font(.supporting).foregroundStyle(AppTheme.muted)
+            if let code {
+                Button { UIPasteboard.general.string = code.filter(\.isNumber) } label: {
+                    Label(code, systemImage: "doc.on.doc").font(.title2.monospacedDigit())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .moduleTile()
+                }.accessibilityHint("复制配对数字")
+            }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 }
 
 struct FishSyncView: View {
+    @EnvironmentObject private var pairing: FishWeChatPairing
     let ledger: LedgerViewModel
     @EnvironmentObject private var session: FishManualSession
 
@@ -68,37 +68,71 @@ struct FishSyncView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                FishFigure(pose: .call, width: 108)
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(LedgerBackup.mismatches(ledger.currentSnapshot), id: \.receipt.id) { issue in
-                NavigationLink {
-                    ReceiptDetailView(receipt: issue.receipt, viewModel: ledger)
-                } label: {
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text("\(issue.receipt.merchantName) · \(issue.receipt.date.formatted(date: .numeric, time: .omitted))")
-                        Text("总额和明细差 \(Money(minorUnits: abs(issue.difference), currency: issue.receipt.currency).displayString)，点开修改")
-                            .foregroundStyle(AppTheme.negative)
+        FishSyncContent(ledger: ledger, waiting: session.waiting, issue: session.issue,
+                        busy: session.busy, aligned: aligned, current: session.phase == .synced,
+                        pairingCode: pairing.shownCode)
+    }
+}
+
+struct FishSyncContent: View {
+    let ledger: LedgerViewModel
+    let waiting: FishManualSession.Waiting?
+    var issue: FishDraftIssue?
+    var busy = false
+    var aligned: String?
+    var current = false
+    var pairingCode: String?
+    @EnvironmentObject private var session: FishManualSession
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                VStack(alignment: .leading, spacing: Space.lg) {
+                    FishFigure(pose: .call, width: 92).frame(maxWidth: .infinity)
+                    CardHeader(icon: "arrow.triangle.2.circlepath", title: status, tint: AppTheme.primary)
+                    if !busy && waiting == .unpaired && issue != .permission {
+                        FishPairingHint(code: pairingCode)
+                    } else {
+                        let message = FishCopy.sync(waiting, busy ? .busy : issue, aligned: aligned,
+                                                    split: session.splitHint, failure: session.bookFailure, current: current)
+                        Text(message).fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(AppTheme.muted)
+                    }
+                }
+                .moduleCard()
+                ForEach(LedgerBackup.mismatches(ledger.currentSnapshot), id: \.receipt.id) { issue in
+                    NavigationLink {
+                        ReceiptDetailView(receipt: issue.receipt, viewModel: ledger)
+                    } label: {
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            Text("\(issue.receipt.merchantName) · \(issue.receipt.date.formatted(date: .numeric, time: .omitted))")
+                            Text("总额和明细差 \(Money(minorUnits: abs(issue.difference), currency: issue.receipt.currency).displayString)，点开修改")
+                                .foregroundStyle(AppTheme.negative)
+                        }.moduleCard(light: true)
                     }
                 }
             }
-            if !session.busy && session.waiting == .unpaired && session.issue != .permission {
-                FishPairingHint()
-            } else {
-                let message = FishCopy.sync(session.waiting, session.busy ? .busy : session.issue, aligned: aligned,
-                                            split: session.splitHint, failure: session.bookFailure, current: session.phase == .synced)
-                Text(message).fixedSize(horizontal: false, vertical: true)
-                if session.waiting == .resend {
-                    Button { Task { try? await session.run(.resume, on: ledger) } } label: {
-                        Text("以手机这本为准，重新发").fixedSize(horizontal: false, vertical: true)
-                    }.disabled(session.busy)
+            .padding(Space.lg)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if waiting == .resend {
+                Button { Task { try? await session.run(.resume, on: ledger) } } label: {
+                    Text("以手机这本为准，重新发").fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent).foregroundStyle(AppTheme.onAccent)
+                .disabled(busy).actionSurface()
             }
-        }.scrollContentBackground(.hidden).appScreenBackground().navigationTitle("跟鱼同步").glassTabBarClearance()
+        }
+        .appScreenBackground().navigationTitle("跟鱼同步").glassTabBarClearance()
+    }
+
+    private var status: String {
+        if busy { return "正在同步" }
+        if waiting == .offline { return "没连上电脑" }
+        if waiting == .unpaired && issue != .permission { return pairingCode == nil ? "还没配对" : "配对中" }
+        if waiting != nil || issue != nil { return "需要核对" }
+        return current && aligned != nil ? "已同步" : "待同步"
     }
 }
 
@@ -107,7 +141,16 @@ struct FishArrivals: View {
     @EnvironmentObject private var session: FishManualSession
 
     var body: some View {
-        List(session.recent) { item in
+        FishArrivalList(ledger: ledger, recent: session.recent)
+    }
+}
+
+struct FishArrivalList: View {
+    let ledger: LedgerViewModel
+    let recent: [FishArrival]
+
+    var body: some View {
+        List(recent) { item in
             NavigationLink {
                 destination(item)
             } label: {
@@ -118,7 +161,8 @@ struct FishArrivals: View {
                         .font(.footnote).foregroundStyle(AppTheme.muted)
                 }.fixedSize(horizontal: false, vertical: true)
             }
-        }.navigationTitle("鱼最近记的账").navigationBarTitleDisplayMode(.inline).glassTabBarClearance()
+            .listRowBackground(AppTheme.surface)
+        }.moduleForm().navigationTitle("鱼最近记的账").navigationBarTitleDisplayMode(.inline).glassTabBarClearance()
     }
 
     @ViewBuilder private func destination(_ item: FishArrival) -> some View {
@@ -126,20 +170,22 @@ struct FishArrivals: View {
             let outgoing = payment.fromPersonId == ledger.selfPerson.id
             let person = outgoing ? payment.toPersonId : payment.fromPersonId
             let name = ledger.people.first(where: { $0.id == person })?.name ?? item.name
-            Form {
+            VStack(alignment: .leading, spacing: Space.md) {
                 Text(outgoing ? "我还给" + name : name + "还给我")
                 Text(Money(minorUnits: payment.amountMinor, currency: payment.currency).displayString)
                 Text(payment.date, style: .date)
-            }.navigationTitle("还款详情").glassTabBarClearance()
+            }.moduleCard().padding(Space.lg).frame(maxHeight: .infinity, alignment: .top)
+                .appScreenBackground().navigationTitle("还款详情").glassTabBarClearance()
         } else if item.kind == .add || item.kind == .edit,
                   let target = item.kind == .add ? item.id : item.targetID,
                   let receipt = ledger.receipts.first(where: { $0.id == target }) {
             ReceiptDetailView(receipt: receipt, viewModel: ledger)
         } else {
-            Form {
+            VStack(alignment: .leading, spacing: Space.md) {
                 Text(item.name + " · " + item.amount)
                 Text(item.kind == .delete ? "这笔账已删除" : "当前账本里找不到这笔账")
-            }.navigationTitle("账单详情").glassTabBarClearance()
+            }.moduleCard().padding(Space.lg).frame(maxHeight: .infinity, alignment: .top)
+                .appScreenBackground().navigationTitle("账单详情").glassTabBarClearance()
         }
     }
 }

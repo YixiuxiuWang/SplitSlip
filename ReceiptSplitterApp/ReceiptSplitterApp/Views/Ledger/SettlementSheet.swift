@@ -27,7 +27,7 @@ struct SettlementSheet: View {
                                 .foregroundStyle(AppTheme.muted)
                                 .monospacedDigit()
                         }
-                        HStack {
+                        AdaptiveHStack(alignment: .center) {
                             Text(viewModel.currency.rawValue)
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(AppTheme.primary)
@@ -45,29 +45,31 @@ struct SettlementSheet: View {
                         .background(AppTheme.surfaceTint)
                         .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
 
-                        HStack(spacing: 10) {
+                        AdaptivePair {
                             quickAmountChip("全额") { viewModel.applyFullAmount() }
                             quickAmountChip("一半") { viewModel.applyHalfAmount() }
                         }
 
                         settlementHint
                     }
-                    .appCard(cornerRadius: Radius.card, padding: 18)
+                    .moduleCard()
 
-                    Button(viewModel.isFullSettlement ? "全额结清" : "部分结清") {
-                        if viewModel.save() {
-                            dismiss()
-                        }
-                    }
-                    .font(.headline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 54)
-                    .background(viewModel.canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
-                    .foregroundStyle(AppTheme.onAccent)
-                    .clipShape(Capsule())
-                    .disabled(!viewModel.canSave)
                 }
-                .padding(24)
+                .padding(Space.lg)
+            }
+            .actionBar {
+                Button(viewModel.isFullSettlement ? "全额结清" : "部分结清") {
+                    if viewModel.save() {
+                        dismiss()
+                    }
+                }
+                .font(.headline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 54)
+                .background(viewModel.canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
+                .foregroundStyle(AppTheme.onAccent)
+                .clipShape(Capsule())
+                .disabled(!viewModel.canSave)
             }
             .appScreenBackground()
             .toolbar {

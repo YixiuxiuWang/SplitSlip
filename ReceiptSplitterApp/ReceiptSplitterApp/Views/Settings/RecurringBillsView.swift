@@ -19,17 +19,18 @@ struct RecurringBillsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: Space.lg) {
                     Text("房租、水电、订阅这类每月重复的支出，在这里设一次。固定金额到期直接入账；金额会变的留空，到期再填。")
                         .font(.footnote)
                         .foregroundStyle(AppTheme.muted)
-
+                        .moduleCard(light: true)
                     if bills.isEmpty {
                         EmptyStateView(
                             icon: "calendar.badge.plus",
                             title: "还没有定期账单",
                             tint: AppTheme.paletteColor(AppTheme.warmHex)
                         )
+                        .moduleCard(light: true)
                     } else {
                         VStack(spacing: 0) {
                             ForEach(Array(bills.enumerated()), id: \.element.id) { index, bill in
@@ -45,10 +46,10 @@ struct RecurringBillsView: View {
                                 }
                             }
                         }
-                        .appCard(cornerRadius: Radius.card, padding: 4)
+                        .moduleCard(vertical: Space.sm)
                     }
                 }
-                .padding(24)
+                .padding(Space.lg)
             }
             .appScreenBackground()
             .navigationTitle("定期账单")
@@ -266,6 +267,7 @@ struct RecurringBillEditorView: View {
                         }
                     }
                 }
+                .listRowBackground(AppTheme.surface)
 
                 Section("周期") {
                     Stepper("每 \(every) 个月", value: $every, in: 1...24)
@@ -279,6 +281,7 @@ struct RecurringBillEditorView: View {
                     }
                     Toggle("暂停", isOn: $isPaused)
                 }
+                .listRowBackground(AppTheme.surface)
 
                 if onDelete != nil {
                     Section {
@@ -286,12 +289,12 @@ struct RecurringBillEditorView: View {
                             showDeleteConfirm = true
                         }
                     }
+                    .listRowBackground(AppTheme.surface)
                 }
             }
             .navigationTitle(existingBill == nil ? "添加定期账单" : "编辑定期账单")
             .navigationBarTitleDisplayMode(.inline)
-            .scrollContentBackground(.hidden)
-            .background(AppTheme.background)
+            .moduleForm()
             .tint(AppTheme.primary)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

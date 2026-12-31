@@ -138,6 +138,7 @@ struct SettingsView: View {
                             }
                         }
                         .pickerStyle(.menu)
+                        .padding(.trailing, -Space.md)
                         .tint(AppTheme.primary)
                     }
                     .padding(.vertical, 6)
@@ -159,13 +160,13 @@ struct SettingsView: View {
                         LedgerDataRow("商品档案", (gapCount > 0 ? "还有 \(gapCount) 个商品没填" : "都填齐了")
                                       + " · 已填 \(ledgerViewModel.pantryProfiles.count) 条", "scalemass")
                     }
-                    toolHint("填一次重量和营养，以后每次买同一样东西都自动算。按花钱多少排序，从上往下填。")
+                    toolHint("填一次重量和营养，以后自动算", "填一次重量和营养，以后每次买同一样东西都自动算。按花钱多少排序，从上往下填。")
                     RowRule(iconSize: Space.xxl)
                     Button { showRecurringBills = true } label: {
                         LedgerDataRow("定期账单", (ledgerViewModel.recurringBills.isEmpty ? "还没有定期账单" : "已设 \(ledgerViewModel.recurringBills.count) 条")
                                       + " · " + (pendingCount > 0 ? "\(pendingCount) 笔待填金额" : "到期自动入账"), "calendar")
                     }
-                    toolHint("房租、水电、订阅每月不用重录。固定金额到期直接入账，浮动金额等你填。")
+                    toolHint("固定金额自动入账，浮动金额手填", "房租、水电、订阅每月不用重录。固定金额到期直接入账，浮动金额等你填。")
                 }
                 .buttonStyle(.plain)
                 .moduleCard(vertical: Space.xs)
@@ -173,8 +174,9 @@ struct SettingsView: View {
         }
     }
 
-    private func toolHint(_ text: String) -> some View {
+    private func toolHint(_ text: String, _ detail: String) -> some View {
         Text(text).font(.supporting).foregroundStyle(AppTheme.muted)
+            .accessibilityLabel(detail)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, Space.xxl + Space.md)
             .padding(.bottom, Space.md)
@@ -249,7 +251,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .moduleCard(light: ledgerViewModel.people.isEmpty, vertical: Space.sm)
+                .moduleCard(light: ledgerViewModel.people.isEmpty)
             }
         }
     }
@@ -326,7 +328,7 @@ struct SettingsView: View {
                     LedgerDataRow("跟鱼同步", "配对设备，查看同步进度", "arrow.triangle.2.circlepath")
                 }
                 RowRule(iconSize: Space.xxl)
-                NavigationLink { MoveFlow(ledger: ledger, settings: viewModel) } label: {
+                NavigationLink { MoveFlow(ledger: ledger, settings: viewModel).migrationPage() } label: {
                     LedgerDataRow("从旧 App 搬过来", "先核对余额，再搬入旧账", "shippingbox")
                 }
                 RowRule(iconSize: Space.xxl)
@@ -454,7 +456,7 @@ private struct LedgerBackupFile: Identifiable {
     let url: URL
 }
 
-private struct EditPersonSheet: View {
+struct EditPersonSheet: View {
     @Environment(\.dismiss) private var dismiss
     let person: Person
     let canDelete: Bool
@@ -487,36 +489,15 @@ private struct EditPersonSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("姓名", text: $name)
+                    TextField("姓名", text: $name, prompt: Text("姓名").foregroundColor(AppTheme.muted))
                         .textInputAutocapitalization(.never)
                 }
+                .listRowBackground(AppTheme.surface)
 
                 Section("主题色") {
-                    HStack(spacing: 12) {
-                        ForEach(AppTheme.personColorPalette, id: \.self) { colorHex in
-                            Button {
-                                selectedColorHex = colorHex
-                            } label: {
-                                Circle()
-                                    .fill(AppTheme.paletteColor(colorHex))
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if AppTheme.displayHex(selectedColorHex) == colorHex {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(AppTheme.onAccent)
-                                        }
-                                    }
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("主题色")
-                            .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    MemberColorPicker(selectedColorHex: $selectedColorHex)
                 }
+                .listRowBackground(AppTheme.lightSurface)
 
                 Section {
                     Button(role: .destructive) {
@@ -531,11 +512,11 @@ private struct EditPersonSheet: View {
                         Text("该成员已有账单或结清记录，无法删除")
                     }
                 }
+                .listRowBackground(AppTheme.surface)
             }
             .navigationTitle("编辑成员")
             .navigationBarTitleDisplayMode(.inline)
-            .scrollContentBackground(.hidden)
-            .background(AppTheme.background)
+            .moduleForm()
             .tint(AppTheme.primary)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

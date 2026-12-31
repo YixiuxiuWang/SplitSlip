@@ -36,13 +36,13 @@ struct PantryProfileView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    intro
-                    if !gaps.isEmpty { gapSection }
-                    if !filled.isEmpty { filledSection }
-                    if gaps.isEmpty && filled.isEmpty { emptyState }
+                VStack(alignment: .leading, spacing: Space.lg) {
+                    intro.moduleCard(light: true)
+                    if !gaps.isEmpty { gapSection.moduleCard() }
+                    if !filled.isEmpty { filledSection.moduleCard(light: !gaps.isEmpty) }
+                    if gaps.isEmpty && filled.isEmpty { emptyState.moduleCard(light: true) }
                 }
-                .padding(24)
+                .padding(Space.lg)
             }
             .appScreenBackground()
             .navigationTitle("商品档案")
@@ -75,13 +75,7 @@ struct PantryProfileView: View {
 
     private var gapSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "questionmark.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.primary)
-                Text("还差档案")
-                    .font(.title3.weight(.bold))
-                Spacer()
+            CardHeader(icon: "questionmark.circle", title: "还差档案", tint: AppTheme.primary) {
                 Text("\(gaps.count)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.muted)
@@ -115,17 +109,15 @@ struct PantryProfileView: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(gap.displayName)
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
+                AdaptiveHStack(spacing: Space.xs) {
                     Text("买过 \(gap.purchaseCount) 次")
-                    Text("·")
                     Text(Money(minorUnits: gap.totalSpendMinor, currency: .usd).displayString)
                 }
                 .font(.caption)
                 .foregroundStyle(AppTheme.muted)
             }
             Spacer()
-            HStack(spacing: 6) {
+            AdaptiveHStack(spacing: Space.xs) {
                 if gap.missing.contains(.grams) { missingChip("缺重量") }
                 if gap.missing.contains(.nutrition) { missingChip("缺营养") }
             }
@@ -133,7 +125,6 @@ struct PantryProfileView: View {
                 .font(.fieldLabel)
                 .foregroundStyle(AppTheme.muted)
         }
-        .padding(.horizontal, 14)
         .padding(.vertical, Space.md)
         .contentShape(Rectangle())
     }
@@ -150,13 +141,7 @@ struct PantryProfileView: View {
 
     private var filledSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.primary)
-                Text("已填")
-                    .font(.title3.weight(.bold))
-                Spacer()
+            CardHeader(icon: "checkmark.circle", title: "已填", tint: AppTheme.primary) {
                 Text("\(filled.count)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.muted)
@@ -180,7 +165,6 @@ struct PantryProfileView: View {
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 Text(profile.displayName)
                                     .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
                                 Text(summary(for: profile))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.muted)
@@ -190,7 +174,6 @@ struct PantryProfileView: View {
                                 .font(.fieldLabel)
                                 .foregroundStyle(AppTheme.muted)
                         }
-                        .padding(.horizontal, 14)
                         .padding(.vertical, Space.md)
                         .contentShape(Rectangle())
                     }
@@ -291,6 +274,7 @@ struct PantryProfileEditSheet: View {
                 } footer: {
                     Text("这些数填一次就够，以后每次买同一样东西都自动套用。")
                 }
+                .listRowBackground(AppTheme.surface)
 
                 if needsDensity {
                     Section {
@@ -298,12 +282,14 @@ struct PantryProfileEditSheet: View {
                     } footer: {
                         Text("票面只印了体积，换算成克需要密度。牛奶约 1.03，食用油约 0.92，酱油约 1.2。")
                     }
+                    .listRowBackground(AppTheme.surface)
                 } else if needsUnitGrams {
                     Section {
                         numberField("每件净含量", unit: "g", text: $unitGramsText)
                     } footer: {
                         Text("小票没印重量和规格，只能看包装填。整包的净含量就行。")
                     }
+                    .listRowBackground(AppTheme.surface)
                 }
 
                 Section {
@@ -314,6 +300,7 @@ struct PantryProfileEditSheet: View {
                 } footer: {
                     Text("照着包装上的营养成分表填。热量选填——做饭放的油和酱料里的糖都不在小票上，热量会系统性偏低，蛋白质没有这个问题。")
                 }
+                .listRowBackground(AppTheme.surface)
 
                 if target.existing != nil {
                     Section {
@@ -324,10 +311,10 @@ struct PantryProfileEditSheet: View {
                             Text("删除这条档案").frame(maxWidth: .infinity)
                         }
                     }
+                    .listRowBackground(AppTheme.surface)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .appScreenBackground()
+            .moduleForm()
             .navigationTitle("填写档案")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -341,27 +328,19 @@ struct PantryProfileEditSheet: View {
         }
     }
 
-    /// 一行「标题 —— 输入框 单位」。
-    ///
-    /// 原来写成 `Text + Spacer + TextField(maxWidth: 110)`，`maxWidth` 只是上限不是下限：
-    /// 标题一长就把输入框挤到接近零宽，真机上既看不见也点不中，输的字全部落空。
-    /// 现在给输入框 `minWidth` 和更高的 `layoutPriority`，让标题去换行，
-    /// 再补一个占位符，至少有个看得见、点得到的目标。
+    /// 单位跟标题放在一起，给金额键盘输入留足可点的宽度。
     private func numberField(_ title: String, unit: String, text: Binding<String>) -> some View {
         AdaptiveHStack(spacing: Space.sm, alignment: .center) {
-            Text(title)
-                .layoutPriority(0)
-            Spacer(minLength: 8)
-            TextField("0", text: text)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(title)
+                Text(unit).font(.caption).foregroundStyle(AppTheme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            TextField("0", text: text, prompt: Text("0").foregroundColor(AppTheme.muted))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
-                .frame(minWidth: 72, idealWidth: 96, maxWidth: 160)
+                .frame(minWidth: 72, idealWidth: 96, maxWidth: 120)
                 .accessibilityLabel(title + "，" + unit)
-                .layoutPriority(1)
-            Text(unit)
-                .font(.caption)
-                .foregroundStyle(AppTheme.muted)
-                .layoutPriority(1)
         }
     }
 

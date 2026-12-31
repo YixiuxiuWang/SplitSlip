@@ -58,10 +58,10 @@ struct SpendStatsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    // 英雄面板自带水平内缩，抵掉外层的 24pt。
+                VStack(alignment: .leading, spacing: Space.lg) {
                     header
-                        .padding(.horizontal, -24)
+                        .padding(.horizontal, -Space.lg)
+                        .padding(.bottom, -Space.lg)
                     // 先看在哪一半，再谈空不空：`emptyState` 的文案是
                     // 「还没有花费数据…会显示花费、趋势和排行」，切到冰箱还显示它就是驴唇不对马嘴。
                     // 冰箱那半自己有空态（「最近没买过生鲜」）。
@@ -79,7 +79,7 @@ struct SpendStatsView: View {
                         itemsCard
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, Space.lg)
                 .padding(.bottom, 32)
             }
             // 这一页把导航栏藏了、自己起了 NavigationStack，TabView 的
@@ -106,13 +106,12 @@ struct SpendStatsView: View {
     }
 
     private var header: some View {
-        HeroPanel {
+        HeroPanel(floatingCard: true) {
             HStack(spacing: Space.md) {
                 HeroPanelTitle(
                     title: "统计",
                     subtitle: section == .spending ? "按小票消费日期统计我的花费" : "冰箱里有什么，以及吃进去多少蛋白质"
                 )
-                if section == .spending { FishFigure(pose: .count, width: 76) }
             }
 
             DarkSegmentedControl(
@@ -121,6 +120,7 @@ struct SpendStatsView: View {
                 title: \.title
             )
             .accessibilityLabel("统计视图")
+            .padding(.bottom, section == .fridge ? Space.lg : 0)
 
             // 货币和周期只管花费视图，切到冰箱就没有意义了，收起来。
             if section == .spending {
@@ -133,6 +133,17 @@ struct SpendStatsView: View {
                     )
                     .accessibilityLabel("周期")
                 }
+                if !viewModel.receipts.isEmpty {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text(period.currentLabel).font(.supporting).foregroundStyle(AppTheme.onHeroMuted)
+                        Text(Money(minorUnits: currentSpendMinor, currency: selectedCurrency).displayString)
+                            .displayNumber().foregroundStyle(AppTheme.onHero)
+                            .lineLimit(1).minimumScaleFactor(0.3)
+                    }
+                    .padding(.bottom, Space.lg)
+                } else {
+                    Color.clear.frame(height: Space.xs)
+                }
             }
         }
     }
@@ -142,9 +153,9 @@ struct SpendStatsView: View {
             icon: "chart.pie",
             title: "还没有花费数据",
             message: "记几笔账后，这里会显示花费、趋势和排行",
-            tint: AppTheme.paletteColor(AppTheme.alexHex)
+            tint: AppTheme.paletteColor(AppTheme.alexHex), pose: .count
         )
-        .padding(.top, 40)
+        .moduleCard(light: true)
     }
 
     /// 环比：算出「↑12%」这样的短文本和它该用的颜色。
@@ -165,23 +176,7 @@ struct SpendStatsView: View {
 
         let delta = Self.percentDelta(current: current, previous: previous)
 
-        // 结构：标题块（标签 + 主数字）→ 发丝分隔线 → 均分的指标带。
-        // 原来三个附属数字是「左一个 + Spacer + 右边竖排两个」，各自为政、
-        // 没有对齐关系，看着散。
         return VStack(alignment: .leading, spacing: Space.lg) {
-            VStack(alignment: .leading, spacing: Space.sm) {
-                Text(period.currentLabel)
-                    .font(.fieldLabel)
-                    .tracking(0.5)
-                    .foregroundStyle(AppTheme.muted)
-                Text(Money(minorUnits: current, currency: selectedCurrency).displayString)
-                    .displayNumber()
-            }
-
-            Rectangle()
-                .fill(AppTheme.line)
-                .frame(height: 1)
-
             MetricStrip(items: [
                 .init(label: period == .week ? "较上周" : "较上月",
                       value: delta.text,
@@ -192,7 +187,7 @@ struct SpendStatsView: View {
             ])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .appCard(cornerRadius: Radius.card, padding: Space.xl)
+        .moduleCard()
     }
 
     /// 生活成本：把窗口内的花费摊成「每天多少钱」。
@@ -233,7 +228,7 @@ struct SpendStatsView: View {
             ])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .appCard(cornerRadius: Radius.card, padding: Space.xl)
+        .moduleCard(light: true)
     }
 
     /// 生活成本卡的身份色。用紫红——它讲的是「日子花多少」，
@@ -283,7 +278,7 @@ struct SpendStatsView: View {
                 .dynamicTypeSize(...DynamicTypeSize.large)
                 .frame(height: trendChartHeight)
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard()
     }
 
     @ViewBuilder
@@ -310,14 +305,8 @@ struct SpendStatsView: View {
                 currency: selectedCurrency
             )
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("本月预算")
-                        .font(.title3.weight(.bold))
-                    Spacer()
-                    Text(Money(minorUnits: budgetMinor, currency: selectedCurrency).displayString)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.muted)
-                        .monospacedDigit()
+                CardHeader(icon: "target", title: "本月预算", tint: AppTheme.primary) {
+                    RowAmount(value: Money(minorUnits: budgetMinor, currency: selectedCurrency).displayString)
                 }
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
@@ -344,9 +333,10 @@ struct SpendStatsView: View {
                     }
                 }
                 .frame(height: 8)
-                HStack {
+                AdaptiveHStack(spacing: Space.xs, alignment: .firstTextBaseline) {
                     Text("已用 \(Money(minorUnits: spent, currency: selectedCurrency).displayString)")
-                        .font(.caption)
+                        .font(.caption.monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.5)
                         .foregroundStyle(AppTheme.muted)
                     Spacer()
                     Text(over
@@ -354,7 +344,7 @@ struct SpendStatsView: View {
                          : "结余 \(Money(minorUnits: remaining, currency: selectedCurrency).displayString)")
                         .font(.fieldLabel)
                         .foregroundStyle(over ? AppTheme.negative : (willOver ? AppTheme.muted : AppTheme.primary))
-                        .monospacedDigit()
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                 }
                 if let forecastLine {
                     Text(forecastLine.text)
@@ -369,7 +359,7 @@ struct SpendStatsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
             }
-            .appCard(cornerRadius: Radius.card, padding: 22)
+            .moduleCard(light: true)
         }
     }
 
@@ -405,7 +395,8 @@ struct SpendStatsView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
-                    .padding(.horizontal, 6)
+                    .frame(width: 86)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                 }
 
                 VStack(spacing: 10) {
@@ -414,7 +405,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: Radius.card, padding: 22)
+            .moduleCard(light: true)
         }
     }
 
@@ -423,7 +414,7 @@ struct SpendStatsView: View {
     /// reads back into the chart at a glance.
     private func categoryLegendRow(_ entry: CategorySpend, total: Int) -> some View {
         let color = AppTheme.categoryColor(entry.category)
-        return HStack(spacing: 10) {
+        return AdaptiveHStack(spacing: Space.sm, alignment: .center) {
             ZStack {
                 Circle()
                     .fill(color.opacity(0.16))
@@ -434,7 +425,6 @@ struct SpendStatsView: View {
             }
             Text(entry.category.displayName)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
             Spacer(minLength: 8)
             Text(Money(minorUnits: entry.amountMinor, currency: selectedCurrency).displayString)
                 .font(.subheadline.weight(.semibold))
@@ -443,7 +433,7 @@ struct SpendStatsView: View {
                 .font(.fieldLabel)
                 .foregroundStyle(AppTheme.muted)
                 .monospacedDigit()
-                .frame(width: 40, alignment: .trailing)
+                .frame(minWidth: 40, alignment: .trailing)
         }
     }
 
@@ -465,7 +455,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: Radius.card, padding: 22)
+            .moduleCard(light: true)
         }
     }
 
@@ -475,23 +465,13 @@ struct SpendStatsView: View {
     /// wall of one green.
     private func merchantRow(rank: Int, merchant: MerchantSpend, maxMajor: Double, color: Color) -> some View {
         let ratio = maxMajor > 0 ? CGFloat(min(Double(merchant.amountMinor) / 100 / maxMajor, 1)) : 0
-        return AdaptiveHStack(spacing: Space.sm, alignment: .center) {
-            Text("\(rank)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(color)
-                .frame(minWidth: 16)
-            Text(merchant.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 8)
-            Text(Money(minorUnits: merchant.amountMinor, currency: selectedCurrency).displayString)
-                .font(.metricSmall)
-                // 墨色，不是名次色：金额压在**同色**的浅色条上，
-                // 颜色由左边的名次徽章去扛，数字只管好读。
-                .foregroundStyle(AppTheme.ink)
-                .monospacedDigit()
+        return AdaptivePair(style: .amount) {
+            HStack(spacing: Space.sm) {
+                Text("\(rank)").font(.supporting.bold()).foregroundStyle(AppTheme.ink)
+                Text(merchant.name).font(.rowTitle).foregroundStyle(AppTheme.ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            RowAmount(value: Money(minorUnits: merchant.amountMinor, currency: selectedCurrency).displayString)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, Space.xs)
@@ -499,7 +479,7 @@ struct SpendStatsView: View {
         .background(alignment: .leading) {
             GeometryReader { proxy in
                 LinearGradient(
-                    colors: [color.opacity(0.34), color.opacity(0.16)],
+                    colors: [color.opacity(0.20), color.opacity(0.09)],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
@@ -531,10 +511,9 @@ struct SpendStatsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 sectionHeader("常买商品", icon: "basket.fill", tint: AppTheme.paletteColor(AppTheme.selfHex))
                 ForEach(items) { item in
-                    HStack(spacing: 10) {
+                    AdaptiveHStack(spacing: Space.sm, alignment: .center) {
                         Text(item.name)
                             .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
                         Text("×\(item.count)")
                             .font(.fieldLabel)
                             .foregroundStyle(AppTheme.primary)
@@ -549,7 +528,7 @@ struct SpendStatsView: View {
                     }
                 }
             }
-            .appCard(cornerRadius: Radius.card, padding: 22)
+            .moduleCard(light: true)
         }
     }
 

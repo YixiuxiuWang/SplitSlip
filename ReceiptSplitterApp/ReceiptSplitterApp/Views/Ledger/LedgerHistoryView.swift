@@ -75,13 +75,14 @@ private struct HistoryTitle: View {
 }
 
 extension HistoryStep {
-    static func day(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    static func day(_ date: Date, now: Date = .now, calendar: Calendar = .current, weekday: Bool = false) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "今天" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday) { return "昨天" }
         let year = calendar.component(.year, from: date)
         let prefix = year == calendar.component(.year, from: now) ? "" : "\(year)年"
-        return prefix + "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
+        let day = ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: date) - 1]
+        return prefix + "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日" + (weekday ? " 周" + day : "")
     }
 
     var clock: String {
@@ -201,14 +202,15 @@ struct LedgerHistoryView: View {
         let latest = history.steps.last { entry in receiptID.map(entry.receipts.contains) ?? true }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                HeroPanel(spacing: Space.xs, pose: .rewind) {
+                HeroPanel(spacing: Space.xs, floatingCard: true) {
                     Text("一共 \(total) 步").font(.title.bold()).foregroundStyle(AppTheme.onHero)
                     if let latest {
-                        Text("最近一次 \(HistoryStep.day(latest.date)) \(latest.clock)")
+                        Text("最近一次 \(HistoryStep.day(latest.date, weekday: true)) \(latest.clock)")
                             .font(.subheadline.monospacedDigit()).foregroundStyle(AppTheme.onHeroMuted)
                     }
+                    Color.clear.frame(height: Space.md)
                 }
-                .padding(.horizontal, -Space.xl)
+                .padding(.horizontal, -Space.lg)
                 HStack(spacing: Space.sm) {
                     Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.muted)
                     TextField("搜人名或商家", text: $query).submitLabel(.search)
@@ -218,7 +220,7 @@ struct LedgerHistoryView: View {
                     }
                 }
                 .padding(.horizontal, Space.md).frame(minHeight: 46)
-                .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
+                .moduleCard(vertical: Space.sm)
                 if let warning = history.warning {
                     Label(warning, systemImage: "exclamationmark.circle").font(.subheadline).padding(.top, Space.md)
                 }
@@ -226,24 +228,30 @@ struct LedgerHistoryView: View {
                     ContentUnavailableView(query.isEmpty ? "还没有记录" : "没找到相关记录",
                         systemImage: "clock.arrow.circlepath",
                         description: Text(query.isEmpty ? "下次改动会出现在这里。" : "试试其他人名或商家。"))
+                    .moduleCard(light: true)
+                    .padding(.top, Space.lg)
                 }
                 ForEach(days) { day in
-                    Text(HistoryStep.day(day.id)).font(.title3.bold())
-                        .padding(.top, Space.xl).accessibilityAddTraits(.isHeader)
-                    ForEach(day.rows) { step in
-                        NavigationLink { HistoryDetailView(ledger: ledger, step: step) } label: {
-                            TimelineEntry(step: step, current: step.id == latest?.id,
-                                          first: step.id == day.rows.first?.id, last: step.id == day.rows.last?.id)
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        CardHeader(icon: "calendar", title: HistoryStep.day(day.id, weekday: true), tint: AppTheme.primary)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(day.rows) { step in
+                            NavigationLink { HistoryDetailView(ledger: ledger, step: step) } label: {
+                                TimelineEntry(step: step, current: step.id == latest?.id,
+                                              first: step.id == day.rows.first?.id, last: step.id == day.rows.last?.id)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .moduleCard(light: day.id != days.first?.id)
+                    .padding(.top, Space.lg)
                 }
                 if days.reduce(0, { $0 + $1.rows.count }) == limit {
                     ProgressView().frame(maxWidth: .infinity)
                         .id(limit).onAppear { limit += 80 }
                 }
             }
-            .padding(.horizontal, Space.xl)
+            .padding(.horizontal, Space.lg)
             .padding(.bottom, Space.xl)
         }
         .onChange(of: query) { limit = 80 }
@@ -278,11 +286,12 @@ struct HistoryDetailView: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView {
+        let comparison = try? ledger.history.comparison(step)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.lg) {
                 Text("\(step.moment) · \(step.origin.label)").font(.subheadline).foregroundStyle(AppTheme.muted)
                 HistoryTitle(text: step.title).font(.title2.bold())
-                if let change = try? ledger.history.comparison(step) {
+                if let change = comparison {
                     if ledger.history.steps.first == step {
                         Text("当时有 \(change.after.receipts.count) 笔账，\(change.after.people.count) 位其他成员。")
                     } else {
@@ -290,28 +299,35 @@ struct HistoryDetailView: View {
                             let added = Set(change.after.receipts.map(\.id)).subtracting(change.before.receipts.map(\.id))
                             Text("撤掉这一步会拿走当时新增的 \(added.count) 笔账。").foregroundStyle(AppTheme.negative)
                         }
-                        HistoryChanges(change: change)
+                    HistoryChanges(change: change)
                     }
                     if ledger.readOnlyReason != nil {
                         Label("现在只能查看，不能回退。", systemImage: "lock")
                     } else {
-                        if step != ledger.history.steps.first {
-                            Button { prepare(false) } label: {
-                                Label("撤掉这一步", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
-                        }
-                        Button { prepare(true) } label: {
-                            Label("整本回到这一刻", systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
                         Text("回退也会留下一步记录，之后还能撤掉。").font(.footnote).foregroundStyle(AppTheme.muted)
                     }
                 } else {
                     Text(HistoryProblem.damaged.rawValue)
                 }
             }
+            .moduleCard()
             .padding(Space.lg)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if comparison != nil && ledger.readOnlyReason == nil {
+                VStack(spacing: Space.sm) {
+                    if step != ledger.history.steps.first {
+                        Button { prepare(false) } label: {
+                            Label("撤掉这一步", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
+                    }
+                    Button { prepare(true) } label: {
+                        Label("整本回到这一刻", systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }.actionSurface()
+            }
         }
         .background(AppTheme.background)
         .foregroundStyle(AppTheme.ink)
@@ -360,18 +376,21 @@ struct HistoryConfirmView: View {
                 }
                 HistoryChanges(change: plan.changes)
                 Text("会新增一条回退记录，之后还能撤掉。").font(.footnote).foregroundStyle(AppTheme.muted)
-                Button {
-                    do {
-                        try ledger.restoreHistory(plan)
-                        completed()
-                    } catch { problem = error.localizedDescription }
-                } label: {
-                    Text(plan.wholeBook ? "确认整本回退" : "确认撤掉这一步").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
-                .disabled(ledger.readOnlyReason != nil)
             }
+            .moduleCard()
             .padding(Space.lg)
+        }
+        .actionBar {
+            Button {
+                do {
+                    try ledger.restoreHistory(plan)
+                    completed()
+                } catch { problem = error.localizedDescription }
+            } label: {
+                Text(plan.wholeBook ? "确认整本回退" : "确认撤掉这一步").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(AppTheme.primary).foregroundStyle(AppTheme.onAccent).controlSize(.large)
+            .disabled(ledger.readOnlyReason != nil)
         }
         .background(AppTheme.background)
         .foregroundStyle(AppTheme.ink)
@@ -415,8 +434,7 @@ private struct HistoryChanges: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, Space.lg)
-            .overlay(alignment: .bottom) { Divider() }
+            if index < cards.count - 1 { RowRule(iconSize: 0) }
         }
     }
 
@@ -428,7 +446,7 @@ private struct HistoryChanges: View {
             Text(card.kind)
                 .font(.subheadline.bold())
                 .foregroundStyle(card.kind == "去掉" ? AppTheme.negative : AppTheme.primary)
-            Text(card.title).font(.headline)
+            Text(card.title).font(.headline).fixedSize(horizontal: false, vertical: true)
             if let amount = card.fields.first(where: { $0.name == "金额" }) {
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(amount.new ?? amount.old ?? "").font(.subheadline.monospacedDigit())

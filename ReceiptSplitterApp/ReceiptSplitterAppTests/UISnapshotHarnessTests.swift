@@ -32,6 +32,45 @@ final class UISnapshotHarnessTests: XCTestCase {
         outputDirectory = url
     }
 
+    func testNetLeavesSpaceForFish() {
+        for width: CGFloat in [320, 393] {
+            let available = width - 2 * Space.lg
+            for value in ["+$58.77", "+$1,258.77", "-$12,480.50"] {
+                let host = UIHostingController(rootView: Text(value).displayNumber(size: 46).fixedSize())
+                let text = host.sizeThatFits(in: CGSize(width: 800, height: 100)).width
+                let figure = NetLayout.figureWidth(available: available, text: text)
+                if value == "+$58.77" { XCTAssertGreaterThan(figure, 0) }
+                if figure > 0 {
+                    XCTAssertGreaterThanOrEqual(available - Space.md - figure - text, Space.lg - 0.01, "\(width) \(value)")
+                }
+            }
+        }
+    }
+
+    func testMoneyColumnStaysTrailing() {
+        for width: CGFloat in [256, 329] {
+            for value in ["$48.54", "$1,258.77", "-$12,480.50"] {
+                let host = UIHostingController(rootView: RowAmount(value: value).fixedSize())
+                let size = host.sizeThatFits(in: CGSize(width: 800, height: 100))
+                let frame = AdaptivePair.amountFrame(width: width, amount: size, y: 0)
+                XCTAssertEqual(frame.maxX, width, accuracy: 0.01)
+                XCTAssertEqual(frame.width, size.width, accuracy: 0.01)
+            }
+        }
+    }
+
+    func testPrintedDayUsesLocalTodayWithoutShiftingPrintedDate() {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = TimeZone(secondsFromGMT: -7 * 3600)!
+        var utc = local
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = utc.date(from: DateComponents(year: 2026, month: 9, day: 2))!
+        XCTAssertEqual(AppDateFormat.receiptDay(date, now: date.addingTimeInterval(86400), local: local), "今天")
+        XCTAssertEqual(AppDateFormat.receiptDay(date, now: date.addingTimeInterval(172800), local: local), "昨天")
+        XCTAssertEqual(AppDateFormat.receiptDay(date, now: date.addingTimeInterval(259200), local: local), "9月2日 周三")
+        XCTAssertEqual(AppDateFormat.receiptDay(date, now: date.addingTimeInterval(365 * 86400), local: local), "2026年9月2日 周三")
+    }
+
     func testModuleTextContrast() {
         for scheme in [ColorScheme.light, .dark] {
             var environment = EnvironmentValues()
@@ -46,7 +85,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                 let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
                 XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(scheme) \(text) / \(surface)")
             }
-            for surface in [AppTheme.background, AppTheme.lightSurface, AppTheme.surface, AppTheme.surfaceTint] {
+            for surface in [AppTheme.background, AppTheme.lightSurface, AppTheme.surface, AppTheme.surfaceTint, AppTheme.chipTint] {
                 for text in [AppTheme.ink, AppTheme.muted, AppTheme.quiet, AppTheme.primary, AppTheme.negative] {
                     check(text, on: surface)
                 }
@@ -56,6 +95,14 @@ final class UISnapshotHarnessTests: XCTestCase {
                     check(text, on: surface)
                 }
             }
+            for hex in AppTheme.personColorPalette {
+                let accent = AppTheme.paletteColor(hex)
+                check(AppTheme.onAccent, on: accent)
+                for surface in [AppTheme.surface, AppTheme.lightSurface, AppTheme.surfaceTint] {
+                    check(accent, on: surface)
+                }
+            }
+            check(AppTheme.focusInk, on: AppTheme.onHero)
             check(AppTheme.focusInk, on: AppTheme.focusStart)
             check(AppTheme.focusInk, on: AppTheme.focusEnd)
             check(AppTheme.onAccent, on: AppTheme.primary)
@@ -418,7 +465,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             Screen(name: "move-" + name, content: AnyView(
                 ScrollView {
                     view.frame(maxWidth: .infinity, alignment: .leading).padding(Space.xl)
-                }.appScreenBackground()
+                }.appScreenBackground().migrationPage()
             ))
         }
         func preview(_ name: String, _ plan: MovePlan) -> Screen {
@@ -426,7 +473,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                 ScrollView {
                     MovePreview(plan: plan, include: .constant([])).padding(Space.xl)
                 }
-                .appScreenBackground()
+                .appScreenBackground().migrationPage()
                 .safeAreaInset(edge: .bottom) { MoveCommitButton(plan: plan) {} }
             ))
         }
@@ -528,11 +575,48 @@ final class UISnapshotHarnessTests: XCTestCase {
         ]
     }
 
+    private static func additionalScreens() -> [Screen] {
+        let book = demoSharedLedger()
+        let friend = book.people[0]
+        let members = [book.selfPerson] + book.people
+        func page(_ name: String, _ view: some View, height: CGFloat = 1100) -> Screen {
+            Screen(name: name, content: AnyView(NavigationStack { view }), height: height)
+        }
+        func sheet(_ name: String, _ view: some View) -> Screen {
+            Screen(name: name, content: AnyView(view), height: 1100)
+        }
+        let draft = ManualShareDraft(item: book.receiptItems[0], person: friend, amountText: "24.27")
+        let arrivals = book.receipts.prefix(4).map { receipt in
+            FishArrival(id: receipt.id, targetID: nil, kind: .add, name: receipt.merchantName,
+                        amountMinor: receipt.rawTotalMinor, currency: receipt.currency, receivedAt: receipt.date)
+        }
+        return [
+            page("sync-arrivals", FishArrivalList(ledger: book, recent: arrivals)),
+            page("sync-resend", FishSyncContent(ledger: book, waiting: .resend, issue: .declined)),
+            page("manual", ManualReceiptEntryView(ledgerViewModel: book, defaultCurrency: .usd, onReceiptSaved: {})),
+            page("participants", ParticipantSelectionView(ledgerViewModel: book, onReceiptSaved: {}) { _ in
+                demoSplitMatrixViewModel(ledger: book)
+            }),
+            page("all-receipts", AllReceiptsView(viewModel: book), height: 1450),
+            page("overview", SettlementOverviewView(viewModel: book)),
+            page("person-active", PersonDetailView(person: friend, viewModel: book)),
+            page("sync-pairing", FishSyncContent(ledger: book, waiting: .unpaired, pairingCode: "000 0000 0000")),
+            page("sync-connected", FishSyncContent(ledger: book, waiting: nil, aligned: "今天 15:42", current: true)),
+            page("sync-error", FishSyncContent(ledger: book, waiting: .offline, issue: .unreachable, aligned: "昨天 21:18")),
+            sheet("member-add", AddPersonSheet { _, _ in true }),
+            sheet("member-edit", EditPersonSheet(person: friend, canDelete: true, onSave: { _, _ in true }, onDelete: { true })),
+            sheet("recurring-edit", RecurringBillEditorView(bill: nil, people: members, onSave: { _ in nil }, onDelete: nil)),
+            sheet("share-amount", ManualShareAmountSheet(draft: draft, currency: .usd) { _ in true }),
+            sheet("ledger-four", LedgerView(viewModel: demoNegativeLedgerViewModel(debt: 126_777))),
+            sheet("ledger-five", LedgerView(viewModel: demoNegativeLedgerViewModel(debt: 1_248_950)))
+        ]
+    }
+
     private static func screens() -> [Screen] {
         let ledger = demoLedgerViewModel()
         let settings = SettingsViewModel()
         let now = snapshotNow
-        return historyScreens() + moveScreens() + [
+        return historyScreens() + moveScreens() + additionalScreens() + [
             Screen(name: "record", content: AnyView(
                 RecordView(ledgerViewModel: ledger, defaultCurrency: .usd, onReceiptSaved: {})
             )),

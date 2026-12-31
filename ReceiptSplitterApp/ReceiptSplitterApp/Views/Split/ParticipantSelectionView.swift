@@ -32,12 +32,12 @@ struct ParticipantSelectionView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
 
-                peopleSection
-                continueButton
+                peopleSection.moduleCard()
             }
-            .padding(24)
-            .padding(.bottom, 96)
+            .padding(Space.lg)
         }
+        .actionBar { continueButton }
+        .glassTabBarClearance()
         .appScreenBackground()
         .navigationTitle("选择参与人")
         .navigationBarTitleDisplayMode(.inline)
@@ -90,6 +90,7 @@ struct ParticipantSelectionView: View {
             }
 
             ForEach(allPeople) { person in
+                if person.id != allPeople.first?.id { RowRule() }
                 personRow(person)
             }
         }
@@ -102,7 +103,7 @@ struct ParticipantSelectionView: View {
         return Button {
             toggle(person)
         } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: Space.md) {
                 Circle()
                     .fill(isSelected ? color : AppTheme.surfaceTint)
                     .frame(width: 42, height: 42)
@@ -125,7 +126,7 @@ struct ParticipantSelectionView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isSelected ? color : AppTheme.quiet)
             }
-            .appCard(cornerRadius: Radius.compact, padding: 16)
+            .padding(.vertical, Space.sm)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -139,7 +140,7 @@ struct ParticipantSelectionView: View {
             }
             .font(.headline.weight(.semibold))
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(minHeight: 54)
             .background(selectedIds.isEmpty ? AppTheme.quiet.opacity(0.35) : AppTheme.primary)
             .foregroundStyle(AppTheme.onAccent)
             .clipShape(Capsule())

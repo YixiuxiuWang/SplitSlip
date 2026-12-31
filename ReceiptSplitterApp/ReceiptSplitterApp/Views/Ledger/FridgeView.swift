@@ -59,7 +59,7 @@ struct FridgeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: Space.lg) {
             summaryCard
             urgencyCard
             proteinCard
@@ -73,7 +73,7 @@ struct FridgeView: View {
             } onClear: {
                 viewModel.clearPantryStockRecord(receiptItemId: batch.id)
             }
-            .presentationBackground(.clear)
+            .presentationBackground(AppTheme.background)
         }
     }
 
@@ -132,7 +132,7 @@ struct FridgeView: View {
             }
 
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard()
     }
 
     // MARK: - 三段库存
@@ -177,7 +177,7 @@ struct FridgeView: View {
                 )
             }
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard()
     }
 
     // MARK: - 蛋白质趋势
@@ -249,7 +249,7 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard(light: true)
     }
 
     private func contextRow(icon: String, text: String) -> some View {
@@ -281,6 +281,6 @@ struct FridgeView: View {
                     .foregroundStyle(AppTheme.muted)
             }
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard(light: true)
     }
 }

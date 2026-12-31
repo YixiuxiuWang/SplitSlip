@@ -83,7 +83,7 @@ struct ReceiptReviewView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: Space.lg) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(desktopChecked ? "分账" : (original == nil ? "校对" : "编辑账单"))
                         .font(.largeTitle.weight(.bold))
@@ -96,6 +96,7 @@ struct ReceiptReviewView: View {
                     Picker("付款人", selection: $selectedPayerId) {
                         ForEach(people, id: \.id) { person in Text(person.name).tag(person.id) }
                     }
+                    .moduleCard()
                 } else {
                     receiptCard
                     itemsSection
@@ -103,11 +104,11 @@ struct ReceiptReviewView: View {
                     summarySection
                 }
                 tipSection
-                continueButton
             }
-            .padding(24)
-            .padding(.bottom, 96)
+            .padding(Space.lg)
         }
+        .actionBar { continueButton }
+        .glassTabBarClearance()
         .appScreenBackground()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(desktopChecked ? "小票分账" : "校对小票")
@@ -219,7 +220,7 @@ struct ReceiptReviewView: View {
             Divider()
                 .overlay(AppTheme.line)
 
-            HStack {
+            AdaptiveHStack(spacing: Space.sm, alignment: .center) {
                 Text("结构化结果")
                     .font(.fieldLabel)
                     .foregroundStyle(AppTheme.primary)
@@ -230,7 +231,7 @@ struct ReceiptReviewView: View {
                 Spacer()
                 Text(Money(minorUnits: viewModel.parsedReceipt.totalMinor, currency: viewModel.parsedReceipt.currency).displayString)
                     .font(.headline.weight(.bold))
-                    .monospacedDigit()
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
             }
 
             if let message = viewModel.validationMessage {
@@ -255,7 +256,7 @@ struct ReceiptReviewView: View {
                 }
             }
         }
-        .appCard(cornerRadius: Radius.card, padding: 22)
+        .moduleCard()
     }
 
     private var summarySection: some View {
@@ -265,13 +266,14 @@ struct ReceiptReviewView: View {
                 editableAmountRow(field: field)
             }
         }
+        .moduleCard(light: true)
     }
 
     /// 餐厅小费是刷卡后手写在签购单上的，小票上印不出来。这张卡片让用户按比例或
     /// 直接填金额补一笔，它不参与票面对账，只加在实付合计上一起分摊。
     private var tipSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            AdaptiveHStack(spacing: Space.sm, alignment: .center) {
                 CardHeader(icon: "percent", title: "小费", tint: AppTheme.paletteColor(AppTheme.warmHex))
                 Spacer()
                 if !isTipExpanded {
@@ -292,6 +294,7 @@ struct ReceiptReviewView: View {
                 tipCard
             }
         }
+        .moduleCard(light: true)
     }
 
     /// 餐饮票默认摊开——这正是要补小费的场景；其他票收起来，别占地方。
@@ -325,16 +328,15 @@ struct ReceiptReviewView: View {
             Divider()
                 .overlay(AppTheme.line)
 
-            HStack {
+            AdaptiveHStack(spacing: Space.sm, alignment: .center) {
                 Text("实付合计")
                     .font(.headline.weight(.bold))
                 Spacer()
                 Text(Money(minorUnits: viewModel.payableTotalMinor, currency: viewModel.parsedReceipt.currency).displayString)
                     .font(.headline.weight(.bold))
-                    .monospacedDigit()
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
             }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 18)
     }
 
     @ViewBuilder
@@ -478,6 +480,7 @@ struct ReceiptReviewView: View {
                     unassignedLineRow(id: id, line: line)
                 }
             }
+            .moduleCard(light: true)
         }
     }
 
@@ -527,7 +530,7 @@ struct ReceiptReviewView: View {
                 .accessibilityLabel("忽略该行")
             }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.xs)
     }
 
     private var itemsSection: some View {
@@ -552,9 +555,11 @@ struct ReceiptReviewView: View {
             }
 
             ForEach(Array(viewModel.itemRowIdentifiers.enumerated()), id: \.element) { index, _ in
+                if index > 0 { RowRule(iconSize: itemIconSize) }
                 editableItemRow(index: index)
             }
         }
+        .moduleCard()
     }
 
     /// 一行四段（图标、名字、金额、删除）在无障碍字号下没有并排的余地：
@@ -654,7 +659,7 @@ struct ReceiptReviewView: View {
                 .accessibilityLabel("删除项目")
             }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.xs)
     }
 
     private func editableAmountRow(field: ReceiptReviewViewModel.SummaryField) -> some View {
@@ -679,7 +684,7 @@ struct ReceiptReviewView: View {
                 .monospacedDigit()
                 .frame(maxWidth: summaryAmountFieldWidth, alignment: .trailing)
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.xs)
     }
 
     private var continueButton: some View {

@@ -1,6 +1,31 @@
 import SwiftUI
 import ReceiptSplitterCore
 
+/// 先按字形的理想宽度保留净额。剩余空间放不下最小插画时让插画消失。
+struct NetLayout: Layout {
+    static func figureWidth(available: CGFloat, text: CGFloat) -> CGFloat {
+        let room = available - text - Space.lg - Space.md
+        return room < Space.peekMinimum ? 0 : min(room, Space.peekWidth)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let text = subviews[0].sizeThatFits(.unspecified)
+        let width = proposal.width ?? text.width
+        let height = subviews[0].sizeThatFits(.init(width: width, height: nil)).height
+        let figure = Self.figureWidth(available: width, text: text.width)
+        return CGSize(width: width, height: max(height, figure * 0.7))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let text = subviews[0].sizeThatFits(.unspecified)
+        let width = Self.figureWidth(available: bounds.width, text: text.width)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+                          proposal: .init(width: bounds.width, height: nil))
+        subviews[1].place(at: CGPoint(x: bounds.maxX - Space.md, y: bounds.maxY + 2), anchor: .bottomTrailing,
+                          proposal: .init(width: width, height: width * 0.7))
+    }
+}
+
 struct LedgerView: View {
     let viewModel: LedgerViewModel
     var showingSavedNotice = false
@@ -98,7 +123,7 @@ struct LedgerView: View {
                                 Button("导出 Excel", systemImage: "square.and.arrow.up") { exportLedger() }
                                     .disabled(isExporting)
                             } label: {
-                                Image(systemName: "ellipsis").foregroundStyle(AppTheme.onHero)
+                                Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold)).foregroundStyle(AppTheme.onHero)
                                     .frame(width: 48, height: 48)
                                     .background(AppTheme.onHero.opacity(0.13), in: Circle())
                                     .accessibilityLabel("更多账本操作")
@@ -109,23 +134,13 @@ struct LedgerView: View {
                 }
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .bottom, spacing: 0) {
-                    netAmount(net, hasDebt: totals.iOwe > 0).fixedSize()
-                    Spacer(minLength: 0)
-                    fishSpace
-                }
-                VStack(alignment: .trailing, spacing: 0) {
-                    netAmount(net, hasDebt: totals.iOwe > 0)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    fishSpace
-                }
+            NetLayout {
+                netAmount(net, hasDebt: totals.iOwe > 0)
+                Image(decorative: "Fish-peek").resizable().scaledToFit()
+                    .opacity(showingSavedNotice ? 0 : 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-    }
-
-    private var fishSpace: some View {
-        Color.clear.frame(width: Space.peekWidth - Space.xs, height: Space.peekHeight).accessibilityHidden(true)
     }
 
     private func netAmount(_ net: Int, hasDebt: Bool) -> some View {
@@ -157,19 +172,11 @@ struct LedgerView: View {
                         amount: totals.iOwe, count: amounts.filter { $0 < 0 }.count)
         }
         .moduleCard()
-        .overlay(alignment: .topTrailing) {
-            if !showingSavedNotice {
-                // 只让指尖压住卡边。覆盖层不参与卡片的尺寸计算。
-                FishFigure(pose: .peek, width: Space.peekWidth)
-                    .frame(height: Space.peekHeight, alignment: .bottom)
-                    .padding(.trailing, Space.md)
-                    .offset(y: Space.xs - Space.peekHeight)
-            }
-        }
     }
 
     private func balanceTile(_ title: String, icon: String, tint: Color, amount: Int, count: Int) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
+        let tint = amount == 0 ? AppTheme.muted : tint
+        return VStack(alignment: .leading, spacing: Space.sm) {
             AdaptiveHStack(spacing: Space.xs, alignment: .center) {
                 HStack(spacing: Space.xs) {
                     Image(systemName: icon).font(.footnote.bold()).foregroundStyle(tint).accessibilityHidden(true)
@@ -382,8 +389,8 @@ struct ReceiptRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(receipts.enumerated()), id: \.element.id) { index, receipt in
-                let day = ReceiptRowLabel.receiptDateFormatter.string(from: receipt.date)
-                if grouped && (index == 0 || day != ReceiptRowLabel.receiptDateFormatter.string(from: receipts[index - 1].date)) {
+                let day = AppDateFormat.receiptDay(receipt.date)
+                if grouped && (index == 0 || day != AppDateFormat.receiptDay(receipts[index - 1].date)) {
                     Text(day).font(.supporting.weight(.medium)).foregroundStyle(AppTheme.muted)
                         .padding(.top, index == 0 ? 0 : Space.md)
                         .accessibilityHidden(true)
@@ -414,7 +421,7 @@ struct ReceiptRowLabel: View {
 
     var body: some View {
         let tint = AppTheme.categoryColor(receipt.category)
-        let date = Self.receiptDateFormatter.string(from: receipt.date)
+        let date = AppDateFormat.receiptDay(receipt.date)
         let title = receipt.merchantName.shopTitle
 
         return AdaptivePair(style: .amount, stacked: typeSize.isAccessibilitySize) {
@@ -446,15 +453,6 @@ struct ReceiptRowLabel: View {
         .modifier(OptionalCard(enabled: showsCard, cornerRadius: Radius.compact))
     }
 
-    fileprivate static let receiptDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "zh_Hans_US")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
 }
 
 /// Searchable, currency-filterable list of every receipt, newest first.
@@ -489,7 +487,7 @@ struct AllReceiptsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: Space.lg) {
                 PillSegmentedControl(
                     values: CurrencyFilter.allCases,
                     selection: $currencyFilter,
@@ -504,19 +502,13 @@ struct AllReceiptsView: View {
                         message: "换个商家名或币种再试试",
                         tint: AppTheme.paletteColor(AppTheme.alexHex), pose: .search
                     )
-                    .padding(.top, 40)
+                    .moduleCard(light: true)
                 } else {
-                    ForEach(filteredReceipts) { receipt in
-                        NavigationLink {
-                            ReceiptDetailView(receipt: receipt, viewModel: viewModel)
-                        } label: {
-                            ReceiptRowLabel(receipt: receipt)
-                        }
-                        .buttonStyle(CardButtonStyle())
-                    }
+                    ReceiptRows(receipts: filteredReceipts, ledger: viewModel, grouped: true)
+                        .moduleCard()
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, Space.lg)
             .padding(.vertical, 16)
         }
         .glassTabBarClearance()
@@ -528,7 +520,7 @@ struct AllReceiptsView: View {
 }
 
 /// One-screen summary of every outstanding balance with a batch "全部结清".
-private struct SettlementOverviewView: View {
+struct SettlementOverviewView: View {
     let viewModel: LedgerViewModel
     @State private var showSettleAllConfirm = false
 
@@ -542,22 +534,28 @@ private struct SettlementOverviewView: View {
                         message: "所有人的账都已结清",
                         tint: AppTheme.paletteColor(AppTheme.selfHex)
                     )
-                    .padding(.top, 60)
+                    .moduleCard(light: true)
                 } else {
                     totalsCard
-                    ForEach(viewModel.outstandingPeople) { person in
-                        NavigationLink {
-                            PersonDetailView(person: person, viewModel: viewModel)
-                        } label: {
-                            outstandingRow(person)
+                    VStack(spacing: 0) {
+                        ForEach(viewModel.outstandingPeople) { person in
+                            if person.id != viewModel.outstandingPeople.first?.id { RowRule() }
+                            NavigationLink {
+                                PersonDetailView(person: person, viewModel: viewModel)
+                            } label: {
+                                outstandingRow(person)
+                            }
+                            .buttonStyle(CardButtonStyle())
                         }
-                        .buttonStyle(CardButtonStyle())
                     }
-                    settleAllButton
+                    .moduleCard(light: true)
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, Space.lg)
             .padding(.vertical, 16)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !viewModel.outstandingPeople.isEmpty { settleAllButton.actionSurface() }
         }
         .glassTabBarClearance()
         .appScreenBackground()
@@ -578,7 +576,7 @@ private struct SettlementOverviewView: View {
             ForEach(Currency.allCases, id: \.self) { currency in
                 let totals = viewModel.outstandingTotal(for: currency)
                 if totals.theyOweMe != 0 || totals.iOwe != 0 {
-                    HStack(alignment: .firstTextBaseline) {
+                    AdaptiveHStack(alignment: .firstTextBaseline) {
                         Text(currency.rawValue)
                             .font(.subheadline.weight(.bold))
                         Spacer()
@@ -598,31 +596,32 @@ private struct SettlementOverviewView: View {
                 }
             }
         }
-        .appCard(cornerRadius: Radius.card, padding: 18)
+        .moduleCard()
     }
 
     private func outstandingRow(_ person: Person) -> some View {
         let totals = viewModel.balances[person.id] ?? .zero
-        return HStack(spacing: 14) {
-            PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 46)
-            Text(person.name)
-                .font(.headline)
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                if totals.usd != 0 { signedAmount(totals.usd, currency: .usd) }
-                if totals.rmb != 0 { signedAmount(totals.rmb, currency: .rmb) }
+        return AdaptivePair(style: .amount) {
+            HStack(spacing: Space.md) {
+                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: Space.rowIcon)
+                Text(person.name).font(.rowTitle)
             }
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.quiet)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Space.sm) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    if totals.usd != 0 { signedAmount(totals.usd, currency: .usd) }
+                    if totals.rmb != 0 { signedAmount(totals.rmb, currency: .rmb) }
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.quiet)
+            }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.md)
     }
 
     private func signedAmount(_ minorUnits: Int, currency: Currency) -> some View {
-        Text("\(currency.rawValue) \(AmountFormatter.signed(minorUnits, currency: currency))")
-            .font(.subheadline.weight(.semibold))
-            .monospacedDigit()
+        RowAmount(value: "\(currency.rawValue) \(AmountFormatter.signed(minorUnits, currency: currency))")
             .foregroundStyle(AppTheme.amountColor(minorUnits: minorUnits))
     }
 
@@ -633,13 +632,12 @@ private struct SettlementOverviewView: View {
             Label("全部结清", systemImage: "checkmark.circle.fill")
                 .font(.headline.weight(.semibold))
                 .frame(maxWidth: .infinity)
-                .frame(height: 54)
+                .frame(minHeight: 54)
                 .background(AppTheme.primary)
                 .foregroundStyle(AppTheme.onAccent)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-        .padding(.top, 4)
     }
 }
 
@@ -650,6 +648,7 @@ private struct LedgerExportFile: Identifiable {
 
 struct ReceiptDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .largeTitle) private var totalSize: CGFloat = 40
     let receiptId: UUID
     let viewModel: LedgerViewModel
 
@@ -677,13 +676,25 @@ struct ReceiptDetailView: View {
         Group {
             if let receipt {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        header(for: receipt)
-                        summarySection(for: receipt)
-                        HistoryLink(ledger: viewModel, placement: .receipt(receipt.id))
-                        itemsSection
+                    VStack(alignment: .leading, spacing: 0) {
+                        HeroPanel(floatingCard: true) {
+                            Text("账单详情").font(.title.bold()).foregroundStyle(AppTheme.onHero)
+                                .padding(.bottom, Space.lg)
+                        }
+                        VStack(alignment: .leading, spacing: Space.lg) {
+                            VStack(alignment: .leading, spacing: Space.md) {
+                                header(for: receipt)
+                                summarySection(for: receipt)
+                                sharesSection(for: receipt)
+                            }
+                            .moduleCard()
+                            itemsSection.moduleCard(light: receiptItems.isEmpty)
+                            HistoryLink(ledger: viewModel, placement: .receipt(receipt.id))
+                                .moduleCard(light: true, vertical: Space.xs)
+                        }
+                        .padding(.horizontal, Space.lg)
+                        .padding(.bottom, Space.lg)
                     }
-                    .padding(24)
                 }
             } else {
                 EmptyStateView(
@@ -695,10 +706,11 @@ struct ReceiptDetailView: View {
             }
         }
         .glassTabBarClearance()
-        .appScreenBackground()
-        .navigationTitle("账单详情")
+        .oceanScreen()
+        .navigationTitle("")
+        .toolbar(.visible, for: .navigationBar)
         .safeAreaInset(edge: .top) {
-            if let deleteError { Text(deleteError).font(.footnote).fixedSize(horizontal: false, vertical: true) }
+            if let deleteError { Text(deleteError).font(.footnote).foregroundStyle(AppTheme.onHero).fixedSize(horizontal: false, vertical: true) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -802,9 +814,10 @@ struct ReceiptDetailView: View {
 
     private func summarySection(for receipt: Receipt) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("汇总")
-                .font(.title3.weight(.bold))
-            amountRow(title: "总额", amountMinor: receipt.rawTotalMinor, currency: receipt.currency, emphasized: true)
+            Text("汇总 · 总额").font(.supporting).foregroundStyle(AppTheme.muted)
+            Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
+                .displayNumber(size: totalSize).lineLimit(1).minimumScaleFactor(0.25)
+                .foregroundStyle(AppTheme.primary)
             if receipt.taxMinor != 0 {
                 amountRow(title: "税费", amountMinor: receipt.taxMinor, currency: receipt.currency)
             }
@@ -820,39 +833,57 @@ struct ReceiptDetailView: View {
         }
     }
 
+    private func sharesSection(for receipt: Receipt) -> some View {
+        let people = [viewModel.selfPerson] + viewModel.people
+        let shares = LedgerCalculator.responsibilities(for: receipt, receiptItems: receiptItems,
+                                                       itemShares: viewModel.itemShares, people: people)
+        let participants = people.filter { shares[$0.id] != nil }
+        return VStack(alignment: .leading, spacing: Space.md) {
+            if !participants.isEmpty {
+                RowRule(iconSize: 0)
+                ForEach(participants) { person in
+                    AdaptivePair(style: .amount) {
+                        HStack(spacing: Space.sm) {
+                            Capsule().fill(AppTheme.paletteColor(person.themeColorHex)).frame(width: 5, height: 20)
+                            Text(person.name).font(.rowTitle)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        RowAmount(value: Money(minorUnits: shares[person.id] ?? 0, currency: receipt.currency).displayString)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
     private var itemsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("项目")
-                .font(.title3.weight(.bold))
+        VStack(alignment: .leading, spacing: Space.md) {
+            CardHeader(icon: "list.bullet", title: "项目", tint: AppTheme.primary)
             if receiptItems.isEmpty {
                 Text("暂无项目")
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .appCard(cornerRadius: Radius.compact, padding: 16)
             } else {
                 ForEach(receiptItems) { item in
+                    if item.id != receiptItems.first?.id { RowRule(iconSize: 0) }
                     itemRow(item)
                 }
             }
         }
     }
 
-    private func amountRow(title: String, amountMinor: Int, currency: Currency, emphasized: Bool = false) -> some View {
-        AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+    private func amountRow(title: String, amountMinor: Int, currency: Currency) -> some View {
+        AdaptivePair(style: .amount) {
             Text(title)
-                .font(emphasized ? .headline.weight(.bold) : .headline)
+                .font(.rowTitle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(Money(minorUnits: amountMinor, currency: currency).displayString)
-                .font(.headline.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
+            RowAmount(value: Money(minorUnits: amountMinor, currency: currency).displayString)
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func itemRow(_ item: ReceiptItem) -> some View {
-        AdaptiveHStack(spacing: Space.md) {
+        AdaptivePair(style: .amount) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(UserDefaultsReceiptItemTranslationCache().translation(
                     forNormalizedName: ReceiptItemTranslationService.normalizedKey(item.name))?.name ?? item.name)
@@ -870,12 +901,8 @@ struct ReceiptDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(Money(minorUnits: item.amountMinor, currency: receipt?.currency ?? .usd).displayString)
-                .font(.headline.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
+            RowAmount(value: Money(minorUnits: item.amountMinor, currency: receipt?.currency ?? .usd).displayString)
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
     }
 
     private func participantsText(for item: ReceiptItem) -> String {
@@ -926,6 +953,36 @@ struct ReceiptDetailView: View {
     }()
 }
 
+struct MemberColorPicker: View {
+    @Binding var selectedColorHex: String
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: Space.sm)], spacing: Space.sm) {
+            ForEach(AppTheme.personColorPalette, id: \.self) { colorHex in
+                    Button {
+                        selectedColorHex = colorHex
+                    } label: {
+                        Circle()
+                            .fill(AppTheme.paletteColor(colorHex))
+                            .frame(width: 32, height: 32)
+                            .overlay {
+                                if AppTheme.displayHex(selectedColorHex) == colorHex {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(AppTheme.onAccent)
+                                }
+                            }
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("主题色")
+                    .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
+                }
+            }
+
+    }
+}
+
 struct AddPersonSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -933,7 +990,6 @@ struct AddPersonSheet: View {
 
     let onSave: (String, String) -> Bool
 
-    private let colorChoices = AppTheme.personColorPalette
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -943,41 +999,19 @@ struct AddPersonSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("姓名", text: $name)
+                    TextField("姓名", text: $name, prompt: Text("姓名").foregroundColor(AppTheme.muted))
                         .textInputAutocapitalization(.never)
                 }
+                .listRowBackground(AppTheme.surface)
 
                 Section("主题色") {
-                    HStack(spacing: 12) {
-                        ForEach(colorChoices, id: \.self) { colorHex in
-                            Button {
-                                selectedColorHex = colorHex
-                            } label: {
-                                Circle()
-                                    .fill(AppTheme.paletteColor(colorHex))
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if AppTheme.displayHex(selectedColorHex) == colorHex {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(AppTheme.onAccent)
-                                        }
-                                    }
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("主题色")
-                            .accessibilityValue(AppTheme.displayHex(selectedColorHex) == colorHex ? "已选择" : "")
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    MemberColorPicker(selectedColorHex: $selectedColorHex)
                 }
+                .listRowBackground(AppTheme.lightSurface)
             }
             .navigationTitle("新增成员")
             .navigationBarTitleDisplayMode(.inline)
-            .scrollContentBackground(.hidden)
-            .background(AppTheme.background)
+            .moduleForm()
             .tint(AppTheme.primary)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
