@@ -31,6 +31,27 @@ final class ReceiptSplitterAppTests: XCTestCase {
         XCTAssertEqual(ParsedReceiptValidator.validate(receipt), [])
     }
 
+    func testManualEntryUsesTheLocalCalendarDay() throws {
+        let vm = ManualReceiptEntryViewModel(currency: .usd)
+        vm.totalText = "3"
+        vm.itemName = "Bread"
+        vm.itemAmountText = "3"
+        XCTAssertTrue(vm.addItem())
+        var local = Calendar(identifier: .gregorian)
+        for zone in ["America/Los_Angeles", "Pacific/Kiritimati", "Asia/Shanghai", "UTC"] {
+            local.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            for month in [1, 7, 12] {
+                for hour in [0, 9, 16, 23] {
+                    let day = month == 12 ? 31 : 1
+                    let parts = DateComponents(year: 2026, month: month, day: day, hour: hour, minute: 30)
+                    let date = try XCTUnwrap(local.date(from: parts))
+                    let parsed = try XCTUnwrap(vm.makeParsedReceipt(date: date, timeZone: local.timeZone))
+                    XCTAssertEqual(parsed.dateISO8601, String(format: "2026-%02d-%02d", month, day), "\(zone) \(hour)")
+                }
+            }
+        }
+    }
+
     func testManualEntryRejectsInvalidItemAndTotalAmounts() {
         let vm = ManualReceiptEntryViewModel()
         vm.itemName = "咖啡"

@@ -41,7 +41,7 @@ final class ManualReceiptEntryViewModel {
         return true
     }
 
-    func makeParsedReceipt(date: Date = .now) -> ParsedReceipt? {
+    func makeParsedReceipt(date: Date = .now, timeZone: TimeZone = .autoupdatingCurrent) -> ParsedReceipt? {
         guard let totalMinor = Self.parseMinorUnits(from: totalText), totalMinor > 0 else {
             errorMessage = "请输入有效总额"
             return nil
@@ -55,7 +55,7 @@ final class ManualReceiptEntryViewModel {
         errorMessage = nil
         return ParsedReceipt(
             merchantName: trimmedMerchant.isEmpty ? "未命名商家" : trimmedMerchant,
-            dateISO8601: Self.isoDateFormatter.string(from: date),
+            dateISO8601: Self.localDay(date, in: timeZone),
             currency: currency,
             items: items,
             taxMinor: 0,
@@ -106,14 +106,15 @@ final class ManualReceiptEntryViewModel {
         Money(minorUnits: item.amountMinor, currency: currency).displayString
     }
 
-    private static let isoDateFormatter: DateFormatter = {
+    // A manual entry has no printed date. Use today at the place of entry.
+    private static func localDay(_ date: Date, in timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
+        return formatter.string(from: date)
+    }
 
     private static func parseMinorUnits(from text: String) -> Int? {
         let normalized = text
