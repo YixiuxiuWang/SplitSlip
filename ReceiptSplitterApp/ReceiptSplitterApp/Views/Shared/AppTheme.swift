@@ -281,7 +281,7 @@ struct PersonAvatar: View {
 /// 工具栏也可复用这个 label，由系统负责外观，不额外叠一层圆底。
 /// 首屏 CircularIconButton 和英雄面板 HeroCircleButton 属于另一层级。
 struct AddButtonLabel: View {
-    private static let size: CGFloat = 38
+    private static let size: CGFloat = 44
 
     var body: some View {
         Image(systemName: "plus")
@@ -451,8 +451,12 @@ struct AdaptivePair: Layout {
             let first = available - Space.md - second
             let height = max(views[0].sizeThatFits(.init(width: first, height: nil)).height,
                              views[1].sizeThatFits(.init(width: second, height: nil)).height)
-            return [CGRect(x: 0, y: 0, width: first, height: height),
-                    Self.amountFrame(width: available, amount: CGSize(width: second, height: height), y: 0)]
+            // A long merchant can take twice as many lines beside a large amount.
+            if style == .tiles || height <= left.height + Space.sm + right.height ||
+                height <= views[0].sizeThatFits(.init(width: available, height: nil)).height + Space.sm + right.height {
+                return [CGRect(x: 0, y: 0, width: first, height: height),
+                        Self.amountFrame(width: available, amount: CGSize(width: second, height: height), y: 0)]
+            }
         }
         let top = views[0].sizeThatFits(.init(width: available, height: nil))
         let bottom = views[1].sizeThatFits(.init(width: available, height: nil))

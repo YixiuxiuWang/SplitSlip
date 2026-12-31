@@ -32,6 +32,40 @@ final class UISnapshotHarnessTests: XCTestCase {
         outputDirectory = url
     }
 
+    func testAddButtonIsAtLeast44Points() {
+        let label = UIHostingController(rootView: AddButtonLabel())
+        let size = label.sizeThatFits(in: CGSize(width: 100, height: 100))
+        XCTAssertGreaterThanOrEqual(min(size.width, size.height), 44)
+    }
+
+    func testLongMerchantDoesNotTakeMoreSpaceThanStacking() {
+        func height<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+            UIHostingController(rootView: view.environment(\.dynamicTypeSize, .large))
+                .sizeThatFits(in: CGSize(width: width, height: 1000)).height
+        }
+        let name = "NORTH PACIFIC INTERNATIONAL WHOLESALE MARKET AND GARDEN CENTER"
+        let title = HStack(spacing: Space.md) {
+            Color.clear.frame(width: Space.rowIcon, height: Space.rowIcon)
+            Text(name).font(.rowTitle).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        let amount = HStack(spacing: Space.sm) {
+            RowAmount(value: "$1234567.89")
+            Image(systemName: "chevron.right").font(.caption.bold())
+        }
+        for width: CGFloat in [296, 318, 337] {
+            let actual = height(AdaptivePair(style: .amount) {
+                title
+                amount
+            }, width: width)
+            let stacked = height(AdaptivePair(style: .amount, stacked: true) {
+                title
+                amount
+            }, width: width)
+            XCTAssertLessThanOrEqual(actual, stacked + 1, "Wasted height at width \(width)")
+        }
+    }
+
     func testNetLeavesSpaceForFish() {
         for width: CGFloat in [320, 393] {
             let available = width - 2 * Space.lg
@@ -650,6 +684,10 @@ final class UISnapshotHarnessTests: XCTestCase {
         extra.append(sheet("ledger-one", LedgerView(viewModel: fixture(1))))
         extra.append(Screen(name: "ledger-many", content: AnyView(LedgerView(viewModel: many)), height: 2250))
         extra.append(page("shops-long", AllReceiptsView(viewModel: many), height: 1550))
+        extra.append(page("split-many", SplitMatrixView(
+            viewModel: demoSplitMatrixViewModel(ledger: many),
+            ledgerViewModel: many, onReceiptSaved: {}
+        ), height: 1800))
         #endif
         return extra + [
             page("sync-arrivals", FishArrivalList(ledger: book, recent: arrivals)),
