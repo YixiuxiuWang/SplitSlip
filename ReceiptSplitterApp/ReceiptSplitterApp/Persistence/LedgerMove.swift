@@ -395,16 +395,46 @@ struct MovePlan: Sendable {
                 history.fingerprints[key] = "imported"
             }
         }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        // The scheduler emits local noon. Recover its civil day from the monthly
+        // anchor (including short months), not the export zone or the UTC month.
+        func scheduledNoon(_ date: Date, _ bill: RecurringBill) -> Date? {
+            guard case let .monthly(_, anchor) = bill.schedule,
+                  date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 900) == 0 else { return nil }
+            let noon = utc.startOfDay(for: date).addingTimeInterval(43_200)
+            for shift in [0.0, -86_400, 86_400] {
+                let day = noon.addingTimeInterval(shift)
+                guard (-43_200.0...50_400.0).contains(day.timeIntervalSince(date)), // UTC−12 … UTC+14
+                      let last = utc.range(of: .day, in: .month, for: day)?.last,
+                      utc.component(.day, from: day) == min(anchor, last) else { continue }
+                return day
+            }
+            return nil
+        }
+        func sameOccurrence(_ a: Date, _ b: Date, _ bill: RecurringBill) -> Bool {
+            if a == b { return true }
+            guard abs(a.timeIntervalSince(b)) <= 26 * 3600 else { return false }
+            if let day = scheduledNoon(a, bill), let other = scheduledNoon(b, bill) { return day == other }
+            // Editing a legacy ticket can turn the off-anchor first noon into UTC midnight.
+            return utc.isDate(a, inSameDayAs: b) && (a == utc.startOfDay(for: a) || b == utc.startOfDay(for: b))
+        }
+        var rules = [UUID: RecurringBill]()
         for var bill in old.recurringBills {
             bill.payerPersonId = try mapped(bill.payerPersonId)
             if let index = book.recurringBills.firstIndex(where: { $0.id == bill.id }) {
+                var local = book.recurringBills[index]
+                local.lastGeneratedOccurrence = bill.lastGeneratedOccurrence
+                local.createdAt = bill.createdAt
+                local.isPaused = bill.isPaused // Pause is local state, not a different installment.
+                if sameOccurrence(local.startDate, bill.startDate, bill) { local.startDate = bill.startDate }
+                guard local == bill else { continue }
                 if let date = bill.lastGeneratedOccurrence, date > (book.recurringBills[index].lastGeneratedOccurrence ?? .distantPast) {
                     book.recurringBills[index].lastGeneratedOccurrence = date
                 }
             } else { book.recurringBills.append(bill) }
+            rules[bill.id] = bill
         }
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = TimeZone(secondsFromGMT: 0)!
         // Legacy recurring receipts have no billId. Only infer one for an unambiguous bill.
         func billID(_ receipt: Receipt, in bills: [RecurringBill]) -> UUID? {
             guard receipt.source == .recurring else { return nil }
@@ -413,6 +443,31 @@ struct MovePlan: Sendable {
                     $0.payerPersonId == receipt.payerPersonId
             }
             return matches.count == 1 ? matches[0].id : nil
+        }
+        // Independent materializations have different IDs and timestamps, but
+        // the same single line and allocation. Keep edits available for review.
+        func sameContent(_ graph: FishGraph, as local: Receipt) -> Bool {
+            let r = graph.receipt
+            guard r.rawTotalMinor == local.rawTotalMinor, r.category == local.category,
+                  r.taxMinor == local.taxMinor, r.tipMinor == local.tipMinor, r.discountMinor == local.discountMinor,
+                  r.customTip == local.customTip, r.rawOCRLayout == local.rawOCRLayout,
+                  r.rawTextLines == local.rawTextLines, r.desktopRevision == local.desktopRevision,
+                  let other = FishGraph.read(local.id, in: base),
+                  graph.receiptItems.count <= 1, graph.receiptItems.count == other.receiptItems.count,
+                  graph.itemShares.count <= 1, graph.itemShares.count == other.itemShares.count else { return false }
+            return zip(graph.receiptItems, other.receiptItems).allSatisfy { a, b in
+                a.name == b.name && a.quantity == b.quantity && a.amountMinor == b.amountMinor &&
+                    a.sourceLineReference == b.sourceLineReference && a.taxMinor == b.taxMinor &&
+                    a.crvMinor == b.crvMinor && a.weight == b.weight
+            } && zip(graph.itemShares, other.itemShares).allSatisfy { a, b in
+                a.personId == b.personId && a.amountMinor == b.amountMinor && a.isManualOverride == b.isManualOverride
+            }
+        }
+        // Resolve ownership before adding rules. A deleted rule may have left
+        // receipts whose display name matches a newly imported, unrelated rule.
+        var receiptRules = [UUID: UUID]()
+        for ticket in base.receipts {
+            receiptRules[ticket.id] = billID(ticket, in: base.recurringBills)
         }
         var imported = Set<UUID>()
         let lines = Dictionary(grouping: old.receiptItems, by: \.receiptId)
@@ -428,6 +483,7 @@ struct MovePlan: Sendable {
                 return copy
             }.sorted { $0.id.uuidString < $1.id.uuidString }
             let graph = FishGraph(receipt: receipt, receiptItems: rows, itemShares: shares)
+            let rule = billID(original, in: old.recurringBills).flatMap { rules[$0] }
             if let local = FishGraph.read(id, in: base) {
                 if local == graph {
                     imported.formUnion(rows.map(\.id))
@@ -449,22 +505,30 @@ struct MovePlan: Sendable {
                 continue
             } else {
                 let sameDay = base.receipts.filter { utc.isDate($0.date, inSameDayAs: receipt.date) }
-                if let bill = billID(original, in: old.recurringBills),
-                   sameDay.contains(where: { billID($0, in: base.recurringBills) == bill }) {
+                let match = rule.flatMap { bill in
+                    base.receipts.first { sameOccurrence($0.date, receipt.date, bill) &&
+                        receiptRules[$0.id] == bill.id }
+                }
+                if let match, match.date == receipt.date || sameContent(graph, as: match) {
+                    // Exact timestamps identify the original installment even if it was edited.
+                    if match.date == receipt.date && !sameContent(graph, as: match) {
+                        plan.notices.append("「\(receipt.merchantName.shopTitle)」同一期的明细不一样，保留了本机的。")
+                    }
                     plan.existing.append(receipt)
                     continue
                 }
-                if sameDay.contains(where: { $0.rawTotalMinor == receipt.rawTotalMinor &&
+                if match != nil || sameDay.contains(where: { $0.rawTotalMinor == receipt.rawTotalMinor &&
                     $0.currency == receipt.currency && $0.merchantName == receipt.merchantName }) {
                     plan.possible.append(receipt)
                     if !include.contains(id) { continue }
                 }
                 plan.added.append(receipt)
             }
-            if let bill = billID(original, in: old.recurringBills) {
+            receiptRules[id] = rule?.id
+            if let bill = rule {
                 // A filled occurrence consumes its pending placeholder on this device too.
                 book.pendingRecurringAmountEntries.removeAll {
-                    $0.billId == bill && utc.isDate($0.occurrence, inSameDayAs: receipt.date)
+                    $0.billId == bill.id && sameOccurrence($0.occurrence, receipt.date, bill)
                 }
             }
             book.receipts.append(receipt)
@@ -474,20 +538,31 @@ struct MovePlan: Sendable {
             history.fingerprints[id.uuidString] = try fingerprint(graph)
         }
         for entry in old.pendingRecurringAmountEntries {
-            guard !book.pendingRecurringAmountEntries.contains(where: { $0.id == entry.id ||
-                ($0.billId == entry.billId && utc.isDate($0.occurrence, inSameDayAs: entry.occurrence)) }),
-                !book.receipts.contains(where: { billID($0, in: book.recurringBills) == entry.billId &&
-                    utc.isDate($0.date, inSameDayAs: entry.occurrence) }) else { continue }
+            guard !book.pendingRecurringAmountEntries.contains(where: { $0.id == entry.id }) else { continue }
+            if let bill = rules[entry.billId] {
+                guard !book.pendingRecurringAmountEntries.contains(where: { $0.billId == bill.id &&
+                    sameOccurrence($0.occurrence, entry.occurrence, bill) }),
+                    !book.receipts.contains(where: { sameOccurrence($0.date, entry.occurrence, bill) &&
+                        receiptRules[$0.id] == bill.id }) else { continue }
+            }
             book.pendingRecurringAmountEntries.append(entry)
         }
 
         // Recover a missing or stale watermark without replacing the local schedule.
         for i in book.recurringBills.indices {
             let bill = book.recurringBills[i]
-            guard old.recurringBills.contains(where: { $0.id == bill.id }) else { continue }
-            let generated = book.receipts.filter { billID($0, in: book.recurringBills) == bill.id }.map(\.date)
-            let queued = book.pendingRecurringAmountEntries.filter { $0.billId == bill.id }.map(\.occurrence)
-            if let latest = (generated + queued).max(), latest > (bill.lastGeneratedOccurrence ?? .distantPast) {
+            guard rules[bill.id] != nil else { continue }
+            let generated = book.receipts.filter { receiptRules[$0.id] == bill.id }.map(\.date)
+            // A filled import may just have removed the later, local placeholder.
+            let queued = (book.pendingRecurringAmountEntries + base.pendingRecurringAmountEntries)
+                .filter { $0.billId == bill.id }.map(\.occurrence)
+            if var latest = (generated + queued + [bill.lastGeneratedOccurrence].compactMap { $0 }).max() {
+                // UTC noon still covers this day at UTC−12 even after a later move.
+                // Keep legacy start-of-day markers that did not come from the scheduler.
+                if let noon = scheduledNoon(latest, bill), latest < noon,
+                   latest != bill.startDate || latest != utc.startOfDay(for: noon) {
+                    latest = noon
+                }
                 book.recurringBills[i].lastGeneratedOccurrence = latest
             }
         }
