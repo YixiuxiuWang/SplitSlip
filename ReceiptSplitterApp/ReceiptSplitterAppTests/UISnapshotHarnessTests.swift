@@ -32,6 +32,36 @@ final class UISnapshotHarnessTests: XCTestCase {
         outputDirectory = url
     }
 
+    func testModuleTextContrast() {
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ color: Color) -> Float {
+                let rgb = color.resolve(in: environment)
+                return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+            }
+            func check(_ text: Color, on surface: Color) {
+                let a = luminance(text)
+                let b = luminance(surface)
+                let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(scheme) \(text) / \(surface)")
+            }
+            for surface in [AppTheme.background, AppTheme.lightSurface, AppTheme.surface, AppTheme.surfaceTint] {
+                for text in [AppTheme.ink, AppTheme.muted, AppTheme.quiet, AppTheme.primary, AppTheme.negative] {
+                    check(text, on: surface)
+                }
+            }
+            for surface in [AppTheme.heroTop, AppTheme.heroBottom] {
+                for text in [AppTheme.onHero, AppTheme.onHeroMuted, AppTheme.onHeroDebt] {
+                    check(text, on: surface)
+                }
+            }
+            check(AppTheme.focusInk, on: AppTheme.focusStart)
+            check(AppTheme.focusInk, on: AppTheme.focusEnd)
+            check(AppTheme.onAccent, on: AppTheme.primary)
+        }
+    }
+
     func testRenderAllScreens() throws {
         guard let outputDirectory else { throw XCTSkip("未设 UI_SNAPSHOT_OUT") }
 
@@ -512,7 +542,7 @@ final class UISnapshotHarnessTests: XCTestCase {
                 RecordView(ledgerViewModel: demoProteinLedgerViewModel(),
                            defaultCurrency: .usd, onReceiptSaved: {})
             )),
-            // 录入页底部三样同时在：待填定期账单、空草稿卡、「刚记的」。
+            // 待填定期账单和「刚记的」同时出现，空草稿不占位置。
             // record / record-recent 的 demo 都没有 pending 条目，那一行从未进过图。
             Screen(name: "record-pending-recurring", content: AnyView(
                 RecordView(ledgerViewModel: demoRecordPendingRecurringLedgerViewModel(),
@@ -526,6 +556,7 @@ final class UISnapshotHarnessTests: XCTestCase {
             Screen(name: "ledger-empty", content: AnyView(LedgerView(viewModel: demoEmptyRecurringLedgerViewModel()))),
             Screen(name: "ledger-long", content: AnyView(LedgerView(viewModel: demoNegativeLedgerViewModel(debt: 98_765_432)))),
             Screen(name: "ledger", content: AnyView(LedgerView(viewModel: ledger))),
+            Screen(name: "ledger-recent", content: AnyView(LedgerView(viewModel: demoSharedLedger())), height: 1760),
             // 净额为负：英雄卡走另一条配色分支（浅玫瑰），跟正数那条是两套颜色，
             // 只渲正数等于只测了一半。
             Screen(name: "ledger-negative", content: AnyView(
@@ -1202,6 +1233,46 @@ final class UISnapshotHarnessTests: XCTestCase {
                 mia.id: .init(usd: 900, rmb: 0),
             ]
         )
+    }
+
+    private static func demoSharedLedger() -> LedgerViewModel {
+        let me = person("我", hex: AppTheme.primaryHex, isSelf: true, order: 0)
+        let friends = ["阿梨", "小川", "安安", "林澈"].enumerated().map { i, name in
+            person(name, hex: AppTheme.personColorPalette[i + 1], order: i + 1)
+        }
+        let visits: [(String, ReceiptCategory, Int, Int, Int, Bool)] = [
+            ("海风生鲜", .groceries, 4854, 2, 0, true),
+            ("小巷面馆", .dining, 2960, 2, 1, false),
+            ("蓝湾停车场", .transport, 1200, 2, 2, true),
+            ("星屿影院", .entertainment, 3600, 1, 2, true),
+            ("一朵云咖啡", .dining, 1370, 1, 3, false),
+            ("晚潮火锅", .dining, 8820, 1, 0, true),
+            ("岸边超市", .groceries, 3240, 0, 1, true),
+            ("松果家居", .home, 5630, 0, 1, false)
+        ]
+        var receipts: [Receipt] = []
+        var items: [ReceiptItem] = []
+        var shares: [ItemShare] = []
+        for (i, visit) in visits.enumerated() {
+            let (name, category, total, day, index, paidByMe) = visit
+            let date = pacificNoon(2026, 9, 1).addingTimeInterval(Double(day - 1) * 86400)
+            let created = date.addingTimeInterval(-Double(i) * 600)
+            let friend = friends[index]
+            let id = UUID()
+            receipts.append(Receipt(id: id, merchantName: name, date: date, currency: .usd,
+                                    payerPersonId: paidByMe ? me.id : friend.id, source: .photo,
+                                    rawTotalMinor: total, taxMinor: 0, tipMinor: 0, discountMinor: 0,
+                                    rawOCRLayout: nil, createdAt: created, updatedAt: created, category: category))
+            let item = ReceiptItem(id: UUID(), receiptId: id, name: name, quantity: 1,
+                                   amountMinor: total, sourceLineReference: nil)
+            items.append(item)
+            for member in [me, friend] {
+                shares.append(ItemShare(id: UUID(), receiptItemId: item.id, personId: member.id,
+                                        amountMinor: total / 2, isManualOverride: false))
+            }
+        }
+        return LedgerViewModel(selfPerson: me, people: friends, initialBalances: [:],
+                               receipts: receipts, receiptItems: items, itemShares: shares)
     }
 
     private static func demoLedgerViewModel() -> LedgerViewModel {

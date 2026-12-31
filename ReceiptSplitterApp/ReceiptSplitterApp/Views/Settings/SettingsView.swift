@@ -25,22 +25,23 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    // 英雄面板自带水平内缩，抵掉外层的 24pt。
-                    HeroPanel {
+                VStack(alignment: .leading, spacing: 0) {
+                    HeroPanel(floatingCard: true) {
                         HeroPanelTitle(title: "设置", subtitle: "小鱼记账 · 偏好与成员管理")
+                        groupTitle(ledgerViewModel == nil ? "偏好" : "账本数据", onWater: true)
+                            .padding(.top, Space.md)
+                            .padding(.bottom, Space.sm)
                     }
-                    .padding(.horizontal, -24)
-
-                    dataBackupSection
-                    preferencesSection
-                    budgetSection
-                    membersSection
-                    pantrySection
-                    recurringBillsSection
-                    aboutFooter
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        dataBackupSection
+                        preferencesSection
+                        budgetSection
+                        membersSection
+                        toolsSection
+                        aboutFooter
+                    }
+                    .padding(.horizontal, Space.lg)
                 }
-                .padding(.horizontal, 24)
                 .padding(.bottom, Space.xxl)
             }
             .oceanScreen()
@@ -96,21 +97,23 @@ struct SettingsView: View {
 
     // MARK: - 偏好
 
-    private var preferencesSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                sectionIcon("slider.horizontal.3", tint: AppTheme.primary)
-                Text("偏好")
-                    .font(.title3.weight(.bold))
-            }
+    private func groupTitle(_ title: String, onWater: Bool = false) -> some View {
+        Text(title).font(.footnote.weight(.semibold))
+            .foregroundStyle(onWater ? AppTheme.onHeroMuted : AppTheme.muted)
+            .padding(.leading, Space.sm)
+            .accessibilityAddTraits(.isHeader)
+    }
 
+    private var preferencesSection: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if ledgerViewModel != nil { groupTitle("偏好") }
             VStack(spacing: 0) {
                 // 无障碍字号下换轴：USD/RMB 两段的段宽是 @ScaledMetric，AX5 下整个
                 // 胶囊要 350pt 开外，和标签并排就顶穿了卡片——而且撑破的是整页宽度，
                 // 标题和别的卡片会跟着一起被裁。
                 AdaptiveHStack(alignment: .center) {
                     Text("默认货币")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.rowTitle)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     CurrencySegmentedControl(selection: Binding(
                         get: { viewModel.defaultCurrency },
@@ -118,14 +121,13 @@ struct SettingsView: View {
                     ))
                     .accessibilityLabel("默认货币")
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, Space.md)
 
                 if let ledgerViewModel {
-                    Divider()
-                        .overlay(AppTheme.lineSoft)
+                    RowRule(iconSize: 0)
                     AdaptiveHStack(alignment: .center) {
                         Text("默认付款人")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.rowTitle)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Picker("默认付款人", selection: Binding(
                             get: { resolvedDefaultPayerId(ledgerViewModel: ledgerViewModel) },
@@ -141,101 +143,41 @@ struct SettingsView: View {
                     .padding(.vertical, 6)
                 }
             }
+            .moduleCard(vertical: Space.sm)
         }
-        .appCard(cornerRadius: Radius.card, padding: 20)
     }
 
-    // MARK: - 商品档案
-
-    /// 商品档案入口。小票只有价格，重量和营养得自己填一次。
     @ViewBuilder
-    private var pantrySection: some View {
+    private var toolsSection: some View {
         if let ledgerViewModel {
             let gapCount = ledgerViewModel.pantryProfileGaps.count
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    sectionIcon("scalemass", tint: AppTheme.paletteColor(AppTheme.selfHex))
-                    Text("商品档案")
-                        .font(.title3.weight(.bold))
-                    Spacer()
-                }
-
-                Text("填一次重量和营养，以后每次买同一样东西都自动算。按花钱多少排序，从上往下填。")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
-
-                Button {
-                    showPantryProfiles = true
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(gapCount > 0 ? "还有 \(gapCount) 个商品没填" : "都填齐了")
-                                .font(.subheadline.weight(.semibold))
-                            Text("已填 \(ledgerViewModel.pantryProfiles.count) 条")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.muted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.fieldLabel)
-                            .foregroundStyle(AppTheme.muted)
+            let pendingCount = ledgerViewModel.pendingRecurringAmountEntries.count
+            VStack(alignment: .leading, spacing: Space.sm) {
+                groupTitle("记账工具")
+                VStack(alignment: .leading, spacing: 0) {
+                    Button { showPantryProfiles = true } label: {
+                        LedgerDataRow("商品档案", (gapCount > 0 ? "还有 \(gapCount) 个商品没填" : "都填齐了")
+                                      + " · 已填 \(ledgerViewModel.pantryProfiles.count) 条", "scalemass")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(AppTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
-                    .contentShape(Rectangle())
+                    toolHint("填一次重量和营养，以后每次买同一样东西都自动算。按花钱多少排序，从上往下填。")
+                    RowRule(iconSize: Space.xxl)
+                    Button { showRecurringBills = true } label: {
+                        LedgerDataRow("定期账单", (ledgerViewModel.recurringBills.isEmpty ? "还没有定期账单" : "已设 \(ledgerViewModel.recurringBills.count) 条")
+                                      + " · " + (pendingCount > 0 ? "\(pendingCount) 笔待填金额" : "到期自动入账"), "calendar")
+                    }
+                    toolHint("房租、水电、订阅每月不用重录。固定金额到期直接入账，浮动金额等你填。")
                 }
                 .buttonStyle(.plain)
+                .moduleCard(vertical: Space.xs)
             }
         }
     }
 
-    // MARK: - 定期账单
-
-    /// 入口放设置而不是账本：这是模板配置（填一次、到期自动入账），
-    /// 跟商品档案同类；账本页只翻已经落地的记录。
-    @ViewBuilder
-    private var recurringBillsSection: some View {
-        if let ledgerViewModel {
-            let pendingCount = ledgerViewModel.pendingRecurringAmountEntries.count
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    sectionIcon("calendar", tint: AppTheme.paletteColor(AppTheme.warmHex))
-                    Text("定期账单")
-                        .font(.title3.weight(.bold))
-                    Spacer()
-                }
-
-                Text("房租、水电、订阅每月不用重录。固定金额到期直接入账，浮动金额等你填。")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.muted)
-
-                Button {
-                    showRecurringBills = true
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(ledgerViewModel.recurringBills.isEmpty ? "还没有定期账单" : "已设 \(ledgerViewModel.recurringBills.count) 条")
-                                .font(.subheadline.weight(.semibold))
-                            Text(pendingCount > 0 ? "\(pendingCount) 笔待填金额" : "到期自动入账")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.muted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.fieldLabel)
-                            .foregroundStyle(AppTheme.muted)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(AppTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.compact, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
+    private func toolHint(_ text: String) -> some View {
+        Text(text).font(.supporting).foregroundStyle(AppTheme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, Space.xxl + Space.md)
+            .padding(.bottom, Space.md)
     }
 
     // MARK: - 成员
@@ -243,17 +185,15 @@ struct SettingsView: View {
     @ViewBuilder
     private var membersSection: some View {
         if let ledgerViewModel {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    sectionIcon("person.2", tint: AppTheme.paletteColor(AppTheme.miaHex))
-                    Text("成员")
-                        .font(.title3.weight(.bold))
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack {
+                    groupTitle("成员")
                     Spacer()
                     Button {
                         showAddPerson = true
                     } label: {
                         AddButtonLabel()
-                            .font(.subheadline.weight(.semibold))
+                            .font(.rowTitle)
                             .background(AppTheme.chipTint)
                             .foregroundStyle(AppTheme.primary)
                             .clipShape(Circle())
@@ -262,101 +202,99 @@ struct SettingsView: View {
                     .accessibilityLabel("添加成员")
                 }
 
-                if ledgerViewModel.people.isEmpty {
-                    EmptyStateView(
-                        icon: "person.badge.plus",
-                        title: "还没有成员，点右上角 + 添加；分账时也可以随时添加",
-                        tint: AppTheme.paletteColor(AppTheme.miaHex)
-                    )
-                } else {
-                    Text("点按成员可修改名字和主题色")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.muted)
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    if ledgerViewModel.people.isEmpty {
+                        EmptyStateView(
+                            icon: "person.badge.plus",
+                            title: "还没有成员，点右上角 + 添加；分账时也可以随时添加",
+                            tint: AppTheme.paletteColor(AppTheme.miaHex)
+                        )
+                    } else {
+                        Text("点按成员可修改名字和主题色")
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.muted)
 
-                    VStack(spacing: 0) {
-                        ForEach(Array(ledgerViewModel.people.enumerated()), id: \.element.id) { index, person in
-                            Button {
-                                editingPerson = person
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Circle()
-                                        .fill(AppTheme.paletteColor(person.themeColorHex))
-                                        .frame(width: 34, height: 34)
-                                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                                        .overlay {
-                                            Text(String(person.name.prefix(1)))
-                                                .font(.subheadline.weight(.bold))
-                                                .foregroundStyle(AppTheme.onAccent)
-                                        }
-                                    Text(person.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(AppTheme.ink)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(AppTheme.quiet)
+                        VStack(spacing: 0) {
+                            ForEach(Array(ledgerViewModel.people.enumerated()), id: \.element.id) { index, person in
+                                Button {
+                                    editingPerson = person
+                                } label: {
+                                    HStack(spacing: Space.md) {
+                                        Circle()
+                                            .fill(AppTheme.paletteColor(person.themeColorHex))
+                                            .frame(width: 34, height: 34)
+                                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                                            .overlay {
+                                                Text(String(person.name.prefix(1)))
+                                                    .font(.subheadline.weight(.bold))
+                                                    .foregroundStyle(AppTheme.onAccent)
+                                            }
+                                        Text(person.name)
+                                            .font(.rowTitle)
+                                            .foregroundStyle(AppTheme.ink)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(AppTheme.quiet)
+                                    }
+                                    .padding(.vertical, Space.md)
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.vertical, 11)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                                .buttonStyle(.plain)
 
-                            if index < ledgerViewModel.people.count - 1 {
-                                Divider()
-                                    .overlay(AppTheme.lineSoft)
+                                if index < ledgerViewModel.people.count - 1 {
+                                    RowRule(iconSize: 34)
+                                }
                             }
                         }
                     }
                 }
+                .moduleCard(light: ledgerViewModel.people.isEmpty, vertical: Space.sm)
             }
-            .appCard(cornerRadius: Radius.card, padding: 20)
         }
     }
 
     // MARK: - 月度预算
 
     private var budgetSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                sectionIcon("target", tint: AppTheme.paletteColor(AppTheme.warmHex))
-                Text("月度预算")
-                    .font(.title3.weight(.bold))
-            }
+        VStack(alignment: .leading, spacing: Space.sm) {
+            groupTitle("月度预算")
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text("为每种货币设置每月花费目标，统计页「月」视图会显示进度。留空表示不限。")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            Text("为每种货币设置每月花费目标，统计页「月」视图会显示进度。留空表示不限。")
-                .font(.footnote)
-                .foregroundStyle(AppTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    ForEach(Array(Currency.allCases.enumerated()), id: \.element) { index, currency in
+                        // 输入框给宽度上限而不是定值，换行交给 AdaptiveHStack——和校对页
+                        // 的汇总行同一套写法。
+                        AdaptiveHStack(alignment: .center) {
+                            Text(currency.rawValue)
+                                .font(.rowTitle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            TextField("不限", text: Binding(
+                                get: { budgetTexts[currency.rawValue] ?? "" },
+                                set: { newValue in
+                                    budgetTexts[currency.rawValue] = newValue
+                                    commitBudget(newValue, for: currency)
+                                }
+                            ), prompt: Text("不限").foregroundColor(AppTheme.quiet))
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(maxWidth: 120, alignment: .trailing)
+                        }
+                        .padding(.vertical, Space.md)
 
-            VStack(spacing: 0) {
-                ForEach(Array(Currency.allCases.enumerated()), id: \.element) { index, currency in
-                    // 输入框给宽度上限而不是定值，换行交给 AdaptiveHStack——和校对页
-                    // 的汇总行同一套写法。
-                    AdaptiveHStack(alignment: .center) {
-                        Text(currency.rawValue)
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        TextField("不限", text: Binding(
-                            get: { budgetTexts[currency.rawValue] ?? "" },
-                            set: { newValue in
-                                budgetTexts[currency.rawValue] = newValue
-                                commitBudget(newValue, for: currency)
-                            }
-                        ))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .frame(maxWidth: 120, alignment: .trailing)
-                    }
-                    .padding(.vertical, 12)
-
-                    if index < Currency.allCases.count - 1 {
-                        Divider().overlay(AppTheme.lineSoft)
+                        if index < Currency.allCases.count - 1 {
+                            RowRule(iconSize: 0)
+                        }
                     }
                 }
             }
+            .moduleCard()
         }
-        .appCard(cornerRadius: Radius.card, padding: 20)
     }
 
     private func syncBudgetTexts() {
@@ -384,17 +322,20 @@ struct SettingsView: View {
     private var dataBackupSection: some View {
         if let ledger = ledgerViewModel {
             VStack(alignment: .leading, spacing: 0) {
-                Text("账本数据").font(.title3.bold()).padding(.bottom, Space.sm)
                 NavigationLink { FishSyncView(ledger: ledger) } label: {
                     LedgerDataRow("跟鱼同步", "配对设备，查看同步进度", "arrow.triangle.2.circlepath")
                 }
+                RowRule(iconSize: Space.xxl)
                 NavigationLink { MoveFlow(ledger: ledger, settings: viewModel) } label: {
                     LedgerDataRow("从旧 App 搬过来", "先核对余额，再搬入旧账", "shippingbox")
                 }
+                RowRule(iconSize: Space.xxl)
                 HistoryLink(ledger: ledger, placement: .settings)
+                RowRule(iconSize: Space.xxl)
                 Button { exportBackup() } label: {
                     LedgerDataRow("导出账本", "保存一份当前账本的备份", "square.and.arrow.up")
                 }
+                RowRule(iconSize: Space.xxl)
                 Button {
                     backupFeedback = nil
                     showBackupImporter = true
@@ -408,6 +349,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.plain)
+            .moduleCard(vertical: Space.xs)
         }
     }
 
@@ -497,15 +439,6 @@ struct SettingsView: View {
         }
         return version
     }()
-
-    private func sectionIcon(_ systemName: String, tint: Color) -> some View {
-        Image(systemName: systemName)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(tint)
-            .frame(width: 30, height: 30)
-            .background(tint.opacity(0.16))
-            .clipShape(Circle())
-    }
 
     private func resolvedDefaultPayerId(ledgerViewModel: LedgerViewModel) -> UUID {
         let validIds = Set(([ledgerViewModel.selfPerson] + ledgerViewModel.people).map(\.id))
@@ -642,13 +575,11 @@ struct LedgerDataRow: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                .foregroundStyle(AppTheme.primary)
-                .frame(width: 26).accessibilityHidden(true)
+            ModuleIcon(symbol: icon)
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text(title).font(.headline).foregroundStyle(AppTheme.ink)
+                Text(title).font(.rowTitle).foregroundStyle(AppTheme.ink)
                 if let subtitle {
-                    Text(subtitle).font(.subheadline).foregroundStyle(AppTheme.muted)
+                    Text(subtitle).font(.supporting).foregroundStyle(AppTheme.muted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -658,7 +589,6 @@ struct LedgerDataRow: View {
         }
         .padding(.vertical, Space.md)
         .frame(minHeight: 48)
-        .overlay(alignment: .bottom) { AppTheme.lineSoft.frame(height: 1).allowsHitTesting(false) }
         .contentShape(Rectangle())
     }
 }

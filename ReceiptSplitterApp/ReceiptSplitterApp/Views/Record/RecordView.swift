@@ -11,6 +11,7 @@ struct RecordView: View {
     let onReceiptSaved: () -> Void
 
     @State private var viewModel: RecordViewModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showManualEntry = false
     @State private var showReview = false
     @State private var showCamera = false
@@ -37,92 +38,17 @@ struct RecordView: View {
         NavigationStack {
             GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.lg) {
-                    // 英雄面板自带水平内缩，所以它不能吃外层的 24pt 边距；
-                    // 用负边距抵掉，其余内容照旧。
+                VStack(alignment: .leading, spacing: 0) {
                     header
-                        .padding(.horizontal, -24)
-
-                    AdaptiveHStack(spacing: Space.lg, alignment: .center) {
-                        Button {
-                            showPhotoPicker = true
-                        } label: {
-                            Label("从相册上传", systemImage: "photo")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
-                        Button {
-                            showManualEntry = true
-                        } label: {
-                            Label("手动录入", systemImage: "square.and.pencil")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        captureOptions
+                        syncPanel
+                        pendingPanel
+                        recentlyRecorded
                     }
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.primary)
-                    .disabled(!viewModel.canStartPhoto)
-                    if let notice = FishCopy.arrivals(fishSession.received) {
-                        NavigationLink(notice) {
-                            FishArrivals(ledger: ledgerViewModel)
-                                .environmentObject(fishPairing)
-                        }.font(.footnote).fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    MoveInbox(ledger: ledgerViewModel)
-                    if fishSession.waiting == .unpaired && (viewModel.desktopPhoto == nil || needsNewPickup) {
-                        NavigationLink { FishSyncView(ledger: ledgerViewModel) } label: {
-                            LedgerDataRow("跟鱼同步", nil, "arrow.triangle.2.circlepath")
-                        }.buttonStyle(.plain)
-                    } else {
-                        Button {
-                            if viewModel.desktopPhoto == nil {
-                                Task { await collectDesktop() }
-                            } else if needsNewPickup {
-                                confirmDesktopDiscard = true
-                            } else {
-                                showReview = true
-                            }
-                        } label: {
-                            LedgerDataRow(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
-                                (needsNewPickup ? "重新收取小票" : "继续校对小票"), nil, "tray.and.arrow.down")
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
-                    }
-                    if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
-                        discardDesktopButton
-                    }
-                    if needsNewPickup {
-                        Text("配对已变，请重新收取小票。").font(.footnote)
-                    } else if let notice = viewModel.desktopNotice {
-                        Text(notice).font(.footnote)
-                    }
-                    if viewModel.revisedSavedTicket != nil {
-                        Button("只保留手机版本") { Task { await viewModel.keepSavedVersion() } }
-                    }
-                    if viewModel.canUsePhoneInstead {
-                        Button("这张改用手机识别") { Task { await viewModel.usePhoneInstead() } }
-                    }
-                    if viewModel.canRetryParse {
-                        Button("用手机 OCR 文字手动校对") { viewModel.reviewPhoneOCRManually() }
-                    }
-                    if viewModel.hasPhoneDraft && !viewModel.isProcessing {
-                        Button("放弃手机草稿", role: .destructive) { confirmDiscard = true }
-                            .confirmationDialog("放弃这张尚未保存的小票？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                                Button("放弃草稿", role: .destructive) {
-                                    viewModel.discardPhoneDraft()
-                                    selectedPhotoItem = nil
-                                }
-                                Button("继续校对", role: .cancel) {}
-                            }
-                    }
-                    statusContent
-                    pendingRecurringEntry
-                    draftEntry
-                    recentlyRecorded
+                    .padding(.horizontal, Space.lg)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 32)
+                .padding(.bottom, Space.xxl)
                 .frame(minHeight: proxy.size.height, alignment: .top)
             }
             .oceanScreen()
@@ -250,8 +176,133 @@ struct RecordView: View {
         !ledgerViewModel.pendingRecurringAmountEntries.isEmpty
     }
 
+    private var captureOptions: some View {
+        AdaptivePair(stacked: typeSize.isAccessibilitySize) {
+            Button { showPhotoPicker = true } label: {
+                captureTile("从相册上传", icon: "photo.on.rectangle.angled")
+            }
+            .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+            Button { showManualEntry = true } label: {
+                captureTile("手动录入", icon: "square.and.pencil")
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.canStartPhoto)
+        .moduleCard()
+    }
+
+    private func captureTile(_ title: String, icon: String) -> some View {
+        VStack(spacing: Space.sm) {
+            Image(systemName: icon).font(.title2.weight(.semibold))
+                .foregroundStyle(AppTheme.primary).accessibilityHidden(true)
+            Text(title).font(.rowTitle)
+        }
+        .padding(.vertical, Space.xs)
+        .moduleTile()
+    }
+
+    private var syncStatus: String {
+        if fishSession.busy { return "同步中" }
+        switch fishSession.waiting {
+        case .unpaired: return fishSession.issue == .permission ? "请检查权限" : "没配对"
+        case .offline: return "没连上电脑"
+        case .weChat, .resend: return "待核对"
+        case nil:
+            guard fishSession.issue == nil, fishSession.phase == .synced,
+                  let aligned = fishSession.lastAligned else { return "待同步" }
+            return "上次同步 " + aligned.formatted(.relative(presentation: .numeric))
+        }
+    }
+
+    private var syncPanel: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if let notice = FishCopy.arrivals(fishSession.received) {
+                NavigationLink(notice) {
+                    FishArrivals(ledger: ledgerViewModel)
+                        .environmentObject(fishPairing)
+                }.font(.footnote).fixedSize(horizontal: false, vertical: true)
+            }
+
+            MoveInbox(ledger: ledgerViewModel)
+            NavigationLink { FishSyncView(ledger: ledgerViewModel) } label: {
+                AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+                    HStack(spacing: Space.sm) {
+                        ModuleIcon(symbol: "arrow.triangle.2.circlepath")
+                        Text("跟鱼同步").font(.cardTitle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: Space.sm) {
+                        Text(syncStatus).font(.supporting)
+                        Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+                    }.foregroundStyle(AppTheme.muted)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if fishSession.waiting != .unpaired || (viewModel.desktopPhoto != nil && !needsNewPickup) {
+                RowRule(iconSize: 0)
+                Button {
+                    if viewModel.desktopPhoto == nil {
+                        Task { await collectDesktop() }
+                    } else if needsNewPickup {
+                        confirmDesktopDiscard = true
+                    } else {
+                        showReview = true
+                    }
+                } label: {
+                    LedgerDataRow(viewModel.desktopPhoto == nil ? "收取鱼校对的小票" :
+                        (needsNewPickup ? "重新收取小票" : "继续校对小票"), nil, "tray.and.arrow.down")
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isProcessing || viewModel.hasPhoneDraft)
+            }
+            if viewModel.desktopPhoto != nil && !viewModel.isProcessing {
+                discardDesktopButton
+            }
+            if needsNewPickup {
+                Text("配对已变，请重新收取小票。").font(.footnote)
+            } else if let notice = viewModel.desktopNotice {
+                Text(notice).font(.footnote)
+            }
+            if viewModel.revisedSavedTicket != nil {
+                Button("只保留手机版本") { Task { await viewModel.keepSavedVersion() } }
+            }
+            if viewModel.canUsePhoneInstead {
+                Button("这张改用手机识别") { Task { await viewModel.usePhoneInstead() } }
+            }
+            if viewModel.canRetryParse {
+                Button("用手机 OCR 文字手动校对") { viewModel.reviewPhoneOCRManually() }
+            }
+            if viewModel.hasPhoneDraft && !viewModel.isProcessing {
+                Button("放弃手机草稿", role: .destructive) { confirmDiscard = true }
+                    .confirmationDialog("放弃这张尚未保存的小票？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                        Button("放弃草稿", role: .destructive) {
+                            viewModel.discardPhoneDraft()
+                            selectedPhotoItem = nil
+                        }
+                        Button("继续校对", role: .cancel) {}
+                    }
+            }
+        }
+        .moduleCard(light: true, vertical: Space.sm)
+    }
+
+    @ViewBuilder
+    private var pendingPanel: some View {
+        statusContent
+        let recurring = hasPendingRecurring
+        if recurring || isDraftActionable {
+            VStack(alignment: .leading, spacing: 0) {
+                CardHeader(icon: "tray.full", title: "待处理", tint: AppTheme.primary)
+                pendingRecurringEntry
+                if recurring && isDraftActionable { RowRule() }
+                if isDraftActionable { draftEntry }
+            }
+            .moduleCard()
+        }
+    }
+
     private var header: some View {
-        HeroPanel {
+        HeroPanel(floatingCard: true) {
             AdaptiveHStack(spacing: 8) {
                 HeroPanelTitle(title: "记账", subtitle: "拍照、上传或手动录入")
                 DarkCurrencyPicker(selection: Binding(
@@ -261,28 +312,36 @@ struct RecordView: View {
             }
             Button(action: openCamera) {
                 AdaptiveHStack(spacing: Space.lg, alignment: .center) {
-                    Image(systemName: "doc.viewfinder")
-                        .font(.system(size: 60, weight: .light))
-                        .accessibilityHidden(true)
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 48, weight: .regular))
+                            .overlay { Image(systemName: "doc.text.fill").font(.system(size: 20)) }
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text("拍照识别").font(.title2.bold())
-                        Text("拍摄小票并识别").font(.subheadline)
+                        Text("拍摄小票并识别").font(.supporting)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "camera.fill")
                         .font(.system(size: 21))
                         .frame(width: 44, height: 44)
                         .background(AppTheme.onHero, in: Circle())
-                        .foregroundStyle(AppTheme.heroTop)
+                        .foregroundStyle(AppTheme.focusInk)
                         .accessibilityHidden(true)
                 }
-                .padding(.vertical, Space.lg)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.xxl)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(AppTheme.onHero)
-                .contentShape(Rectangle())
+                .foregroundStyle(AppTheme.focusInk)
+                .background(LinearGradient(colors: [AppTheme.focusStart, AppTheme.focusEnd],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: Radius.module))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.module))
             }
             .buttonStyle(.plain)
             .disabled(!viewModel.canStartPhoto)
+            .padding(.bottom, Space.lg)
         }
     }
 
@@ -315,7 +374,7 @@ struct RecordView: View {
                 .foregroundStyle(AppTheme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .appCard(cornerRadius: 20, padding: 16)
+        .moduleCard(light: true)
     }
 
     private var processingCard: some View {
@@ -341,7 +400,7 @@ struct RecordView: View {
                 }
             }
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .moduleCard()
         .frame(maxWidth: .infinity)
     }
 
@@ -370,30 +429,11 @@ struct RecordView: View {
     private var recentlyRecorded: some View {
         let recent = Array(ledgerViewModel.receipts(matching: "", currency: nil).prefix(3))
         if !recent.isEmpty {
-            VStack(alignment: .leading, spacing: Space.md) {
-                Text("刚记的")
-                    .font(.fieldLabel)
-                    .tracking(0.5)
-                    .foregroundStyle(AppTheme.muted)
-
-                VStack(spacing: 0) {
-                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, receipt in
-                        NavigationLink {
-                            ReceiptDetailView(receipt: receipt, viewModel: ledgerViewModel)
-                        } label: {
-                            ReceiptRowLabel(receipt: receipt, showsCard: false)
-                        }
-                        .buttonStyle(RowButtonStyle())
-
-                        if index < recent.count - 1 {
-                            Divider()
-                                .overlay(AppTheme.lineSoft)
-                                .padding(.leading, Space.lg + 42 + Space.lg)
-                        }
-                    }
-                }
-                .appCard(cornerRadius: Radius.card, padding: 0)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                CardHeader(icon: "clock.fill", title: "刚记的", tint: AppTheme.primary)
+                ReceiptRows(receipts: recent, ledger: ledgerViewModel)
             }
+            .moduleCard()
         }
     }
 
@@ -404,12 +444,13 @@ struct RecordView: View {
             Button {
                 showPendingRecurring = true
             } label: {
-                HStack(spacing: 14) {
+                HStack(spacing: Space.md) {
                     ZStack {
                         Circle()
                             .fill(AppTheme.chipTint)
-                            .frame(width: 42, height: 42)
+                            .frame(width: Space.rowIcon, height: Space.rowIcon)
                         Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 19))
                             .foregroundStyle(AppTheme.primary)
                     }
 
@@ -425,7 +466,7 @@ struct RecordView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: Radius.compact, padding: 16)
+                .padding(.vertical, Space.md)
             }
             .buttonStyle(CardButtonStyle())
         }
@@ -433,12 +474,13 @@ struct RecordView: View {
 
     private var draftEntry: some View {
         Button(action: handleDraftTap) {
-            HStack(spacing: 14) {
+            HStack(spacing: Space.md) {
                 ZStack {
                     Circle()
                         .fill(AppTheme.chipTint)
-                        .frame(width: 42, height: 42)
+                        .frame(width: Space.rowIcon, height: Space.rowIcon)
                     Image(systemName: draftIconName)
+                        .font(.system(size: 19))
                         .foregroundStyle(AppTheme.primary)
                 }
 
@@ -456,7 +498,7 @@ struct RecordView: View {
                         .foregroundStyle(AppTheme.quiet)
                 }
             }
-            .appCard(cornerRadius: Radius.compact, padding: 16)
+            .padding(.vertical, Space.md)
         }
         .buttonStyle(CardButtonStyle())
         .disabled(!isDraftActionable)

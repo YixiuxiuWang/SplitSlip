@@ -4,11 +4,11 @@ import UIKit
 
 enum AppTheme {
     static let inkHex = "#171D43"
-    static let mutedHex = "#516184"
-    static let quietHex = "#58688A"
-    static let backgroundHex = "#F7FAFF"
+    static let mutedHex = "#475A80"
+    static let quietHex = "#506184"
+    static let backgroundHex = "#E9EFFA"
     static let surfaceHex = "#FFFFFF"
-    static let surfaceTintHex = "#EFF4FE"
+    static let surfaceTintHex = "#ECF3FF"
     static let lineHex = "#CFDAEF"
     static let lineSoftHex = "#DFE7F6"
     static let chipTintHex = "#E1EBFF"
@@ -69,12 +69,17 @@ enum AppTheme {
     static let ink = Color(lightHex: inkHex, darkHex: "#F1F7FF")
     static let muted = Color(lightHex: mutedHex, darkHex: "#B0C2E0")
     static let quiet = Color(lightHex: quietHex, darkHex: "#A1B5DA")
-    static let background = Color(lightHex: backgroundHex, darkHex: "#0D1530")
-    static let surface = Color(lightHex: surfaceHex, darkHex: "#101B39")
-    static let surfaceTint = Color(lightHex: surfaceTintHex, darkHex: "#172746")
+    static let background = Color(lightHex: backgroundHex, darkHex: "#080F24")
+    static let surface = Color(lightHex: surfaceHex, darkHex: "#17284B")
+    static let surfaceTint = Color(lightHex: surfaceTintHex, darkHex: "#223960")
     static let line = Color(lightHex: lineHex, darkHex: "#33476C")
-    static let lineSoft = Color(lightHex: lineSoftHex, darkHex: "#28395C")
-    static let chipTint = Color(lightHex: chipTintHex, darkHex: "#1C335E")
+    static let lineSoft = Color(lightHex: lineSoftHex, darkHex: "#30456A")
+    static let chipTint = Color(lightHex: chipTintHex, darkHex: "#243D69")
+    static let lightSurface = Color(lightHex: "#F4F8FF", darkHex: "#101E3B")
+    static let cardShadow = Color(hex: "#243F91").opacity(0.09)
+    static let focusStart = Color(lightHex: "#D6F7FF", darkHex: "#95ECFF")
+    static let focusEnd = Color(lightHex: "#A5DFFF", darkHex: "#71C7FF")
+    static let focusInk = Color(hex: "#102E70")
     static let primary = Color(lightHex: primaryHex, darkHex: "#78DEFF")
     static let negative = Color(lightHex: negativeHex, darkHex: "#FFA6BF")
     static let onAccent = Color(lightHex: surfaceHex, darkHex: "#101A40")
@@ -342,7 +347,116 @@ struct EmptyStateView: View {
     }
 }
 
-/// 旧页面和新页面共享列表节样式。保留整行的点击区域。
+/// 阴影只画在模块底板，行和图标保持平面。
+private struct ModuleCard: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    let light: Bool
+    let vertical: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.module, style: .continuous)
+        content
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, vertical)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                shape.fill(light ? AppTheme.lightSurface : AppTheme.surface)
+                    .overlay {
+                        if scheme == .dark { shape.strokeBorder(AppTheme.line.opacity(0.55), lineWidth: 1) }
+                    }
+                    .shadow(color: light || scheme == .dark ? .clear : AppTheme.cardShadow, radius: 10, y: 4)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func moduleCard(light: Bool = false, vertical: CGFloat = Space.lg) -> some View {
+        modifier(ModuleCard(light: light, vertical: vertical))
+    }
+
+    func moduleTile() -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+        return frame(maxWidth: .infinity)
+            .padding(Space.md)
+            .background(AppTheme.surfaceTint, in: shape)
+            .contentShape(shape)
+    }
+}
+
+struct ModuleIcon: View {
+    let symbol: String
+    var tint = AppTheme.primary
+    var size = Space.xxl
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.51, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(AppTheme.surfaceTint, in: RoundedRectangle(cornerRadius: Radius.small))
+            .accessibilityHidden(true)
+    }
+}
+
+struct RowRule: View {
+    var iconSize = Space.rowIcon
+    var body: some View {
+        AppTheme.lineSoft.frame(height: 0.75)
+            .padding(.leading, iconSize == 0 ? 0 : iconSize + Space.md)
+            .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+/// 两块入口按较宽的一块等分。账单行先量金额，余下空间留给会换行的店名。
+/// 只要横排放不下就换轴，避免小字或长金额把另一列挤出屏幕。
+struct AdaptivePair: Layout {
+    enum Style { case tiles, amount }
+    var style: Style = .tiles
+    var stacked = false
+
+    private func frames(width: CGFloat?, views: Subviews) -> [CGRect] {
+        guard views.count == 2 else { return [] }
+        let left = views[0].sizeThatFits(.unspecified)
+        let right = views[1].sizeThatFits(.unspecified)
+        let widest = max(left.width, right.width)
+        let natural = style == .tiles ? 2 * widest : left.width + right.width
+        let available = width ?? natural + Space.md
+        let minimum = style == .tiles ? 2 * widest : Space.minimumRowLabel + right.width
+        if !stacked && minimum + Space.md <= available {
+            let second = style == .tiles ? (available - Space.md) / 2 : right.width
+            let first = available - Space.md - second
+            let height = max(views[0].sizeThatFits(.init(width: first, height: nil)).height,
+                             views[1].sizeThatFits(.init(width: second, height: nil)).height)
+            return [CGRect(x: 0, y: 0, width: first, height: height),
+                    CGRect(x: first + Space.md, y: 0, width: second, height: height)]
+        }
+        let top = views[0].sizeThatFits(.init(width: available, height: nil))
+        let bottom = views[1].sizeThatFits(.init(width: available, height: nil))
+        return [CGRect(x: 0, y: 0, width: available, height: top.height),
+                CGRect(x: available - bottom.width, y: top.height + Space.sm,
+                       width: bottom.width, height: bottom.height)]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        frames(width: proposal.width, views: subviews).reduce(CGRect.zero) { $0.union($1) }.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, views: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.midX, y: bounds.minY + frame.midY),
+                       anchor: .center, proposal: .init(frame.size))
+        }
+    }
+}
+
+struct RowAmount: View {
+    let value: String
+    var body: some View {
+        Text(value).font(.rowAmount).lineLimit(1).minimumScaleFactor(0.2)
+    }
+}
+
 struct AppCardModifier: ViewModifier {
     var padding: CGFloat
 
@@ -460,7 +574,7 @@ extension Color {
 
 extension AppTheme {
     static let heroTop = Color(lightHex: "#264FAE", darkHex: "#101D42")
-    static let heroBottom = Color(lightHex: "#253B91", darkHex: "#0D1530")
+    static let heroBottom = Color(lightHex: "#253B91", darkHex: "#132B59")
     static let glow = Color(lightHex: "#64C4FF", darkHex: "#3686DE")
     static let onHero = Color.white
     static let onHeroMuted = Color(lightHex: "#E1ECFF", darkHex: "#CDDEFA")
@@ -469,6 +583,7 @@ extension AppTheme {
 
 private struct Waterline: Shape {
     let offset: CGFloat
+    var depth: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -476,24 +591,31 @@ private struct Waterline: Shape {
         p.addCurve(to: CGPoint(x: rect.width, y: rect.midY),
                    control1: CGPoint(x: rect.width * 0.36, y: offset),
                    control2: CGPoint(x: rect.width * 0.65, y: rect.height - offset))
-        p.addLine(to: CGPoint(x: rect.width, y: rect.maxY))
-        p.addLine(to: CGPoint(x: 0, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.width, y: rect.maxY + depth))
+        p.addLine(to: CGPoint(x: 0, y: rect.maxY + depth))
         p.closeSubpath()
         return p
     }
 }
 
 private struct OceanEdge: View {
+    var floatingCard = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
             let drift = reduceMotion ? 0 : 10 * sin(context.date.timeIntervalSinceReferenceDate * 0.6)
             ZStack {
+                if floatingCard {
+                    Waterline(offset: 98 - drift, depth: Space.waterOverlap - Space.sm).fill(AppTheme.glow.opacity(0.26))
+                        .offset(y: -Space.waterOverlap + Space.sm)
+                    Waterline(offset: -70 + drift, depth: Space.waterOverlap - Space.md).fill(AppTheme.glow.opacity(0.16))
+                        .offset(y: -Space.waterOverlap + Space.md)
+                }
                 Waterline(offset: 49 - drift).fill(AppTheme.glow.opacity(0.36))
                 Waterline(offset: drift - 12).fill(AppTheme.background)
             }
         }
-        .frame(height: 38)
+        .frame(height: Space.waterOverlap)
         .accessibilityHidden(true)
         .allowsHitTesting(false)
     }
@@ -503,15 +625,22 @@ struct HeroPanel<Content: View>: View {
     var spacing: CGFloat = Space.md
     var pose: FishPose? = nil
     var hidesFigure = false
+    var floatingCard = false
     @ViewBuilder var content: Content
+
+    private var bottomInset: CGFloat {
+        if floatingCard { return Space.waterOverlap }
+        guard let pose else { return Space.xxl }
+        return pose == .peek ? 64 : 90
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             content
         }
-        .padding(.horizontal, Space.xl)
+        .padding(.horizontal, floatingCard ? Space.lg : Space.xl)
         .padding(.top, Space.lg)
-        .padding(.bottom, pose == nil ? Space.xxl : (pose == .peek ? 64 : 90))
+        .padding(.bottom, bottomInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             LinearGradient(colors: [AppTheme.heroTop, AppTheme.heroBottom],
@@ -528,7 +657,7 @@ struct HeroPanel<Content: View>: View {
                             .offset(x: -21, y: -17)
                     }
                     .padding(.trailing, Space.xl)
-                    .padding(.bottom, Space.xxl)
+                    .padding(.bottom, floatingCard ? Space.waterOverlap + Space.lg : Space.xxl)
                     .accessibilityHidden(true)
                 }
         }
@@ -539,8 +668,9 @@ struct HeroPanel<Content: View>: View {
                     .offset(y: pose == .peek ? -Space.xs : -Space.sm)
             }
         }
-        .overlay(alignment: .bottom) { OceanEdge().offset(y: Space.lg) }
-        .padding(.bottom, Space.lg)
+        .overlay(alignment: .bottom) { OceanEdge(floatingCard: floatingCard).offset(y: Space.lg) }
+        // 把实际布局终点放在卡片上沿，水面继续绘制到卡后。
+        .padding(.bottom, floatingCard ? -Space.waterOverlap : Space.lg)
     }
 }
 
@@ -692,13 +822,14 @@ extension Font {
     /// 行内数字（列表金额、统计条目）。
     static let metricSmall = Font.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit()
     /// 卡片标题。
-    static let cardTitle = Font.system(.title3, design: .default).weight(.bold)
+    static let cardTitle = Font.body.weight(.semibold)
     /// 行标题。
-    static let rowTitle = Font.system(.subheadline).weight(.semibold)
+    static let rowTitle = Font.callout.weight(.semibold)
     /// 数字上方那种小标签，带字距。
     static let fieldLabel = Font.system(.caption).weight(.semibold)
     /// 说明文字。
-    static let supporting = Font.system(.caption)
+    static let supporting = Font.footnote
+    static let rowAmount = Font.system(.body, design: .rounded).weight(.semibold).monospacedDigit()
 }
 
 /// 展示级数字的排版：负字距 + 等宽。
@@ -726,6 +857,11 @@ extension View {
 
 /// 间距尺度。不再出现 14 / 18 / 3 / 22 这种随手数。
 enum Space {
+    static let waterOverlap: CGFloat = 38
+    static let rowIcon: CGFloat = 42
+    static let minimumRowLabel: CGFloat = 140
+    static let peekWidth: CGFloat = 96
+    static let peekHeight: CGFloat = 68
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
@@ -737,6 +873,7 @@ enum Space {
 /// 圆角按容器层级取值；胶囊和圆形继续用 Capsule / Circle，不靠大数模拟。
 /// 保留主力 18 / 24 和四个首页共用的 32；小控件的 10 / 12 / 14 收到 12。
 enum Radius {
+    static let module: CGFloat = 20
     static let chart: CGFloat = 4       // 图表扇区、柱端，不能套卡片圆角
     static let small: CGFloat = 12      // 图标色块、短条、卡内按钮和输入框
     static let compact: CGFloat = 18    // 紧凑卡片、列表行、分账网格与提示条
@@ -799,31 +936,12 @@ struct CardHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: Space.md) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
-                // 跟卡面同一个光向：上亮下暗。平涂的色块看着像色板，不像物件。
-                .background {
-                    LinearGradient(
-                        colors: [tint.opacity(0.22), tint.opacity(0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-                        .strokeBorder(tint.opacity(0.14), lineWidth: 0.5)
-                }
-
-            Text(title)
-                .font(.cardTitle)
-                .foregroundStyle(AppTheme.ink)
-
-            Spacer(minLength: Space.sm)
-
+        AdaptiveHStack(spacing: Space.sm, alignment: .center) {
+            HStack(spacing: Space.sm) {
+                ModuleIcon(symbol: icon, tint: tint)
+                Text(title).font(.cardTitle).foregroundStyle(AppTheme.ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
     }

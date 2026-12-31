@@ -4,6 +4,8 @@ import ReceiptSplitterCore
 struct LedgerView: View {
     let viewModel: LedgerViewModel
     var showingSavedNotice = false
+    @ScaledMetric(relativeTo: .largeTitle) private var netSize: CGFloat = 46
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showAddPerson = false
     @State private var selectedCurrency: Currency = .usd
     @State private var exportedLedgerFile: LedgerExportFile?
@@ -14,18 +16,16 @@ struct LedgerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.md) {
-                    // 英雄区**满幅出血**，不吃外层水平边距——整页唯一一块深色，
-                    // 一眼就知道这页在讲什么。其余分段自己留边距。
+                VStack(spacing: 0) {
                     heroPanel
-                    VStack(alignment: .leading, spacing: Space.md) {
-                        settlementCTA
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        balanceSummary
                         peopleSection
                         recentSection
                     }
-                    .padding(.horizontal, Space.xl)
+                    .padding(.horizontal, Space.lg)
                 }
-                .padding(.bottom, 32)
+                .padding(.bottom, Space.xxl)
             }
             .oceanScreen()
             .toolbar(.hidden, for: .navigationBar)
@@ -76,14 +76,7 @@ struct LedgerView: View {
     private var heroPanel: some View {
         let totals = viewModel.outstandingTotal(for: selectedCurrency)
         let net = totals.theyOweMe - totals.iOwe
-        let total = totals.theyOweMe + totals.iOwe
-        let hasBalance = totals.theyOweMe != 0 || totals.iOwe != 0
-
-        // 成功提示暂时接替页头的小鱼，保留原占位，提示消失时名单不会跳动。
-        return HeroPanel(
-            pose: viewModel.receipts.isEmpty && !hasBalance ? .sleep : .peek,
-            hidesFigure: showingSavedNotice
-        ) {
+        return HeroPanel(floatingCard: true) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.sm) {
                     Text("账本").font(.largeTitle.bold()).foregroundStyle(AppTheme.onHero).fixedSize()
@@ -116,71 +109,36 @@ struct LedgerView: View {
                 }
             }
 
-            Text("两套账本互不抵消").font(.supporting).foregroundStyle(AppTheme.onHeroMuted)
-            if hasBalance {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(netLabel(net))
-                        .font(.fieldLabel)
-                        .tracking(0.6)
-                        .foregroundStyle(AppTheme.onHeroMuted)
-
-                    // 字号拉到 52：整页最大的东西就该是这个数。
-                    // 等宽数字，切换货币/金额跳动时不会左右晃。
-                    Text(AmountFormatter.signed(net, currency: selectedCurrency))
-                        .displayNumber(size: 48)
-                        .foregroundStyle(Self.heroAmountColor(net: net))
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-
-                    AdaptiveHStack(spacing: 22) {
-                        heroStat(icon: "arrow.down.left", title: "待收", amount: totals.theyOweMe)
-                        heroStat(icon: "arrow.up.right", title: "待付", amount: totals.iOwe)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    GeometryReader { proxy in
-                        let collectWidth = total > 0 ? proxy.size.width * CGFloat(totals.theyOweMe) / CGFloat(total) : 0
-                        HStack(spacing: 3) {
-                            Capsule()
-                                // 用白色而不是强调色：强调色在这块卡里已经由金额扛了，
-                                // 再出现一次就变成两个焦点，谁也不突出。
-                                .fill(AppTheme.onHero.opacity(0.85))
-                                .frame(width: max(collectWidth - 1.5, 0))
-                            Capsule()
-                                .fill(AppTheme.onHero.opacity(0.22))
-                        }
-                    }
-                    .frame(height: 6)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    netAmount(net, hasDebt: totals.iOwe > 0).fixedSize()
+                    Spacer(minLength: 0)
+                    fishSpace
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    netAmount(net, hasDebt: totals.iOwe > 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    fishSpace
                 }
             }
         }
     }
 
-    private static func heroAmountColor(net: Int) -> Color {
-        net >= 0 ? AppTheme.onHero : AppTheme.onHeroDebt
+    private var fishSpace: some View {
+        Color.clear.frame(width: Space.peekWidth - Space.xs, height: Space.peekHeight).accessibilityHidden(true)
     }
 
-    private func heroStat(icon: String, title: String, amount: Int) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 26, height: 26)
-                .background(AppTheme.onHero.opacity(0.18))
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.onHeroMuted)
-                Text(Money(minorUnits: amount, currency: selectedCurrency).displayString)
-                    .font(.subheadline.weight(.bold))
-                    .monospacedDigit()
-                    // 金额绝不能从数字中间断行（实测 AX3 下会断成 "$26." / "30"）。
-                    // 宁可缩字号也要保持一行完整。
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
+    private func netAmount(_ net: Int, hasDebt: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(net == 0 && hasDebt ? "净额 · 收付相抵" : netLabel(net))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppTheme.onHeroMuted)
+            Text(AmountFormatter.signed(net, currency: selectedCurrency))
+                .displayNumber(size: netSize)
+                .foregroundStyle(net >= 0 ? AppTheme.onHero : AppTheme.onHeroDebt)
+                .lineLimit(1).minimumScaleFactor(0.2)
         }
-        .foregroundStyle(AppTheme.onHero)
+        .padding(.bottom, Space.lg)
     }
 
     private func netLabel(_ net: Int) -> String {
@@ -189,34 +147,69 @@ struct LedgerView: View {
         return "净额 · 已结清"
     }
 
-    @ViewBuilder
-    private var settlementCTA: some View {
-        if !viewModel.outstandingPeople.isEmpty {
-            NavigationLink {
-                SettlementOverviewView(viewModel: viewModel)
-            } label: {
-                AdaptiveHStack(spacing: Space.sm, alignment: .center) {
-                    Text("未结账款")
-                        .font(.cardTitle)
-                    Spacer()
-                    Text("\(viewModel.outstandingPeople.count) 人待结清")
-                        .font(.supporting)
-                        .foregroundStyle(AppTheme.muted)
-                    Text("结算总览").font(.rowTitle).foregroundStyle(AppTheme.primary)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.quiet)
-                }
-                .contentShape(Rectangle())
+    private var balanceSummary: some View {
+        let totals = viewModel.outstandingTotal(for: selectedCurrency)
+        let amounts = viewModel.people.map { viewModel.balances[$0.id]?.amount(for: selectedCurrency) ?? 0 }
+        return AdaptivePair(stacked: typeSize.isAccessibilitySize) {
+            balanceTile("待收", icon: "arrow.down.left", tint: AppTheme.primary,
+                        amount: totals.theyOweMe, count: amounts.filter { $0 > 0 }.count)
+            balanceTile("待付", icon: "arrow.up.right", tint: AppTheme.negative,
+                        amount: totals.iOwe, count: amounts.filter { $0 < 0 }.count)
+        }
+        .moduleCard()
+        .overlay(alignment: .topTrailing) {
+            if !showingSavedNotice {
+                // 只让指尖压住卡边。覆盖层不参与卡片的尺寸计算。
+                FishFigure(pose: .peek, width: Space.peekWidth)
+                    .frame(height: Space.peekHeight, alignment: .bottom)
+                    .padding(.trailing, Space.md)
+                    .offset(y: Space.xs - Space.peekHeight)
             }
-            .buttonStyle(CardButtonStyle())
+        }
+    }
+
+    private func balanceTile(_ title: String, icon: String, tint: Color, amount: Int, count: Int) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            AdaptiveHStack(spacing: Space.xs, alignment: .center) {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: icon).font(.footnote.bold()).foregroundStyle(tint).accessibilityHidden(true)
+                    Text(title).font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(count) 人").font(.supporting).foregroundStyle(AppTheme.muted)
+            }
+            Text(Money(minorUnits: amount, currency: selectedCurrency).displayString)
+                .font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                .foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.2)
+        }
+        .moduleTile()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var settlementCTA: some View {
+        let count = viewModel.outstandingPeople.count
+        return CardHeader(icon: "person.2.fill", title: count == 0 ? "成员" : "未结账款", tint: AppTheme.primary) {
+            if count > 0 {
+                NavigationLink {
+                    SettlementOverviewView(viewModel: viewModel)
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Text("结算总览")
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.primary)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(count) 人待结清，结算总览")
+            }
         }
     }
 
     @ViewBuilder
     private var peopleSection: some View {
         if viewModel.people.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: Space.md) {
                 ZStack {
                     Circle()
                         .fill(AppTheme.chipTint)
@@ -243,12 +236,14 @@ struct LedgerView: View {
                 .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
-            .appCard(cornerRadius: Radius.card, padding: 24)
+            .moduleCard(light: true)
         } else {
-            VStack(spacing: 14) {
+            VStack(spacing: 0) {
+                settlementCTA
                 peopleList
                 settledSection
             }
+            .moduleCard(light: viewModel.outstandingPeople.isEmpty, vertical: Space.sm)
         }
     }
 
@@ -262,15 +257,10 @@ struct LedgerView: View {
                     ForEach(Array(activePeople.enumerated()), id: \.element.id) { index, person in
                         personLink(person)
                         if index < activePeople.count - 1 {
-                            Divider()
-                                .overlay(AppTheme.lineSoft)
-                                // 分隔线从文字起始处开始，避开头像——
-                                // 通栏分隔线会把头像那一列切断，看起来像表格。
-                                .padding(.leading, Space.lg + 44)
+                            RowRule()
                         }
                     }
                 }
-                .appCard(cornerRadius: Radius.card, padding: 0)
             }
         }
     }
@@ -283,7 +273,7 @@ struct LedgerView: View {
     }
 
     private func settledGroup(_ settledPeople: [Person]) -> some View {
-        LazyVStack(spacing: 14) {
+        VStack(spacing: 0) {
             Button {
                 showSettled.toggle()
             } label: {
@@ -302,12 +292,13 @@ struct LedgerView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.quiet)
                 }
-                .appCard(cornerRadius: Radius.compact, padding: 16)
+                .padding(.vertical, Space.md)
             }
             .buttonStyle(CardButtonStyle())
 
             if showSettled {
                 ForEach(settledPeople) { person in
+                    RowRule()
                     personLink(person)
                 }
             }
@@ -330,7 +321,7 @@ struct LedgerView: View {
     }
 
     private var allSettledHint: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Space.md) {
             Image(systemName: "checkmark.circle")
                 .foregroundStyle(AppTheme.primary)
             Text("目前没有未结清的账")
@@ -338,15 +329,13 @@ struct LedgerView: View {
                 .foregroundStyle(AppTheme.muted)
             Spacer()
         }
-        .appCard(cornerRadius: Radius.compact, padding: 16)
+        .padding(.vertical, Space.md)
     }
 
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("最近账单")
-                    .font(.title3.weight(.bold))
-                Spacer()
+        let recent = Array(viewModel.receipts(matching: "", currency: nil).prefix(8))
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            CardHeader(icon: "doc.text.fill", title: "最近账单", tint: AppTheme.primary) {
                 if !viewModel.receipts.isEmpty {
                     NavigationLink {
                         AllReceiptsView(viewModel: viewModel)
@@ -358,12 +347,13 @@ struct LedgerView: View {
                         }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.primary)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
                 }
             }
 
             if viewModel.receipts.isEmpty {
-                HStack(spacing: 14) {
+                HStack(spacing: Space.md) {
                     Image(systemName: "doc.text")
                         .foregroundStyle(AppTheme.primary)
                     VStack(alignment: .leading, spacing: 4) {
@@ -375,16 +365,37 @@ struct LedgerView: View {
                     }
                     Spacer()
                 }
-                .appCard(cornerRadius: Radius.compact, padding: 16)
+                .padding(.vertical, Space.md)
             } else {
-                ForEach(viewModel.receipts(matching: "", currency: nil).prefix(6).map { $0 }) { receipt in
-                    NavigationLink {
-                        ReceiptDetailView(receipt: receipt, viewModel: viewModel)
-                    } label: {
-                        ReceiptRowLabel(receipt: receipt)
-                    }
-                    .buttonStyle(CardButtonStyle())
+                ReceiptRows(receipts: recent, ledger: viewModel, grouped: true)
+            }
+        }
+        .moduleCard(light: recent.isEmpty, vertical: Space.md)
+    }
+}
+
+struct ReceiptRows: View {
+    let receipts: [Receipt]
+    let ledger: LedgerViewModel
+    var grouped = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(receipts.enumerated()), id: \.element.id) { index, receipt in
+                let day = ReceiptRowLabel.receiptDateFormatter.string(from: receipt.date)
+                if grouped && (index == 0 || day != ReceiptRowLabel.receiptDateFormatter.string(from: receipts[index - 1].date)) {
+                    Text(day).font(.supporting.weight(.medium)).foregroundStyle(AppTheme.muted)
+                        .padding(.top, index == 0 ? 0 : Space.md)
+                        .accessibilityHidden(true)
+                } else if index > 0 {
+                    RowRule()
                 }
+                NavigationLink {
+                    ReceiptDetailView(receipt: receipt, viewModel: ledger)
+                } label: {
+                    ReceiptRowLabel(receipt: receipt, showsCard: false, showsDate: !grouped)
+                }
+                .buttonStyle(RowButtonStyle())
             }
         }
     }
@@ -396,42 +407,46 @@ struct LedgerView: View {
 /// 否则那边就得再画一遍分类色图标和日期/金额胶囊，两处迟早走样。
 struct ReceiptRowLabel: View {
     let receipt: Receipt
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// 自带卡片外壳。多行合并进同一张卡时传 `false`，同 `PersonBalanceCard`。
     var showsCard = true
+    var showsDate = true
 
     var body: some View {
         let tint = AppTheme.categoryColor(receipt.category)
+        let date = Self.receiptDateFormatter.string(from: receipt.date)
+        let title = receipt.merchantName.shopTitle
 
-        return AdaptiveHStack(spacing: Space.md, alignment: .center) {
+        return AdaptivePair(style: .amount, stacked: typeSize.isAccessibilitySize) {
             HStack(spacing: Space.md) {
                 Image(systemName: receipt.category?.symbolName ?? "tag.fill")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(tint)
-                    .frame(width: 42, height: 42)
+                    .frame(width: Space.rowIcon, height: Space.rowIcon)
                     .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: Radius.small))
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(receipt.merchantName.shopTitle).font(.rowTitle).lineLimit(2)
-                    Text(Self.receiptDateFormatter.string(from: receipt.date))
-                        .font(.supporting).foregroundStyle(AppTheme.muted)
+                    Text(title).font(.rowTitle).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(showsDate ? title : "\(title)，\(date)")
+                    if showsDate {
+                        Text(date)
+                            .font(.supporting).foregroundStyle(AppTheme.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: Space.sm) {
-                Text(Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
-                    .font(.headline.bold()).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.55)
+                RowAmount(value: Money(minorUnits: receipt.rawTotalMinor, currency: receipt.currency).displayString)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(AppTheme.quiet)
                     .accessibilityHidden(true)
             }
-            .layoutPriority(1)
         }
         .padding(.vertical, showsCard ? 0 : Space.md)
         .modifier(OptionalCard(enabled: showsCard, cornerRadius: Radius.compact))
     }
 
-    private static let receiptDateFormatter: DateFormatter = {
+    fileprivate static let receiptDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "zh_Hans_US")

@@ -2,6 +2,7 @@ import SwiftUI
 import ReceiptSplitterCore
 
 struct PersonBalanceCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let person: Person
     let usdMinor: Int
     let rmbMinor: Int
@@ -11,12 +12,12 @@ struct PersonBalanceCard: View {
     var showsCard = true
 
     var body: some View {
-        AdaptiveHStack(spacing: Space.md, alignment: .center) {
+        AdaptivePair(style: .amount, stacked: typeSize.isAccessibilitySize) {
             HStack(spacing: Space.md) {
-                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: 44)
+                PersonAvatar(name: person.name, colorHex: person.themeColorHex, size: Space.rowIcon)
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text(person.name)
-                        .font(.headline)
+                        .font(.rowTitle)
                         .foregroundStyle(AppTheme.ink)
                         .lineLimit(2)
                     Label(balanceDescription, systemImage: direction)
@@ -26,12 +27,8 @@ struct PersonBalanceCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(displayAmount)
-                .font(.title3.bold())
+            RowAmount(value: displayAmount)
                 .foregroundStyle(AppTheme.amountColor(minorUnits: selectedAmount))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
         }
         .padding(.vertical, showsCard ? 0 : Space.md)
         .accessibilityElement(children: .combine)
