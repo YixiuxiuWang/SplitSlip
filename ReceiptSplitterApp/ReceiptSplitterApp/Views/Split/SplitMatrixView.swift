@@ -410,6 +410,8 @@ struct SplitMatrixView: View {
                         manualShareDraft = hit
                         return false
                     }
+                    // 从折行末尾的空位或商品标题起手时，不应拖进相邻成员的格子涂抹。
+                    guard cellHit(at: point) != nil else { return false }
                     viewModel.beginPaintSession()
                     isPaintEngaged = true
                     paint(at: point)
