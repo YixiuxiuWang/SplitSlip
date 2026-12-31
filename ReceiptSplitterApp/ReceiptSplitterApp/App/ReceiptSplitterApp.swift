@@ -52,8 +52,6 @@ struct BlankTrialHost: App {
 
 @MainActor
 struct ReceiptSplitterApp: App {
-    // 在场景上读取系统外观。水面只为宿主请求白色状态栏，正文仍跟随系统。
-    @Environment(\.colorScheme) private var systemScheme
     @StateObject private var fishSession: FishManualSession
     private let ledger: LedgerViewModel
     private let modelContainer: ModelContainer
@@ -88,7 +86,6 @@ struct ReceiptSplitterApp: App {
         WindowGroup {
             RootTabView(ledger: ledger)
             .environmentObject(fishSession)
-            .environment(\.colorScheme, systemScheme)
         }
         .modelContainer(modelContainer)
     }

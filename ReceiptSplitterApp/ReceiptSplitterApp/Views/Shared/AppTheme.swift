@@ -538,17 +538,6 @@ private struct ScrollSurface<Content: View>: View {
     func appScreenBackground() -> some View { ScrollSurface(scroll: self) }
 }
 
-private struct OceanStatusBar: ViewModifier {
-    @State private var visible = false
-
-    func body(content: Content) -> some View {
-        content
-            .preferredColorScheme(visible ? .dark : nil)
-            .onAppear { visible = true }
-            .onDisappear { visible = false }
-    }
-}
-
 struct AppScreenBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -605,9 +594,10 @@ extension View {
                         .allowsHitTesting(false)
                     }
             }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            // 透明背景保留水面。导航栏背景可见时栏内配色才生效，避免覆盖整个窗口的外观。
+            .toolbarBackground(Color.clear, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
-            .modifier(OceanStatusBar())
     }
 }
 
