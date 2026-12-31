@@ -332,6 +332,7 @@ struct HistoryDetailView: View {
                 }.actionSurface()
             }
         }
+        .glassTabBarClearance()
         .background(AppTheme.background)
         .foregroundStyle(AppTheme.ink)
         .tint(AppTheme.primary)
