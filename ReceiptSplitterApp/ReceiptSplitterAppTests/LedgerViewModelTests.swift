@@ -976,3 +976,61 @@ extension LedgerViewModelTests {
         }
     }
 }
+
+extension LedgerViewModelTests {
+    func testManualSpendAcrossLocalWeekAndMonthBoundary() throws {
+        for identifier in ["Asia/Shanghai", "America/Los_Angeles"] {
+            var local = Calendar(identifier: .gregorian)
+            local.timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+            try checkBoundary(local)
+        }
+    }
+
+    private func checkBoundary(_ local: Calendar) throws {
+        let sunday = try XCTUnwrap(local.date(from: DateComponents(
+            year: 2026, month: 5, day: 31, hour: 23, minute: 30)))
+        let monday = try XCTUnwrap(local.date(from: DateComponents(
+            year: 2026, month: 6, day: 1, hour: 0, minute: 30)))
+
+        for (now, expectedDay, otherSide) in [(sunday, "2026-05-31", monday), (monday, "2026-06-01", sunday)] {
+            let entry = ManualReceiptEntryViewModel(currency: .usd)
+            entry.merchantName = "Oak"
+            entry.totalText = "3"
+            entry.itemName = "Bread"
+            entry.itemAmountText = "3"
+            XCTAssertTrue(entry.addItem())
+            let parsed = try XCTUnwrap(entry.makeParsedReceipt(date: now, timeZone: local.timeZone))
+            XCTAssertEqual(parsed.dateISO8601, expectedDay)
+            XCTAssertEqual(parsed.totalMinor, 300)
+            let me = Self.person(id: UUID(), name: "Sam", isSelf: true)
+            let matrix = SplitMatrixViewModel(parsedReceipt: parsed, payer: me, people: [me], source: .manual)
+            let receipt = try XCTUnwrap(matrix.receipt)
+            XCTAssertEqual(matrix.totalShareAmount(for: me.id), 300)
+
+            let store = InMemoryLedgerStateStore()
+            let ledger = LedgerViewModel(selfPerson: me, people: [], initialBalances: [:], storage: store)
+            ledger.recordReceipt(receipt, items: matrix.items, shares: matrix.shares)
+            for (stage, book) in [("saved", ledger), ("reloaded", LedgerViewModel(storage: store))] {
+                let context = "\(expectedDay) \(stage)"
+                XCTAssertEqual(book.receipts.map(\.id), [receipt.id], context)
+                let saved = try XCTUnwrap(book.receipts.first)
+                let review = ReceiptReviewViewModel(receipt: saved, items: book.receiptItems)
+                XCTAssertEqual(review.parsedReceipt.dateISO8601, expectedDay, context)
+
+                let day = LedgerViewModel.receiptClock(now, in: local.timeZone)
+                let neighbor = LedgerViewModel.receiptClock(otherSide, in: local.timeZone)
+                let weeks = LedgerViewModel.recentNaturalWeeks(count: 2, containing: day)
+                let months = LedgerViewModel.recentNaturalMonths(count: 2, containing: day)
+                for window in [weeks, months] {
+                    XCTAssertEqual(window.count, 2)
+                    let current = try XCTUnwrap(window.last)
+                    XCTAssertEqual(book.mySpendMinor(in: current, currency: .usd), 300, context)
+                    XCTAssertEqual(book.mySpendTotals(in: current).usd, 300, context)
+                    XCTAssertEqual(book.mySpendMinor(in: try XCTUnwrap(window.first), currency: .usd), 0, context)
+                }
+                XCTAssertEqual(book.mySpendMinor(in: LedgerViewModel.naturalWeekInterval(containing: neighbor), currency: .usd), 0, context)
+                XCTAssertEqual(book.mySpendMinor(in: LedgerViewModel.naturalMonthInterval(containing: neighbor), currency: .usd), 0, context)
+            }
+        }
+    }
+}

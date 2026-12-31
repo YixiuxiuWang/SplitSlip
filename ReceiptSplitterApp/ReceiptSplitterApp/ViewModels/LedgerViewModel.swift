@@ -455,12 +455,18 @@ final class LedgerViewModel {
             }
     }
 
+    // A receipt stores the printed day at UTC midnight. Project only the live
+    // clock into those coordinates, leaving stored receipt dates untouched.
+    static func receiptClock(_ instant: Date, in zone: TimeZone = .autoupdatingCurrent) -> Date {
+        instant.addingTimeInterval(TimeInterval(zone.secondsFromGMT(for: instant)))
+    }
+
     var thisWeekSpend: CurrencyBalanceTotals {
-        mySpendTotals(in: Self.naturalWeekInterval(containing: .now))
+        mySpendTotals(in: Self.naturalWeekInterval(containing: Self.receiptClock(.now)))
     }
 
     var thisMonthSpend: CurrencyBalanceTotals {
-        mySpendTotals(in: Self.naturalMonthInterval(containing: .now))
+        mySpendTotals(in: Self.naturalMonthInterval(containing: Self.receiptClock(.now)))
     }
 
     func mySpendMinor(in interval: DateInterval, currency: Currency) -> Int {

@@ -542,9 +542,9 @@ struct SpendStatsView: View {
     private var intervals: [DateInterval] {
         switch period {
         case .week:
-            LedgerViewModel.recentNaturalWeeks(count: windowCount, containing: now)
+            LedgerViewModel.recentNaturalWeeks(count: windowCount, containing: LedgerViewModel.receiptClock(now))
         case .month:
-            LedgerViewModel.recentNaturalMonths(count: windowCount, containing: now)
+            LedgerViewModel.recentNaturalMonths(count: windowCount, containing: LedgerViewModel.receiptClock(now))
         }
     }
 
@@ -582,8 +582,10 @@ struct SpendStatsView: View {
     /// 除以 7 得到 $8.6/天，除以 2 才是真实的 $30/天。
     private var elapsedDaysInWindow: Int {
         let interval = windowInterval
-        let end = min(now, interval.end)
-        let days = Calendar.current.dateComponents([.day], from: interval.start, to: end).day ?? 0
+        let end = min(LedgerViewModel.receiptClock(now), interval.end)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let days = utc.dateComponents([.day], from: interval.start, to: end).day ?? 0
         return max(days, 1)
     }
 
