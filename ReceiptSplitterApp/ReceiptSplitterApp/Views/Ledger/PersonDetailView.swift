@@ -268,12 +268,18 @@ private struct ActivityRowView: View {
 
     var body: some View {
         let card = VStack(alignment: .leading, spacing: 0) {
-            headerRow
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard canExpand else { return }
+            if canExpand {
+                Button {
                     expanded.toggle()
+                } label: {
+                    headerRow.frame(minHeight: 44).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .accessibilityHint(expanded ? "收起分摊明细" : "展开分摊明细")
+            } else {
+                headerRow
+            }
 
             if expanded, let breakdown {
                 breakdownDetail(breakdown)

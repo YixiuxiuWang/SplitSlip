@@ -58,17 +58,21 @@ struct SettlementSheet: View {
                 .padding(Space.lg)
             }
             .actionBar {
-                Button(viewModel.isFullSettlement ? "全额结清" : "部分结清") {
+                Button {
                     if viewModel.save() {
                         dismiss()
                     }
+                } label: {
+                    Text(viewModel.isFullSettlement ? "全额结清" : "部分结清")
+                        .font(.headline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 54)
+                        .contentShape(Rectangle())
                 }
-                .font(.headline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 54)
                 .background(viewModel.canSave ? AppTheme.primary : AppTheme.quiet.opacity(0.35))
                 .foregroundStyle(AppTheme.onAccent)
                 .clipShape(Capsule())
+                .accessibilityHint("保存这笔结清记录")
                 .disabled(!viewModel.canSave)
             }
             .appScreenBackground()
@@ -104,13 +108,19 @@ struct SettlementSheet: View {
     }
 
     private func quickAmountChip(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.fieldLabel)
-            .foregroundStyle(AppTheme.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(AppTheme.chipTint)
-            .clipShape(Capsule())
-            .buttonStyle(.plain)
+        Button(action: action) {
+            Text(title)
+                .font(.fieldLabel)
+                .foregroundStyle(AppTheme.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(AppTheme.chipTint)
+                .clipShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("填入\(title)金额，确认结清后才会保存")
     }
 }
